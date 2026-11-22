@@ -82,6 +82,8 @@ enum LocalCopyVia {
   LOCAL_COPY_VIA_SYSTEMD = 2;
   // Parent supervisor process started by `control run`.
   LOCAL_COPY_VIA_SUPERVISOR = 3;
+  // Windows Task Scheduler per-user task.
+  LOCAL_COPY_VIA_SCHTASKS = 4;
 }
 
 // A waiter parks on the local socket until a message arrives for its session.
