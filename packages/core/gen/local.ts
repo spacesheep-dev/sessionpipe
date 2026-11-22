@@ -15,7 +15,7 @@ export type LocalDecisionBehavior = "allow" | "deny";
 export type LocalPoolOutcome = "delivered" | "refused" | "failed" | "unsupported";
 
 /** Service manager supervising the running control daemon. */
-export type LocalCopyVia = "launchd" | "systemd" | "supervisor";
+export type LocalCopyVia = "launchd" | "systemd" | "supervisor" | "schtasks";
 
 /** A waiter parks on the local socket until a message arrives for its session. */
 export interface LocalWaitRequest {

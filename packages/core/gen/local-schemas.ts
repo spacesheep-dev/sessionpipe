@@ -477,7 +477,8 @@ export const LOCAL_REPLY_SCHEMA: JsonSchema = {
                       "enum": [
                         "launchd",
                         "systemd",
-                        "supervisor"
+                        "supervisor",
+                        "schtasks"
                       ]
                     },
                     {
