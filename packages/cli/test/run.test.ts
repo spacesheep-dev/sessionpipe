@@ -97,6 +97,7 @@ describe("runJob", () => {
       GEMINI_CLI_HOME: gemini,
       SESSIONPIPE_ASKED_BY: "claude-code:9a1b2c3d-0000-4000-8000-00000000a5c1",
       SESSIONPIPE_LAUNCHED_BY: "codex:0199a8c0-2222-7000-8000-000000000002",
+      SESSIONPIPE_TRIGGERED_BY: "card-todo",
     };
     const agJob = (event: string, extra: Record<string, unknown>) => ({
       harness: "antigravity",
@@ -121,7 +122,15 @@ describe("runJob", () => {
       expect(e.session.parent_id, e.type).toBe(coordinator);
       expect(e.session.delegated_by, e.type).toBeUndefined();
       expect(e.session.launched_by, e.type).toBeUndefined();
+      expect(e.session.triggered_by, e.type).toBeUndefined();
     }
+  });
+  it("a job whose environment names a rule writes triggered_by; the worker's own environment never does", async () => {
+    const ran = { ...job("SessionStart", { source: "startup" }), env: { SESSIONPIPE_TRIGGERED_BY: "card-todo" } };
+    expect((await runJob(ran, { state: tmp })).events[0]?.session.triggered_by).toBe("card-todo");
+    vi.stubEnv("SESSIONPIPE_TRIGGERED_BY", "card-todo");
+    const own = await runJob(job("SessionStart", { source: "startup" }), { state: tmp });
+    expect(own.events[0]?.session.triggered_by).toBeUndefined();
   });
   it("the effort a Claude Code hook reports goes out with the session (#210)", async () => {
     const id = "4e960f0a-fc94-4b51-a223-9c810563a481";
