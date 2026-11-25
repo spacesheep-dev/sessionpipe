@@ -3690,10 +3690,744 @@
           "ok"
         ]
       }
+    },
+    {
+      "id": "TriggerService.Triggers",
+      "service": "TriggerService",
+      "method": "Triggers",
+      "summary": "Whether this computer runs the person's trigger rules; off until they are turned on.",
+      "description": "Whether this computer runs the person's trigger rules; off until they are turned on.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "triggers",
+        "usage": "triggers on|off|status [--json] (whether this computer runs your trigger rules; off until you turn them on)",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": true
+      },
+      "errors": [],
+      "mcp": null,
+      "fields": [],
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "status"
+        ]
+      }
+    },
+    {
+      "id": "TriggerService.On",
+      "service": "TriggerService",
+      "method": "On",
+      "summary": "Let the rules run here by themselves, at this computer's terminal, with a typed yes.",
+      "description": "Let the rules run here by themselves, at this computer's terminal, with a typed yes.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "triggers on",
+        "usage": "triggers on [--no-service] (at this computer's terminal, with a typed yes: your rules may run here by themselves)",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": false
+      },
+      "errors": [
+        "refused"
+      ],
+      "mcp": null,
+      "fields": [
+        {
+          "name": "no_service",
+          "description": "Turn triggers on without installing the background service.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        }
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "no_service": {
+            "type": "boolean",
+            "description": "Turn triggers on without installing the background service."
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      }
+    },
+    {
+      "id": "TriggerService.Off",
+      "service": "TriggerService",
+      "method": "Off",
+      "summary": "Stop every rule: a run that waits is dropped, a running one stopped.",
+      "description": "Stop every rule: a run that waits is dropped, a running one stopped.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "triggers off",
+        "usage": "triggers off (no rule runs; a run that waits is dropped, a running one stopped)",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": false
+      },
+      "errors": [],
+      "mcp": null,
+      "fields": [],
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      }
+    },
+    {
+      "id": "TriggerService.Status",
+      "service": "TriggerService",
+      "method": "Status",
+      "summary": "On or off, the rules, the background service, and the level they run at here.",
+      "description": "On or off, the rules, the background service, and the level they run at here.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "triggers status",
+        "usage": "triggers status [--json] (on or off, the rules, the background service, the level they run at here)",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": true
+      },
+      "errors": [],
+      "mcp": null,
+      "fields": [],
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "status"
+        ]
+      }
+    },
+    {
+      "id": "TriggerService.Add",
+      "service": "TriggerService",
+      "method": "Add",
+      "summary": "Add a rule: on a receiver's notice or a clock, it starts or continues a session.",
+      "description": "Add a rule: on a receiver's notice or a clock, it starts or continues a session.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "trigger add",
+        "usage": "trigger add <name> --on <receiver> --topic <t> [--event <e>] | --every <when> [--when state=<s>] [--when for=<who>] [--when by=<who>] [--subject <pattern>] --start <agent> | --continue <agent>:<id> --folder <dir> [--level read|safe|edits|auto] [--tools mcp__<server>,…] [--cap <n>/day] --words <text> (at this computer's terminal, with a typed yes; a clock is mon 09:00, day 08:30 or 2h)",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": false
+      },
+      "errors": [
+        "invalid_argument",
+        "refused"
+      ],
+      "mcp": null,
+      "fields": [
+        {
+          "name": "name",
+          "description": "The rule's name: lowercase letters, digits, `_` and `-`, at most 40 characters.",
+          "required": true,
+          "positional": true,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "on",
+          "description": "The receiver whose notices the rule takes (`--on`); or a clock, `every`.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "topic",
+          "description": "The topic of the receiver's notices.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "event",
+          "description": "The event the rule takes; any event of the topic when absent.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "every",
+          "description": "A clock: `mon 09:00`, `day 08:30` or `2h` (`--every`).",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "when",
+          "description": "Conditions on the notice: `state=<s>`, `for=<who>`, `by=<who>`.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "subject",
+          "description": "A pattern the notice's subject must match.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "start",
+          "description": "The agent a run starts.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "continue",
+          "description": "The `<agent>:<id>` session a run continues.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "folder",
+          "description": "The folder a run starts in.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "level",
+          "description": "The level a run works at: read, safe, edits or auto.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "tools",
+          "description": "MCP tools a run may use, `mcp__<server>`.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "cap",
+          "description": "The most runs a day, `<n>/day`.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "words",
+          "description": "The words the session is given.",
+          "required": true,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        }
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The rule's name: lowercase letters, digits, `_` and `-`, at most 40 characters."
+          },
+          "on": {
+            "type": "string",
+            "description": "The receiver whose notices the rule takes (`--on`); or a clock, `every`."
+          },
+          "topic": {
+            "type": "string",
+            "description": "The topic of the receiver's notices."
+          },
+          "event": {
+            "type": "string",
+            "description": "The event the rule takes; any event of the topic when absent."
+          },
+          "every": {
+            "type": "string",
+            "description": "A clock: `mon 09:00`, `day 08:30` or `2h` (`--every`)."
+          },
+          "when": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Conditions on the notice: `state=<s>`, `for=<who>`, `by=<who>`."
+          },
+          "subject": {
+            "type": "string",
+            "description": "A pattern the notice's subject must match."
+          },
+          "start": {
+            "type": "string",
+            "description": "The agent a run starts."
+          },
+          "continue": {
+            "type": "string",
+            "description": "The `<agent>:<id>` session a run continues."
+          },
+          "folder": {
+            "type": "string",
+            "description": "The folder a run starts in."
+          },
+          "level": {
+            "type": "string",
+            "description": "The level a run works at: read, safe, edits or auto."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "MCP tools a run may use, `mcp__<server>`."
+          },
+          "cap": {
+            "type": "string",
+            "description": "The most runs a day, `<n>/day`."
+          },
+          "words": {
+            "type": "string",
+            "description": "The words the session is given."
+          }
+        },
+        "required": [
+          "name",
+          "words"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "id": "TriggerService.List",
+      "service": "TriggerService",
+      "method": "List",
+      "summary": "Each rule, the level it runs at here, its runs today and what it did.",
+      "description": "Each rule, the level it runs at here, its runs today and what it did.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "trigger list",
+        "usage": "trigger list [--json] (each rule, the level it runs at here, its runs today and what it did)",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": true
+      },
+      "errors": [],
+      "mcp": null,
+      "fields": [],
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "list"
+        ]
+      }
+    },
+    {
+      "id": "TriggerService.Pause",
+      "service": "TriggerService",
+      "method": "Pause",
+      "summary": "Pause one rule: it runs nothing until it is resumed.",
+      "description": "Pause one rule: it runs nothing until it is resumed.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "trigger pause",
+        "usage": "trigger pause <name>",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": false
+      },
+      "errors": [
+        "not_found"
+      ],
+      "mcp": null,
+      "fields": [
+        {
+          "name": "name",
+          "description": "The rule to pause.",
+          "required": true,
+          "positional": true,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        }
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The rule to pause."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paused"
+        ]
+      }
+    },
+    {
+      "id": "TriggerService.Resume",
+      "service": "TriggerService",
+      "method": "Resume",
+      "summary": "Let a paused rule run again, at this computer's terminal, with a typed yes.",
+      "description": "Let a paused rule run again, at this computer's terminal, with a typed yes.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "trigger resume",
+        "usage": "trigger resume <name> (at this computer's terminal, with a typed yes)",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": false
+      },
+      "errors": [
+        "not_found",
+        "refused"
+      ],
+      "mcp": null,
+      "fields": [
+        {
+          "name": "name",
+          "description": "The rule to let run again.",
+          "required": true,
+          "positional": true,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        }
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The rule to let run again."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paused"
+        ]
+      }
+    },
+    {
+      "id": "TriggerService.Remove",
+      "service": "TriggerService",
+      "method": "Remove",
+      "summary": "Take one rule away, with what it did.",
+      "description": "Take one rule away, with what it did.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "trigger remove",
+        "usage": "trigger remove <name>",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": false
+      },
+      "errors": [
+        "not_found"
+      ],
+      "mcp": null,
+      "fields": [
+        {
+          "name": "name",
+          "description": "The rule to take away.",
+          "required": true,
+          "positional": true,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        }
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The rule to take away."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "id": "TriggerService.Test",
+      "service": "TriggerService",
+      "method": "Test",
+      "summary": "What a sample notice, or a tick, would run; runs nothing.",
+      "description": "What a sample notice, or a tick, would run; runs nothing.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "trigger test",
+        "usage": "trigger test <name> [--subject <id>] [--state <s>] [--for <who>] [--by <who>] [--json] (what a sample notice, or a tick, would run; runs nothing)",
+        "group": "Your rules",
+        "replaces": [],
+        "internal": false,
+        "supports_json": true
+      },
+      "errors": [
+        "not_found"
+      ],
+      "mcp": null,
+      "fields": [
+        {
+          "name": "name",
+          "description": "The rule to test.",
+          "required": true,
+          "positional": true,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "subject",
+          "description": "The sample notice's subject.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "state",
+          "description": "The sample notice's state.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "for",
+          "description": "Whom the sample notice is for.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "by",
+          "description": "Who the sample notice is by.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        }
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The rule to test."
+          },
+          "subject": {
+            "type": "string",
+            "description": "The sample notice's subject."
+          },
+          "state": {
+            "type": "string",
+            "description": "The sample notice's state."
+          },
+          "for": {
+            "type": "string",
+            "description": "Whom the sample notice is for."
+          },
+          "by": {
+            "type": "string",
+            "description": "Who the sample notice is by."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "answer": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "answer"
+        ]
+      }
     }
   ],
   "parents": {
     "sink": "sink add|list|remove|test (use --help after a subcommand for its options)",
-    "control": "control pair|mode|status|keys|off|run (use --help after a subcommand for its options)"
+    "control": "control pair|mode|status|keys|off|run (use --help after a subcommand for its options)",
+    "trigger": "trigger add|list|pause|resume|remove|test (use --help after a subcommand for its options)"
   }
 }

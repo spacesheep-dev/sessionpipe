@@ -1,0 +1,262 @@
+// The person's trigger rules on this computer (spec/CONTROL.md §14): the switch and the rules.
+// The CLI door only, at this computer's terminal: no agent and no receiver may write a rule or
+// turn triggers on, so none of these is an MCP tool or a socket op.
+syntax = "proto3";
+
+package sessionpipe.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/struct.proto";
+import "sessionpipe/v1/options.proto";
+
+// Turn trigger rules on or off on this computer, and read what they did.
+service TriggerService {
+  // Whether this computer runs the person's trigger rules; off until they are turned on.
+  rpc Triggers(TriggerServiceTriggersRequest) returns (TriggerServiceTriggersResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "triggers";
+    option (sessionpipe.v1.cli_usage) = "triggers on|off|status [--json] (whether this computer runs your trigger rules; off until you turn them on)";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.supports_json) = true;
+  }
+
+  // Let the rules run here by themselves, at this computer's terminal, with a typed yes.
+  rpc On(TriggerServiceOnRequest) returns (TriggerServiceOnResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "triggers on";
+    option (sessionpipe.v1.cli_usage) = "triggers on [--no-service] (at this computer's terminal, with a typed yes: your rules may run here by themselves)";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.errors) = ERROR_CODE_REFUSED;
+  }
+
+  // Stop every rule: a run that waits is dropped, a running one stopped.
+  rpc Off(TriggerServiceOffRequest) returns (TriggerServiceOffResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "triggers off";
+    option (sessionpipe.v1.cli_usage) = "triggers off (no rule runs; a run that waits is dropped, a running one stopped)";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+  }
+
+  // On or off, the rules, the background service, and the level they run at here.
+  rpc Status(TriggerServiceStatusRequest) returns (TriggerServiceStatusResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "triggers status";
+    option (sessionpipe.v1.cli_usage) = "triggers status [--json] (on or off, the rules, the background service, the level they run at here)";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.supports_json) = true;
+  }
+
+  // Add a rule: on a receiver's notice or a clock, it starts or continues a session.
+  rpc Add(TriggerServiceAddRequest) returns (TriggerServiceAddResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "trigger add";
+    option (sessionpipe.v1.cli_usage) = "trigger add <name> --on <receiver> --topic <t> [--event <e>] | --every <when> [--when state=<s>] [--when for=<who>] [--when by=<who>] [--subject <pattern>] --start <agent> | --continue <agent>:<id> --folder <dir> [--level read|safe|edits|auto] [--tools mcp__<server>,…] [--cap <n>/day] --words <text> (at this computer's terminal, with a typed yes; a clock is mon 09:00, day 08:30 or 2h)";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_REFUSED;
+  }
+
+  // Each rule, the level it runs at here, its runs today and what it did.
+  rpc List(TriggerServiceListRequest) returns (TriggerServiceListResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "trigger list";
+    option (sessionpipe.v1.cli_usage) = "trigger list [--json] (each rule, the level it runs at here, its runs today and what it did)";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.supports_json) = true;
+  }
+
+  // Pause one rule: it runs nothing until it is resumed.
+  rpc Pause(TriggerServicePauseRequest) returns (TriggerServicePauseResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "trigger pause";
+    option (sessionpipe.v1.cli_usage) = "trigger pause <name>";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
+
+  // Let a paused rule run again, at this computer's terminal, with a typed yes.
+  rpc Resume(TriggerServiceResumeRequest) returns (TriggerServiceResumeResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "trigger resume";
+    option (sessionpipe.v1.cli_usage) = "trigger resume <name> (at this computer's terminal, with a typed yes)";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+    option (sessionpipe.v1.errors) = ERROR_CODE_REFUSED;
+  }
+
+  // Take one rule away, with what it did.
+  rpc Remove(TriggerServiceRemoveRequest) returns (TriggerServiceRemoveResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "trigger remove";
+    option (sessionpipe.v1.cli_usage) = "trigger remove <name>";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
+
+  // What a sample notice, or a tick, would run; runs nothing.
+  rpc Test(TriggerServiceTestRequest) returns (TriggerServiceTestResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "trigger test";
+    option (sessionpipe.v1.cli_usage) = "trigger test <name> [--subject <id>] [--state <s>] [--for <who>] [--by <who>] [--json] (what a sample notice, or a tick, would run; runs nothing)";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
+}
+
+// Arguments for `sessionpipe triggers`: the same as `triggers status`.
+message TriggerServiceTriggersRequest {}
+
+// Result of `sessionpipe triggers`.
+message TriggerServiceTriggersResponse {
+  // Whether triggers are on, the rules, the background service, the level they run at here.
+  google.protobuf.Struct status = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe triggers on`.
+message TriggerServiceOnRequest {
+  // Turn triggers on without installing the background service.
+  bool no_service = 1;
+}
+
+// Result of `sessionpipe triggers on`.
+message TriggerServiceOnResponse {
+  // Always true after a typed yes.
+  bool enabled = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe triggers off`.
+message TriggerServiceOffRequest {}
+
+// Result of `sessionpipe triggers off`.
+message TriggerServiceOffResponse {
+  // Always false after turning triggers off.
+  bool enabled = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe triggers status`.
+message TriggerServiceStatusRequest {}
+
+// Result of `sessionpipe triggers status`.
+message TriggerServiceStatusResponse {
+  // Whether triggers are on, the rules, the background service, the level they run at here.
+  google.protobuf.Struct status = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe trigger add`: the rule as spec/CONTROL.md §14 defines it.
+message TriggerServiceAddRequest {
+  // The rule's name: lowercase letters, digits, `_` and `-`, at most 40 characters.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+  // The receiver whose notices the rule takes (`--on`); or a clock, `every`.
+  string on = 2;
+  // The topic of the receiver's notices.
+  string topic = 3;
+  // The event the rule takes; any event of the topic when absent.
+  string event = 4;
+  // A clock: `mon 09:00`, `day 08:30` or `2h` (`--every`).
+  string every = 5;
+  // Conditions on the notice: `state=<s>`, `for=<who>`, `by=<who>`.
+  repeated string when = 6;
+  // A pattern the notice's subject must match.
+  string subject = 7;
+  // The agent a run starts.
+  string start = 8;
+  // The `<agent>:<id>` session a run continues.
+  string continue = 9;
+  // The folder a run starts in.
+  string folder = 10;
+  // The level a run works at: read, safe, edits or auto.
+  string level = 11;
+  // MCP tools a run may use, `mcp__<server>`.
+  repeated string tools = 12;
+  // The most runs a day, `<n>/day`.
+  string cap = 13;
+  // The words the session is given.
+  string words = 14 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Result of `sessionpipe trigger add`.
+message TriggerServiceAddResponse {
+  // The rule's name, as written.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe trigger list`.
+message TriggerServiceListRequest {}
+
+// Result of `sessionpipe trigger list`.
+message TriggerServiceListResponse {
+  // The rules and what each did (config.proto TriggerList).
+  google.protobuf.Struct list = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe trigger pause`.
+message TriggerServicePauseRequest {
+  // The rule to pause.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe trigger pause`.
+message TriggerServicePauseResponse {
+  // Always true after pausing.
+  bool paused = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe trigger resume`.
+message TriggerServiceResumeRequest {
+  // The rule to let run again.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe trigger resume`.
+message TriggerServiceResumeResponse {
+  // Always false after resuming.
+  bool paused = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe trigger remove`.
+message TriggerServiceRemoveRequest {
+  // The rule to take away.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe trigger remove`.
+message TriggerServiceRemoveResponse {
+  // The rule's name, as it was.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe trigger test`: a sample notice, or a tick.
+message TriggerServiceTestRequest {
+  // The rule to test.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+  // The sample notice's subject.
+  string subject = 2;
+  // The sample notice's state.
+  string state = 3;
+  // Whom the sample notice is for.
+  string for = 4;
+  // Who the sample notice is by.
+  string by = 5;
+}
+
+// Result of `sessionpipe trigger test`.
+message TriggerServiceTestResponse {
+  // What the rule would run (config.proto TriggerTestAnswer).
+  google.protobuf.Struct answer = 1 [(google.api.field_behavior) = REQUIRED];
+}

@@ -53,6 +53,16 @@
 | `sessionpipe ask setup` | Agents asking agents | cli |  | Write or remove agent instructions for `sessionpipe ask` in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md. |
 | `sessionpipe wait` | Agents asking agents | cli, socket |  | Block until a remote message arrives for this session, then print it to stdout. |
 | `sessionpipe channel` | Agents asking agents | cli, socket |  | Run the Claude Code channel bridge (`--channels`) pushing incoming messages into a live session. |
+| `sessionpipe triggers` | Your rules | cli | yes | Whether this computer runs the person's trigger rules; off until they are turned on. |
+| `sessionpipe triggers on` | Your rules | cli |  | Let the rules run here by themselves, at this computer's terminal, with a typed yes. |
+| `sessionpipe triggers off` | Your rules | cli |  | Stop every rule: a run that waits is dropped, a running one stopped. |
+| `sessionpipe triggers status` | Your rules | cli | yes | On or off, the rules, the background service, and the level they run at here. |
+| `sessionpipe trigger add` | Your rules | cli |  | Add a rule: on a receiver's notice or a clock, it starts or continues a session. |
+| `sessionpipe trigger list` | Your rules | cli | yes | Each rule, the level it runs at here, its runs today and what it did. |
+| `sessionpipe trigger pause` | Your rules | cli |  | Pause one rule: it runs nothing until it is resumed. |
+| `sessionpipe trigger resume` | Your rules | cli |  | Let a paused rule run again, at this computer's terminal, with a typed yes. |
+| `sessionpipe trigger remove` | Your rules | cli |  | Take one rule away, with what it did. |
+| `sessionpipe trigger test` | Your rules | cli | yes | What a sample notice, or a tick, would run; runs nothing. |
 
 ### MCP tools (`sessionpipe mcp`)
 

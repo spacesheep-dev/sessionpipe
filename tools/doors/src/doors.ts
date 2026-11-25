@@ -14,6 +14,7 @@ export const SERVICE_FILES: readonly string[] = [
   "control_service",
   "pool_service",
   "agent_service",
+  "trigger_service",
 ];
 
 export interface DoorMcp {
