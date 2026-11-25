@@ -5,8 +5,6 @@ import { LOCAL_REPLY_SCHEMA, LOCAL_REQUEST_SCHEMA } from "../../gen/local-schema
 import { type JsonSchema, SCHEMAS, type SchemaName } from "../../gen/schemas.js";
 import { problems } from "./validate.js";
 
-/** The machine's own files' schemas (config.proto: the trigger rules file), published nowhere. */
-export { CONFIG_SCHEMAS } from "../../gen/config-schemas.js";
 export {
   DOOR_PARENTS,
   DOORS,
