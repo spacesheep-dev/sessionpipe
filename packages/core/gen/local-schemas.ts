@@ -290,6 +290,28 @@ export const LOCAL_REQUEST_SCHEMA: JsonSchema = {
         "cwd",
         "chain"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "trigger"
+        },
+        "action": {
+          "type": "string",
+          "const": "resume"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+        }
+      },
+      "required": [
+        "op",
+        "action",
+        "name"
+      ]
     }
   ]
 };

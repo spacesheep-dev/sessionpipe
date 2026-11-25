@@ -127,6 +127,20 @@ export interface LocalPoolRequest {
   code?: string | undefined;
 }
 
+/**
+ * `sessionpipe trigger resume <name>` at the terminal, for a rule the machine paused itself (its
+ * session was gone, spec/CONTROL.md §14.7): the daemon lets go of its own pause; `ok`, or `none`
+ * when it had none. It never touches the rules file, the person's.
+ */
+export interface LocalTriggerRequest {
+  /** Discriminator (`trigger`). */
+  op: "trigger";
+  /** What to do with the rule (`resume`). */
+  action: "resume";
+  /** The rule's name. */
+  name: string;
+}
+
 /** Ask another local coding agent to perform a task (`sessionpipe ask`, spec/CONTROL.md §13). */
 export interface LocalAskRequest {
   /** Discriminator (`ask`). */
@@ -152,7 +166,7 @@ export interface LocalAskRequest {
 }
 
 /** Union of every request line accepted on the daemon's local socket. */
-export type LocalRequest = LocalWaitRequest | LocalStopRequest | LocalNotesRequest | LocalPermissionRequest | LocalEventRequest | LocalStatusRequest | LocalRestartRequest | LocalQuiesceRequest | LocalHealthRequest | LocalPoolRequest | LocalAskRequest;
+export type LocalRequest = LocalWaitRequest | LocalStopRequest | LocalNotesRequest | LocalPermissionRequest | LocalEventRequest | LocalStatusRequest | LocalRestartRequest | LocalQuiesceRequest | LocalHealthRequest | LocalPoolRequest | LocalAskRequest | LocalTriggerRequest;
 
 /** Signed-in status of one Claude Code account as seen from the daemon's environment. */
 export interface LocalAccountHealth {
