@@ -226,6 +226,27 @@ message LocalPoolRequest {
   string code = 5 [(sessionpipe.v1.secret) = true];
 }
 
+// `sessionpipe trigger resume <name>` at the terminal, for a rule the machine paused itself (its
+// session was gone, spec/CONTROL.md §14.7): the daemon lets go of its own pause; `ok`, or `none`
+// when it had none. It never touches the rules file, the person's.
+message LocalTriggerRequest {
+  // Discriminator (`trigger`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "trigger"
+  ];
+  // What to do with the rule (`resume`).
+  string action = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "resume"
+  ];
+  // The rule's name.
+  string name = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,39}$"
+  ];
+}
+
 // Ask another local coding agent to perform a task (`sessionpipe ask`, spec/CONTROL.md §13).
 message LocalAskRequest {
   // Discriminator (`ask`).
@@ -293,6 +314,8 @@ message LocalRequest {
   LocalPoolRequest pool = 10;
   // Agent-to-agent ask request.
   LocalAskRequest ask = 11;
+  // Lift the machine's own pause of a trigger rule.
+  LocalTriggerRequest trigger = 12;
 }
 
 // Signed-in status of one Claude Code account as seen from the daemon's environment.
