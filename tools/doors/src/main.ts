@@ -11,8 +11,8 @@ import { schemaFiles } from "./jsonschema.js";
 import { localSchemasFile } from "./local.js";
 import { Descriptors } from "./read.js";
 import { registryFile } from "./registry.js";
-import { schemasModuleFile } from "./schemasmodule.js";
-import { typesFile } from "./types.js";
+import { configSchemasModuleFile, schemasModuleFile } from "./schemasmodule.js";
+import { CONFIG_FILES, typesFile } from "./types.js";
 
 export interface RunOptions {
   /** The repository root. */
@@ -28,13 +28,18 @@ const DOCS_DIR = "website/src/generated";
 /** The generated modules and tables outside schemas/v1, and what writes each. */
 const MODULES: Record<string, (d: Descriptors) => string> = {
   "packages/core/gen/v1.ts": (d) => typesFile(d),
-  "packages/core/gen/config.ts": (d) => typesFile(d, ["config"]),
   "packages/core/gen/local.ts": (d) => typesFile(d, ["local"]),
   "packages/core/gen/local-schemas.ts": localSchemasFile,
   "packages/core/gen/registry.ts": registryFile,
   "packages/core/gen/schemas.ts": schemasModuleFile,
   "packages/core/gen/doors.ts": doorsModuleFile,
   "shared/doors.json": doorsJsonFile,
+  "packages/core/gen/config.ts": (d) =>
+    typesFile(d, CONFIG_FILES, {
+      about: "The machine's own files' shapes as TypeScript (config.proto): never on the wire.",
+      from: "./v1.js",
+    }),
+  "packages/core/gen/config-schemas.ts": configSchemasModuleFile,
 };
 
 /** Throws when `rel`, or a folder on the way to it from the root, is a symbolic link. The
