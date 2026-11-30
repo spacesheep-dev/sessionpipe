@@ -723,9 +723,14 @@ export async function runJob(
       ...(cwdRaw ? { cwd: tilde(cwdRaw) } : {}),
       ...(r.session.model ? { model: r.session.model } : {}),
       ...(r.session.effort ? { effort: r.session.effort } : {}),
-      ...(r.session.launched_by ? { launched_by: r.session.launched_by } : {}),
-      ...(r.session.delegated_by ? { delegated_by: r.session.delegated_by } : {}),
     };
+    // A subagent's lineage is its parent, which carries the launcher and the asker (PROTOCOL.md
+    // §3). readHook leaves them off a session whose hook names its parent; they are left off
+    // here when only its facts do, as an Antigravity subagent's do (its hooks never name one).
+    if (!session.parent_id) {
+      if (r.session.launched_by) session.launched_by = r.session.launched_by;
+      if (r.session.delegated_by) session.delegated_by = r.session.delegated_by;
+    }
     const version = (facts.get(job.harness, id).harness_version as string | undefined) ?? undefined;
     const at = opts.now ?? job.at;
     /** An event of this job, with the session's next seq. */

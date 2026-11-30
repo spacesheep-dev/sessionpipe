@@ -75,6 +75,54 @@ describe("runJob", () => {
     const own = await runJob(job("SessionStart", { source: "startup" }), { state: tmp });
     expect(own.events[0]?.session.delegated_by).toBeUndefined();
   });
+  it("an Antigravity subagent whose files name its parent sends no launcher or asker, though its hooks' environment names both", async () => {
+    // A /swarm worker of a conversation the daemon started for an ask: Antigravity runs every
+    // conversation's hooks in the environment the asked one was started in, and names no parent.
+    mkdirSync(tmp, { recursive: true });
+    const gemini = path.join(tmp, "ag", ".gemini");
+    const coordinator = "5b4a3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d";
+    const worker = "e1d2c3b4-a5f6-4e7d-8c9b-0a1b2c3d4e5f";
+    const brain = path.join(gemini, "antigravity", "brain", worker, ".system_generated");
+    mkdirSync(path.join(brain, "messages"), { recursive: true });
+    writeFileSync(
+      path.join(brain, "messages", "m0.json"),
+      JSON.stringify({
+        sender: coordinator,
+        recipient: worker,
+        renderDetails: { messageTitle: "Message from @coordinator" },
+        content: "Check every link in the docs.",
+      }),
+    );
+    const env = {
+      GEMINI_CLI_HOME: gemini,
+      SESSIONPIPE_ASKED_BY: "claude-code:9a1b2c3d-0000-4000-8000-00000000a5c1",
+      SESSIONPIPE_LAUNCHED_BY: "codex:0199a8c0-2222-7000-8000-000000000002",
+    };
+    const agJob = (event: string, extra: Record<string, unknown>) => ({
+      harness: "antigravity",
+      event,
+      argv: ["antigravity", event],
+      stdin: JSON.stringify({
+        conversationId: worker,
+        workspacePaths: [`file://${tmp}`],
+        transcriptPath: path.join(brain, "logs", "transcript.jsonl"),
+        ...extra,
+      }),
+      cwd: tmp,
+      env,
+      at: Date.now(),
+    });
+    const start = await runJob(agJob("PreInvocation", { invocationNum: 0 }), { state: tmp });
+    // A tool's beat reads no facts: the parent the session's facts keep leaves them off too.
+    const beat = await runJob(agJob("PostToolUse", { stepIdx: 2 }), { state: tmp });
+    const sent = [...start.events, ...beat.events];
+    expect(sent.map((e) => e.type)).toEqual(["session.started", "turn.started", "session.heartbeat"]);
+    for (const e of sent) {
+      expect(e.session.parent_id, e.type).toBe(coordinator);
+      expect(e.session.delegated_by, e.type).toBeUndefined();
+      expect(e.session.launched_by, e.type).toBeUndefined();
+    }
+  });
   it("the effort a Claude Code hook reports goes out with the session (#210)", async () => {
     const id = "4e960f0a-fc94-4b51-a223-9c810563a481";
     const stop = {
