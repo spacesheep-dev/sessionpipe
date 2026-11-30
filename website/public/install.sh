@@ -213,14 +213,15 @@ if [ -z "$NODE" ]; then
   [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || die "Node.js checksum mismatch (expected $EXPECTED_SHA, got $ACTUAL_SHA)"
 
   mkdir -p "$DATA_DIR/runtime"
-  NODE_STAGE="$DATA_DIR/runtime/.node.$$.tmp"
+  NODE_EXTRACT="$DATA_DIR/runtime/.node-extract.$$.tmp"
   NODE_TARGET="$DATA_DIR/runtime/node"
   NODE_BACKUP="$DATA_DIR/runtime/.node.$$.old"
-  rm -rf "$NODE_STAGE" "$NODE_BACKUP"
-  mkdir -p "$NODE_STAGE"
-  tar -xzf "$TMP_DIR/$NODE_ARCHIVE" --strip-components=1 -C "$NODE_STAGE"
+  rm -rf "$NODE_EXTRACT" "$NODE_BACKUP"
+  mkdir -p "$NODE_EXTRACT"
+  tar -xzf "$TMP_DIR/$NODE_ARCHIVE" -C "$NODE_EXTRACT"
+  NODE_STAGE="$NODE_EXTRACT/node-${NODE_VERSION}-${OS}-${ARCH}"
   node_major_ok "$NODE_STAGE/bin/node" || {
-    rm -rf "$NODE_STAGE"
+    rm -rf "$NODE_EXTRACT"
     die "downloaded Node.js runtime failed to start"
   }
   if [ -e "$NODE_TARGET" ]; then
@@ -228,10 +229,10 @@ if [ -z "$NODE" ]; then
   fi
   if ! mv "$NODE_STAGE" "$NODE_TARGET"; then
     [ -e "$NODE_BACKUP" ] && mv "$NODE_BACKUP" "$NODE_TARGET"
-    rm -rf "$NODE_STAGE"
+    rm -rf "$NODE_EXTRACT"
     die "failed to place private Node.js runtime"
   fi
-  rm -rf "$NODE_BACKUP"
+  rm -rf "$NODE_EXTRACT" "$NODE_BACKUP"
   NODE="$BUNDLED_NODE"
 fi
 
@@ -266,17 +267,22 @@ const got = "sha512-" + crypto.createHash("sha512").update(fs.readFileSync(proce
 if (got !== process.argv[2]) process.exit(1);
 ' "$TGZ_FILE" "$INTEGRITY" || die "tarball integrity check failed; aborting"
 
-APP_STAGE="$DATA_DIR/.app.$$.tmp"
+APP_EXTRACT="$DATA_DIR/.app-extract.$$.tmp"
 APP_TARGET="$DATA_DIR/app"
 APP_BACKUP="$DATA_DIR/.app.$$.old"
-rm -rf "$APP_STAGE" "$APP_BACKUP"
-mkdir -p "$APP_STAGE"
-tar -xzf "$TGZ_FILE" --strip-components=1 -C "$APP_STAGE"
+rm -rf "$APP_EXTRACT" "$APP_BACKUP"
+mkdir -p "$APP_EXTRACT"
+tar -xzf "$TGZ_FILE" -C "$APP_EXTRACT"
+APP_STAGE="$APP_EXTRACT/package"
+[ -d "$APP_STAGE" ] || {
+  rm -rf "$APP_EXTRACT"
+  die "unexpected tarball layout (missing package/)"
+}
 printf '{"installer":"curl"}\n' > "$APP_STAGE/.standalone"
 
 CHECK_VER="$("$NODE" "$APP_STAGE/dist/cli.js" --version 2>/dev/null || true)"
 [ "$CHECK_VER" = "$RESOLVED_VERSION" ] || {
-  rm -rf "$APP_STAGE"
+  rm -rf "$APP_EXTRACT"
   die "extracted sessionpipe reported '${CHECK_VER:-nothing}', expected '${RESOLVED_VERSION}'"
 }
 
@@ -285,10 +291,10 @@ if [ -e "$APP_TARGET" ]; then
 fi
 if ! mv "$APP_STAGE" "$APP_TARGET"; then
   [ -e "$APP_BACKUP" ] && mv "$APP_BACKUP" "$APP_TARGET"
-  rm -rf "$APP_STAGE"
+  rm -rf "$APP_EXTRACT"
   die "failed to place sessionpipe into $APP_TARGET"
 fi
-rm -rf "$APP_BACKUP"
+rm -rf "$APP_EXTRACT" "$APP_BACKUP"
 
 BIN_FILE="$BIN_DIR/sessionpipe"
 BIN_TMP="$BIN_DIR/.sessionpipe.$$.tmp"

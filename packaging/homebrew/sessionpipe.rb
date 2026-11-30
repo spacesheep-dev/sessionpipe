@@ -1,3 +1,7 @@
+# typed: false
+# frozen_string_literal: true
+
+# Open protocol and client for coding agent sessions.
 class Sessionpipe < Formula
   desc "Open protocol and client for what your coding agents are doing"
   homepage "https://sessionpipe.org"
@@ -11,7 +15,7 @@ class Sessionpipe < Formula
     libexec.install Dir["*"]
     (bin/"sessionpipe").write <<~EOS
       #!/bin/sh
-      exec "#{Formula["node"].opt_bin}/node" "#{opt_libexec}/dist/cli.js" "$@"
+      exec "#{formula_opt_bin("node")}/node" "#{opt_libexec}/dist/cli.js" "$@"
     EOS
     chmod 0755, bin/"sessionpipe"
   end
