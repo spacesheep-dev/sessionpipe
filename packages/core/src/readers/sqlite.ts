@@ -11,10 +11,14 @@
 //            scalar that can be written as a literal.
 // Every path opens the file read-only, is bounded in time, and returns null instead of
 // throwing: a database that is busy, missing, locked or unreadable costs the caller
-// nothing but an empty read.
+// nothing but an empty read. A WAL database with no -wal beside it (its app closed) is
+// opened immutable where a way in takes a URI, so the read creates no file beside it
+// (see querySqlite).
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 export type SqliteParam = string | number;
 export type SqliteRow = Record<string, unknown>;
@@ -187,7 +191,85 @@ function viaCli(file: string, sql: string, params: SqliteParam[], o: Required<Sq
   }
 }
 
-/** One read-only query. Null means "could not read it", never an exception. */
+type Way = typeof viaNode;
+
+let uriCache: boolean | undefined;
+/** Does this Node's node:sqlite open a `file:` URI? From 22.15 and 24.0 it does. An older one
+ *  takes "file::memory:" for the name of a file, and a read-only open of a file that is not
+ *  there fails and creates nothing. The child is this same Node; the sqlite3 CLI takes one. */
+function takesUri(): boolean {
+  if (uriCache !== undefined) return uriCache;
+  uriCache = false;
+  const C = dbCtor();
+  if (C) {
+    try {
+      quiet(() => new C("file::memory:", { readOnly: true })).close();
+      uriCache = true;
+    } catch {}
+  }
+  return uriCache;
+}
+
+/** Header bytes 18 and 19 both 2: a database in WAL mode. */
+function walMode(file: string): boolean {
+  const head = new Uint8Array(20);
+  try {
+    const fd = openSync(file, "r");
+    try {
+      if (readSync(fd, head, 0, 20, 0) < 20) return false;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+  return head[18] === 2 && head[19] === 2;
+}
+
+/** A WAL database and what lies beside it, under the name it was given and the one it resolves
+ *  to (SQLite on Unix names its -wal and -shm after the file a link points to; where it does
+ *  not follow links, after the name): a `stamp` that a write to the file, and a connection
+ *  opening it, changes. `rest`: the file holds every commit. A connection that has read the
+ *  database holds a -wal until the last one closes, and a commit stays in the -wal until a
+ *  checkpoint copies it into the file; so there is no -wal, or an empty one with no -shm. (A
+ *  -shm with no -wal is a leftover that holds nothing: the last connection to close deletes the
+ *  -shm before the -wal.) Null when the file can't be stat'ed. */
+function sides(file: string): { stamp: string; rest: boolean } | null {
+  try {
+    const f = statSync(file);
+    const parts = [`${f.dev}:${f.ino}:${f.size}:${f.mtimeMs}:${f.ctimeMs}`];
+    let rest = true;
+    for (const name of new Set([path.resolve(file), realpathSync.native(file)])) {
+      const wal = statSync(`${name}-wal`, { throwIfNoEntry: false });
+      const shm = existsSync(`${name}-shm`);
+      if (wal && (wal.size > 0 || shm)) rest = false;
+      parts.push(`${wal ? wal.size : "-"}:${shm}`);
+    }
+    return { stamp: parts.join("|"), rest };
+  } catch {
+    return null;
+  }
+}
+
+/** The name an immutable open of `file` takes, or null where SQLite takes none: a Windows UNC
+ *  path (`\\server\share\…`), whose URI names the server as its authority, which SQLite
+ *  refuses. Exported for its test; `windows` is the platform's. */
+export function immutableUri(file: string, windows = process.platform === "win32"): string | null {
+  if (windows && /^[\\/]{2}/.test(path.win32.resolve(file))) return null;
+  return `${pathToFileURL(file).href}?immutable=1`;
+}
+
+/** One read-only query. Null means "could not read it", never an exception.
+ *
+ *  A WAL database whose file holds every commit is read immutable, first by each way in that
+ *  takes a URI: opened by its path it would gain a -shm and an empty -wal (node:sqlite), or not
+ *  open at all (macOS's sqlite3, or any way in, in a folder it can't write). An immutable read
+ *  takes no lock, so an app may open the database meanwhile and checkpoint into the file: its
+ *  rows count only if the file and what lies beside it are as they were, and if not it is read
+ *  once more, by its path if the app has it open now; changed a second time, it is no read. A
+ *  way in that takes no URI (node:sqlite before Node 22.15) reads it by its path, after those
+ *  that do. Anything else is opened by its path, as it always was: a writer may have it open,
+ *  and only a locking read sees its last commit. */
 export function querySqlite(
   file: string,
   sql: string,
@@ -205,17 +287,28 @@ export function querySqlite(
   } catch {
     return null;
   }
-  const ways =
+  const ways: readonly Way[] =
     o.engine === "auto"
-      ? ([viaNode, viaChild, viaCli] as const)
+      ? [viaNode, viaChild, viaCli]
       : o.engine === "node"
-        ? ([viaNode] as const)
+        ? [viaNode]
         : o.engine === "child"
-          ? ([viaChild] as const)
-          : ([viaCli] as const);
-  for (const way of ways) {
-    const r = way(file, sql, params, o);
-    if (r) return r;
+          ? [viaChild]
+          : [viaCli];
+  for (let pass = 0; pass < 2; pass++) {
+    const was = walMode(file) ? sides(file) : null;
+    const uri = was?.rest ? immutableUri(file) : null;
+    const nameFor = (way: Way): string => (uri && (way === viaCli || takesUri()) ? uri : file);
+    let moved = false;
+    for (const way of [...ways.filter((w) => nameFor(w) !== file), ...ways.filter((w) => nameFor(w) === file)]) {
+      const name = nameFor(way);
+      const r = way(name, sql, params, o);
+      if (!r) continue;
+      if (name === file || sides(file)?.stamp === was?.stamp) return r;
+      moved = true;
+      break;
+    }
+    if (!moved) return null;
   }
   return null;
 }
