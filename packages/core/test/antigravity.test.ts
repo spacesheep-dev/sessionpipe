@@ -4,10 +4,11 @@
 // registry), backfill from the data dirs, and the hooks.json paths install can take.
 // Everything runs in a temp home; the real ~/.gemini is never written.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agMatchProject,
@@ -36,12 +37,16 @@ const sqlite3Cli = (() => {
 })();
 const canMakeDb = sqliteInProcess() || sqlite3Cli;
 
-function execSql(file: string, stmts: string[]): boolean {
+/** A store from statements, in one transaction; in WAL mode, as Antigravity keeps its own, when
+ *  asked. Its one connection closes at the end, so a WAL store is left with no -wal or -shm (told
+ *  so, since macOS's sqlite3 keeps them by default). */
+function execSql(file: string, stmts: string[], wal = false): boolean {
   if (sqliteInProcess()) {
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
       DatabaseSync: new (p: string) => { exec(s: string): void; close(): void };
     };
     const db = new DatabaseSync(file);
+    if (wal) db.exec("PRAGMA journal_mode=WAL");
     db.exec("BEGIN");
     for (const s of stmts) db.exec(s);
     db.exec("COMMIT");
@@ -50,11 +55,27 @@ function execSql(file: string, stmts: string[]): boolean {
   }
   if (!sqlite3Cli) return false;
   execFileSync("sqlite3", [file], {
-    input: `BEGIN;\n${stmts.map((s) => `${s};`).join("\n")}\nCOMMIT;\n`,
+    input: `${wal ? ".filectrl persist_wal 0\nPRAGMA journal_mode=WAL;\n" : ""}BEGIN;\n${stmts.map((s) => `${s};`).join("\n")}\nCOMMIT;\n`,
     stdio: ["pipe", "ignore", "ignore"],
     timeout: 30_000,
   });
   return true;
+}
+/** Can this machine read a WAL store that nothing has open, without opening it by its path
+ *  (which would leave a -shm and a -wal beside it)? The sqlite3 CLI can, and node:sqlite can
+ *  from Node 22.15, the first to take a file: URI. */
+function walAtRestReadable(db: string): boolean {
+  if (sqlite3Cli) return true;
+  if (!sqliteInProcess()) return false;
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+    DatabaseSync: new (p: string, o: object) => { close(): void };
+  };
+  try {
+    new DatabaseSync(`${pathToFileURL(db).href}?immutable=1`, { readOnly: true }).close();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const SUMMARY_SCHEMA = [
@@ -728,6 +749,26 @@ describe("antigravity subagent parent linking and fallback titles", () => {
     expect(facts.parent_id).toBeUndefined();
     expect(facts.title).toBe("Add a README to this project");
   });
+
+  it.runIf(canMakeDb)(
+    "layer (c): a summaries db its app closed in WAL mode is read with nothing left beside it",
+    (ctx) => {
+      const data = path.join(gemini, "antigravity");
+      mkdirSync(data, { recursive: true });
+      const db = path.join(data, "conversation_summaries.db");
+      const row = `INSERT INTO conversation_summaries VALUES ('${CHILD}', '', 'checker', '${PARENT}')`;
+      expect(execSql(db, [...SUMMARY_SCHEMA, row], true)).toBe(true);
+      if (!walAtRestReadable(db)) ctx.skip();
+      expect(readdirSync(data)).toEqual(["conversation_summaries.db"]);
+      const file = path.join(data, "brain", CHILD, ".system_generated", "logs", "transcript.jsonl");
+      expect(antigravityFacts(file, { conversation: CHILD, workspaces: [], env })).toEqual({
+        parent_id: PARENT,
+        title: "checker",
+        title_source: "harness",
+      });
+      expect(readdirSync(data)).toEqual(["conversation_summaries.db"]);
+    },
+  );
 
   it("handles edge cases cleanly: non-brain transcript, malformed message JSON, blank/tag-only titles, and invalid ids", () => {
     // Standalone .system_generated/logs/transcript.jsonl outside brain/ still resolves sibling messages/.

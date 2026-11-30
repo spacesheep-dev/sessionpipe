@@ -2,9 +2,15 @@
 // The read-only SQLite reader with each of its three ways in faked, so every branch runs
 // on every Node: a `node:sqlite` that is missing, that has no DatabaseSync, that throws
 // on open, on exec, on the query or on close; a child or a CLI that prints nothing, or
-// something that is not an array; a file that cannot even be stat'ed. The real engines
-// are run against a real store in devin.test.ts.
-import { afterEach, describe, expect, it, vi } from "vitest";
+// something that is not an array; a file that cannot even be stat'ed; and, for a WAL
+// database, the name each is given, which way goes first, and a read the file changed
+// under. The real engines are run against a real store in devin.test.ts, and against WAL
+// stores in sqlite-wal.test.ts.
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Mod = typeof import("../src/readers/sqlite.js");
 type Plan = {
@@ -13,6 +19,10 @@ type Plan = {
   all?: Error;
   close?: Error;
   rows?: unknown;
+  /** A node:sqlite before 22.15: it takes a URI for the name of a file that is not there. */
+  noUri?: boolean;
+  /** What happens to the file while a query runs (an app opens it, writes, checkpoints). */
+  during?: () => void;
 };
 const opened: { file: string; options: Record<string, unknown> }[] = [];
 let plan: Plan = {};
@@ -20,6 +30,7 @@ class FakeDb {
   constructor(file: string, options: Record<string, unknown>) {
     opened.push({ file, options });
     if (plan.ctor) throw plan.ctor;
+    if (plan.noUri && file.startsWith("file:")) throw new Error("unable to open database file");
   }
   exec(_sql: string): void {
     if (plan.exec) throw plan.exec;
@@ -28,6 +39,7 @@ class FakeDb {
     return {
       all: () => {
         if (plan.all) throw plan.all;
+        plan.during?.();
         return plan.rows;
       },
     };
@@ -185,5 +197,206 @@ describe("sqlite: the child and the CLI", () => {
       },
     });
     expect(sq(unstat, "auto")).toBeNull();
+  });
+});
+
+/** A file that begins as a database does: SQLite's magic, a page size, and bytes 18 and 19,
+ *  which say which journal it keeps (2 and 2 for WAL, 1 and 1 for a rollback journal). */
+function header(dir: string, name: string, write: number, read: number): string {
+  const b = Buffer.alloc(100);
+  b.write("SQLite format 3\0", 0, "latin1");
+  b.writeUInt16BE(4096, 16);
+  b[18] = write;
+  b[19] = read;
+  const file = path.join(dir, name);
+  writeFileSync(file, b);
+  return file;
+}
+const uriOf = (file: string) => `${pathToFileURL(file).href}?immutable=1`;
+/** What the in-process way opened, less its one probe of whether this Node takes a URI. */
+const files = () => opened.map((o) => o.file).filter((f) => f !== "file::memory:");
+const WAL_FRAMES = Buffer.alloc(4128); // a -wal header and one frame: a commit not yet in the file
+const SHM = Buffer.alloc(32768);
+
+describe("sqlite: the name each way in opens, and which goes first", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "sp-sqlite-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  /** The fakes, on the real file system: what lies beside a file is what is there. */
+  const fake = (exec: (file: string, args: string[]) => string = () => "[]") =>
+    load({ sqlite: () => ({ DatabaseSync: FakeDb }), exec, exists: existsSync });
+
+  it("a WAL database with no -wal beside it is an immutable URI to all three, escaped; so is one with a leftover -shm or an empty -wal", async () => {
+    const file = header(dir, "at rest #1.db", 2, 2);
+    const uri = uriOf(file);
+    expect(uri).toMatch(/^file:\/\/\/.*at%20rest%20%231\.db\?immutable=1$/);
+    const m = await fake();
+    plan = { rows: [{ n: 1 }] };
+    expect(m.querySqlite(file, "SELECT 1", [], { engine: "node" })).toEqual([{ n: 1 }]);
+    // Asked once whether this node:sqlite takes a URI, then opened by one.
+    expect(opened).toEqual([
+      { file: "file::memory:", options: { readOnly: true } },
+      { file: uri, options: { readOnly: true, timeout: 2000 } },
+    ]);
+    expect(m.querySqlite(file, "SELECT 1", [], { engine: "child" })).toEqual([]);
+    expect(calls[0]?.args.slice(4)).toEqual([uri, "SELECT 1", "[]", "2000"]);
+    expect(m.querySqlite(file, "SELECT 1", [], { engine: "cli" })).toEqual([]);
+    expect(calls[1]?.args).toEqual(["-readonly", "-json", uri, "SELECT 1"]);
+    // The last connection to close deletes the -shm before the -wal: a -shm alone holds nothing.
+    writeFileSync(`${file}-shm`, SHM);
+    expect(m.querySqlite(file, "SELECT 1", [], { engine: "node" })).toEqual([{ n: 1 }]);
+    rmSync(`${file}-shm`);
+    writeFileSync(`${file}-wal`, "");
+    expect(m.querySqlite(file, "SELECT 1", [], { engine: "node" })).toEqual([{ n: 1 }]);
+    expect(files()).toEqual([uri, uri, uri]);
+  });
+
+  it("one whose -wal holds a commit, or whose empty -wal has its -shm, a rollback-journal one, one with a single byte at 2 and a short file are opened by their path", async () => {
+    // A -wal with no -shm: a writer in exclusive locking mode, or a copy made with its -wal.
+    const held = header(dir, "held.db", 2, 2);
+    writeFileSync(`${held}-wal`, WAL_FRAMES);
+    const open = header(dir, "open.db", 2, 2);
+    writeFileSync(`${open}-wal`, "");
+    writeFileSync(`${open}-shm`, SHM);
+    const rollback = header(dir, "rollback.db", 1, 1);
+    const half = header(dir, "half.db", 2, 1);
+    const short = path.join(dir, "short.db");
+    writeFileSync(short, "SQLite format 3\0");
+    const m = await fake();
+    plan = { rows: [] };
+    for (const f of [held, open, rollback, half, short])
+      expect(m.querySqlite(f, "SELECT 1", [], { engine: "node" }), f).toEqual([]);
+    expect(opened.map((o) => o.file)).toEqual([held, open, rollback, half, short]);
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "a link to a WAL database is judged by what lies beside the file it points to, and beside the link",
+    async () => {
+      const real = path.join(dir, "real");
+      const links = path.join(dir, "links");
+      mkdirSync(real);
+      mkdirSync(links);
+      // Its app has the file open: SQLite keeps the -wal and -shm beside the file a link points to.
+      const held = header(real, "held.db", 2, 2);
+      writeFileSync(`${held}-wal`, WAL_FRAMES);
+      writeFileSync(`${held}-shm`, SHM);
+      // A build of SQLite that does not follow the link keeps them beside the link instead.
+      header(real, "beside.db", 2, 2);
+      writeFileSync(path.join(links, "beside.db-wal"), WAL_FRAMES);
+      header(real, "idle.db", 2, 2);
+      for (const f of ["held.db", "beside.db", "idle.db"]) symlinkSync(path.join(real, f), path.join(links, f));
+      const m = await fake();
+      plan = { rows: [] };
+      for (const f of ["held.db", "beside.db", "idle.db"])
+        expect(m.querySqlite(path.join(links, f), "SELECT 1", [], { engine: "node" }), f).toEqual([]);
+      expect(files()).toEqual([
+        path.join(links, "held.db"),
+        path.join(links, "beside.db"),
+        uriOf(path.join(links, "idle.db")),
+      ]);
+    },
+  );
+
+  it("on a Node whose node:sqlite takes no URI, the CLI reads it immutable first, and the others by its path after", async () => {
+    const file = header(dir, "at-rest.db", 2, 2);
+    const m = await fake((f) => (f === "sqlite3" ? '[{"from":"cli"}]' : ""));
+    plan = { noUri: true, rows: [{ from: "node" }] };
+    expect(m.querySqlite(file, "SELECT 1")).toEqual([{ from: "cli" }]);
+    expect(calls).toEqual([{ file: "sqlite3", args: ["-readonly", "-json", uriOf(file), "SELECT 1"] }]);
+    expect(files()).toEqual([]);
+    // With no sqlite3 there, node:sqlite reads it by its path, as it did before.
+    const noCli = await fake((f) => {
+      if (f === "sqlite3") throw new Error("spawn sqlite3 ENOENT");
+      return "";
+    });
+    expect(noCli.querySqlite(file, "SELECT 1")).toEqual([{ from: "node" }]);
+    expect(files()).toEqual([file]);
+  });
+
+  it("on a Node with no node:sqlite in this process (20, or 22.12 unflagged), the CLI's URI goes first and the child's path after", async () => {
+    const file = header(dir, "at-rest.db", 2, 2);
+    const m = await load({
+      sqlite: () => {
+        throw new Error("No such built-in module: node:sqlite");
+      },
+      exec: (f) => {
+        if (f === "sqlite3") throw new Error("spawn sqlite3 ENOENT");
+        return '[{"from":"child"}]';
+      },
+      exists: existsSync,
+    });
+    expect(m.querySqlite(file, "SELECT 1")).toEqual([{ from: "child" }]);
+    expect(calls.map((c) => [c.file, c.file === "sqlite3" ? c.args[2] : c.args[4]])).toEqual([
+      ["sqlite3", uriOf(file)],
+      [process.execPath, file],
+    ]);
+  });
+
+  it("a database at rest that no way in reads is no read, and none opens it by its path", async () => {
+    const file = header(dir, "no-table.db", 2, 2);
+    const m = await fake(() => {
+      throw new Error("no such table: conversation_summaries");
+    });
+    plan = { all: new Error("no such table: conversation_summaries") };
+    expect(m.querySqlite(file, "SELECT 1")).toBeNull();
+    expect(files()).toEqual([uriOf(file)]);
+    expect(calls.map((c) => (c.file === "sqlite3" ? c.args[2] : c.args[4]))).toEqual([uriOf(file), uriOf(file)]);
+  });
+
+  it("a read the file changed under is made again: immutable while it rests, by its path once its app has it open; changed twice, it is no read", async () => {
+    const file = header(dir, "busy.db", 2, 2);
+    const uri = uriOf(file);
+    const m = await fake();
+    // An app opens it, commits and checkpoints into the file, and closes, all during the first read.
+    let checkpoints = 1;
+    plan = {
+      rows: [{ n: 1 }],
+      during: () => {
+        if (checkpoints-- > 0) appendFileSync(file, Buffer.alloc(4096));
+      },
+    };
+    expect(m.querySqlite(file, "SELECT 1", [], { engine: "node" })).toEqual([{ n: 1 }]);
+    expect(files()).toEqual([uri, uri]);
+    // It opens it during the read and still has it open: the read is made again by the path.
+    opened.length = 0;
+    plan = { rows: [{ n: 2 }], during: () => writeFileSync(`${file}-wal`, WAL_FRAMES) };
+    expect(m.querySqlite(file, "SELECT 1", [], { engine: "node" })).toEqual([{ n: 2 }]);
+    expect(files()).toEqual([uri, file]);
+    rmSync(`${file}-wal`);
+    // Written to under both reads: no rows, rather than rows torn between two states of the file.
+    opened.length = 0;
+    plan = { rows: [{ n: 3 }], during: () => appendFileSync(file, Buffer.alloc(4096)) };
+    expect(m.querySqlite(file, "SELECT 1", [], { engine: "node" })).toBeNull();
+    expect(files()).toEqual([uri, uri]);
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "a WAL database whose -wal can't be stat'ed is opened by its path, and one gone under the read is read again",
+    async () => {
+      const file = header(dir, "loop.db", 2, 2);
+      symlinkSync("loop.db-wal", `${file}-wal`); // a link to itself: stat says ELOOP
+      const m = await fake();
+      plan = { rows: [] };
+      expect(m.querySqlite(file, "SELECT 1", [], { engine: "node" })).toEqual([]);
+      expect(files()).toEqual([file]);
+      rmSync(`${file}-wal`);
+      opened.length = 0;
+      plan = { rows: [{ n: 1 }], during: () => rmSync(file, { force: true }) };
+      expect(m.querySqlite(file, "SELECT 1", [], { engine: "node" })).toEqual([{ n: 1 }]);
+      expect(files()).toEqual([uriOf(file), file]);
+    },
+  );
+
+  it("a Windows UNC path gets no immutable URI, since SQLite refuses its server as an authority", async () => {
+    const { immutableUri } = await import("../src/readers/sqlite.js");
+    expect(immutableUri("\\\\fileserver\\home\\u\\AppData\\Roaming\\devin\\cli\\sessions.db", true)).toBeNull();
+    expect(immutableUri("//fileserver/home/u/sessions.db", true)).toBeNull();
+    expect(immutableUri("C:\\Users\\u\\.gemini\\antigravity\\conversation_summaries.db", true)).toMatch(
+      /\?immutable=1$/,
+    );
+    const unix = path.join(os.tmpdir(), "x y.db");
+    expect(immutableUri(unix, false)).toBe(uriOf(unix));
   });
 });
