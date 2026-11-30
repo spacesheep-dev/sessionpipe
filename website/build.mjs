@@ -210,11 +210,30 @@ const withMarks = (text, file) =>
     if (!(k in marks)) throw new Error(`${file}: no mark "${k}"`);
     return marks[k];
   });
+// The 3-way install switcher (Homebrew · curl · npx): radio buttons drive CSS :has(),
+// so it works with no JavaScript; copy.js adds the sliding thumb and OS default.
+const installSwitcher = (id) =>
+  `<div class="installer" data-installer><div class="inst-bar"><span class="inst-tabs" role="radiogroup" aria-label="Install method"><label><input type="radio" name="inst-${id}" value="brew" checked><span class="seg">Homebrew</span></label><label><input type="radio" name="inst-${id}" value="curl"><span class="seg">curl</span></label><label><input type="radio" name="inst-${id}" value="npx"><span class="seg">npx</span></label></span><span class="inst-meta"><span data-m="brew">No Node needed</span><span data-m="curl">Bundles Node if missing</span><span data-m="npx">Node 20+</span></span></div><div class="inst-cmds"><p class="cmd" data-m="brew"><span class="p" aria-hidden="true">$</span><code>brew install spacesheep-dev/tap/sessionpipe</code><button type="button" class="copy" data-text="brew install spacesheep-dev/tap/sessionpipe" hidden>Copy</button></p><p class="cmd" data-m="curl"><span class="p" aria-hidden="true">$</span><code>curl -fsSL https://sessionpipe.org/install.sh | sh</code><button type="button" class="copy" data-text="curl -fsSL https://sessionpipe.org/install.sh | sh" hidden>Copy</button></p><p class="cmd" data-m="npx"><span class="p" aria-hidden="true">$</span><code>npx sessionpipe install</code><button type="button" class="copy" data-text="npx sessionpipe install" hidden>Copy</button></p></div><p class="inst-next"><span data-m="brew">Then run <code>sessionpipe install</code> or <code>sessionpipe connect &lt;receiver&gt;</code>.</span><span data-m="curl">Then run <code>sessionpipe install</code> or <code>sessionpipe connect &lt;receiver&gt;</code>. <a href="/install.sh">Inspect script</a></span><span data-m="npx">Installs globally and hooks every agent on this machine.</span></p></div>`;
+
+const installMarkdown = [
+  "```sh",
+  "# Homebrew (macOS & Linux — no Node required)",
+  "brew install spacesheep-dev/tap/sessionpipe",
+  "",
+  "# curl (macOS & Linux — bundles a private Node runtime if missing)",
+  "curl -fsSL https://sessionpipe.org/install.sh | sh",
+  "",
+  "# npx (any OS with Node 20+)",
+  "npx sessionpipe install",
+  "```",
+].join("\n");
+
 // A hand-written page's shared pieces: {{downloads}}, the GUI's buttons (gui-download.html);
-// {{team}}, who made it. Both before withGui, which fills the downloads' links.
+// {{install:<id>}}, the 3-way installer switcher; {{team}}, who made it. Both before withGui.
 const pagePartials = (text) =>
   text
     .replace("{{downloads}}", read("website/src/pages/gui-download.html").replace(/^<!--[\s\S]*?-->\n/, ""))
+    .replace(/\{\{install:([a-z0-9-]+)\}\}/g, (_, id) => installSwitcher(id))
     .replace("{{team}}", () => team);
 // spacesheep's flying sheep, as spacesheep.dev draws it (assets/brand/sheep-logo.ts): the wool is
 // open on paper and filled white in the dark scheme, where the ink deepens, as on that site
@@ -676,9 +695,12 @@ for (const [pathname, file, title, description] of [
     "Who speaks the sessionpipe protocol, and how to list yours.",
   ],
 ]) {
-  const md = rewriteLinks(withGui(read(file), file), { ...specPath, ...rootPath }, "spec/");
+  const rawMd = rewriteLinks(withGui(read(file), file), { ...specPath, ...rootPath }, "spec/");
+  const md = rawMd.replace(/\{\{install:[a-z0-9-]+\}\}/g, installMarkdown);
   twin(pathname, md);
-  const body = `<article class="prose">${marked.parse(md)}</article>`;
+  const body = `<article class="prose">${marked
+    .parse(rawMd)
+    .replace(/<p>\{\{install:([a-z0-9-]+)\}\}<\/p>/g, (_, id) => installSwitcher(id))}</article>`;
   write(pathname, page({ title, description, body, pathname }));
 }
 

@@ -23,12 +23,16 @@ to a privacy tier per sink. A receiver is the server at a sink's URL.
 
 ## Setting it up
 
+- Install the CLI (no Node needed with Homebrew or curl):
+  - Homebrew: `brew install spacesheep-dev/tap/sessionpipe`
+  - curl (macOS & Linux; bundles a private Node runtime if missing): `curl -fsSL https://sessionpipe.org/install.sh | sh`
+  - npx (any OS with Node 20+): `npx sessionpipe install`
 - To a receiver that offers pairing, one command per machine:
-  `npx sessionpipe connect <receiver>`. It prints six digits that the person approves with a
-  passkey on a device where they are signed in to the receiver. You cannot approve it for
-  them: tell them the digits and wait.
-- Hooks only, nothing sent anywhere: `npx sessionpipe install`, then `sessionpipe tail --tier 1`
-  to watch events locally.
+  `sessionpipe connect <receiver>` (or `npx sessionpipe connect <receiver>`). It prints six
+  digits that the person approves with a passkey on a device where they are signed in to the
+  receiver. You cannot approve it for them: tell them the digits and wait.
+- Hooks only, nothing sent anywhere: `sessionpipe install` (or `npx sessionpipe install`), then
+  `sessionpipe tail --tier 1` to watch events locally.
 - Add a destination later: `sessionpipe sink add <url> --tier <0-3> --token <t>`.
 - Check the result with `sessionpipe doctor`; read state with `sessionpipe status --json`.
 

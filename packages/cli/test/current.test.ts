@@ -1025,3 +1025,39 @@ describe("a service file that names what is gone (`stale`)", () => {
     expect(sim.placed).toBe(0);
   });
 });
+
+describe("Homebrew and standalone installs", () => {
+  it("points a Homebrew install to `brew upgrade` followed by `sessionpipe update`", async () => {
+    const { out } = run({}, { prefix: null, brew: "sessionpipe" });
+    expect(await out).toEqual({
+      state: "failed",
+      error: "sessionpipe 1.1.0 is out and this copy is 1.0.0; Homebrew manages this install",
+      next: "brew upgrade sessionpipe && sessionpipe update",
+    });
+  });
+
+  it("updates a writable standalone install without an npm prefix", async () => {
+    const { sim, out } = run(
+      { status: [st("1.0.0"), st("1.1.0"), st("1.1.0")] },
+      { prefix: null, standalone: "/h/.local/share/sessionpipe/app" },
+    );
+    expect((await out).state).toBe("current");
+    expect(sim.installs).toEqual([["1.1.0", []]]);
+  });
+
+  it("points an unwritable standalone install back to the curl installer", async () => {
+    const { out } = run(
+      {},
+      {
+        prefix: null,
+        standalone: "/opt/sessionpipe/app",
+        unwritable: "/opt/sessionpipe/app isn't writable by this user",
+      },
+    );
+    expect(await out).toEqual({
+      state: "failed",
+      error: "sessionpipe 1.1.0 is out and this copy is 1.0.0, but /opt/sessionpipe/app isn't writable by this user",
+      next: "curl -fsSL https://sessionpipe.org/install.sh | sh",
+    });
+  });
+});

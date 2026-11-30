@@ -3,6 +3,7 @@
 // order, which copies may update, the install with npm and the registry stood in for
 // (no test touches the network), the once-a-day clock kept on disk, every way to turn
 // it off, the idle gate, and who restarts the daemon onto the new code.
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -37,8 +38,10 @@ import {
   type ExecResult,
   execCapture,
   globalPrefix,
+  homebrewFormula,
   installedVersion,
   installInto,
+  installStandalone,
   installVersion,
   isNewer,
   latestVersion,
@@ -46,6 +49,9 @@ import {
   npmDo,
   prefixOf,
   REGISTRY_LATEST,
+  registryBase,
+  standaloneRoot,
+  standaloneUnwritable,
   steadyDir,
   unwritable,
 } from "../src/update.js";
@@ -1005,5 +1011,210 @@ process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1000);`,
     });
     expect(code).toBe(0);
     expect(lines[0]).toMatch(/the daemon exited \(code 3\); starting it again/);
+  });
+});
+
+describe("Homebrew and standalone installs", () => {
+  function standaloneCopy(version = "0.5.0"): { root: string; dist: string } {
+    const root = path.join(tmp, "standalone", "app");
+    const dist = path.join(root, "dist");
+    mkdirSync(dist, { recursive: true });
+    writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "sessionpipe", version }));
+    writeFileSync(path.join(root, ".standalone"), '{"installer":"curl"}\n');
+    writeFileSync(path.join(dist, "cli.js"), `console.log(${JSON.stringify(version)});\n`);
+    return { root, dist };
+  }
+
+  it("recognizes Homebrew Cellar and opt layouts and reports them in autoUpdateOff", () => {
+    expect(homebrewFormula("/opt/homebrew/Cellar/sessionpipe/0.18.6/libexec/dist")).toBe("sessionpipe");
+    expect(homebrewFormula("/usr/local/opt/sessionpipe/libexec/dist")).toBe("sessionpipe");
+    expect(homebrewFormula("/opt/homebrew/Cellar/sessionpipe@0.18/0.18.6/libexec/dist")).toBe("sessionpipe@0.18");
+    expect(homebrewFormula("/usr/local/lib/node_modules/sessionpipe/dist")).toBeNull();
+    expect(
+      autoUpdateOff({ env: {}, config: {}, distDir: "/opt/homebrew/Cellar/sessionpipe/0.18.6/libexec/dist" }),
+    ).toBe("installed with Homebrew (`brew upgrade sessionpipe`)");
+  });
+
+  it("recognizes standalone installs and checks writability for autoUpdateOff", () => {
+    const { root, dist } = standaloneCopy();
+    expect(standaloneRoot(dist)).toBe(root);
+    expect(standaloneRoot(path.join(tmp, "nope", "dist"))).toBeNull();
+    expect(standaloneUnwritable(root)).toBeNull();
+    expect(autoUpdateOff({ env: {}, config: {}, distDir: dist })).toBeNull();
+    expect(standaloneUnwritable(path.join(tmp, "missing-standalone", "app"))).toContain("isn't writable by this user");
+    if (posix) {
+      chmodSync(root, 0o555);
+      try {
+        expect(autoUpdateOff({ env: {}, config: {}, distDir: dist })).toContain("isn't writable by this user");
+      } finally {
+        chmodSync(root, 0o755);
+      }
+    }
+  });
+
+  it("registryBase uses npm_config_registry or falls back to registry.npmjs.org", () => {
+    expect(registryBase({})).toBe("https://registry.npmjs.org");
+    expect(registryBase({ npm_config_registry: "https://mirror.example///" })).toBe("https://mirror.example");
+    expect(registryBase({ NPM_CONFIG_REGISTRY: "not-a-url" })).toBe("https://registry.npmjs.org");
+  });
+
+  it("installStandalone validates registry metadata, tarball integrity, extraction, rollback, and verification", async () => {
+    expect(
+      await installStandalone("0.6.0", { node: process.execPath, distDir: path.join(tmp, "x"), harnesses: [] }),
+    ).toEqual({ ok: false, stage: "prefix", error: "this copy isn't a standalone install" });
+
+    const { root, dist } = standaloneCopy("0.5.0");
+    const tarballBytes = Buffer.from("fake-tgz-bytes");
+    const goodIntegrity = `sha512-${createHash("sha512").update(tarballBytes).digest("base64")}`;
+
+    const mkFetch = (meta: () => Promise<Response>, tgz?: () => Promise<Response>): typeof fetch =>
+      (async (u: string | URL) => {
+        const s = String(u);
+        if (s.endsWith("/sessionpipe/0.6.0")) return meta();
+        return (tgz ?? (async () => new Response(tarballBytes, { status: 200 })))();
+      }) as typeof fetch;
+
+    const base = { node: process.execPath, distDir: dist, harnesses: [] as string[], env: {} };
+
+    // Registry HTTP error and network throw
+    expect(
+      await installStandalone("0.6.0", { ...base, fetch: mkFetch(async () => new Response("", { status: 502 })) }),
+    ).toEqual({ ok: false, stage: "npm", error: "registry answered HTTP 502" });
+    expect(
+      await installStandalone("0.6.0", {
+        ...base,
+        fetch: mkFetch(async () => {
+          throw new Error("offline");
+        }),
+      }),
+    ).toEqual({ ok: false, stage: "npm", error: "registry fetch: offline" });
+
+    // Missing tarball URL or sha512 integrity
+    expect(
+      await installStandalone("0.6.0", {
+        ...base,
+        fetch: mkFetch(async () => new Response(JSON.stringify({ dist: { tarball: "ftp://bad" } }))),
+      }),
+    ).toEqual({ ok: false, stage: "npm", error: "registry named no tarball URL" });
+    expect(
+      await installStandalone("0.6.0", {
+        ...base,
+        fetch: mkFetch(
+          async () =>
+            new Response(JSON.stringify({ dist: { tarball: "https://r.example/a.tgz", integrity: "sha1-old" } })),
+        ),
+      }),
+    ).toEqual({ ok: false, stage: "npm", error: "registry named no sha512 integrity" });
+
+    const goodMeta = async () =>
+      new Response(
+        JSON.stringify({ dist: { tarball: "https://r.example/sessionpipe-0.6.0.tgz", integrity: goodIntegrity } }),
+      );
+
+    // Tarball HTTP error, network throw, and integrity mismatch
+    expect(
+      await installStandalone("0.6.0", {
+        ...base,
+        fetch: mkFetch(goodMeta, async () => new Response("", { status: 404 })),
+      }),
+    ).toEqual({ ok: false, stage: "npm", error: "tarball download answered HTTP 404" });
+    expect(
+      await installStandalone("0.6.0", {
+        ...base,
+        fetch: mkFetch(goodMeta, async () => {
+          throw new Error("reset");
+        }),
+      }),
+    ).toEqual({ ok: false, stage: "npm", error: "tarball download: reset" });
+    expect(
+      await installStandalone("0.6.0", {
+        ...base,
+        fetch: mkFetch(goodMeta, async () => new Response(Buffer.from("tampered"), { status: 200 })),
+      }),
+    ).toEqual({ ok: false, stage: "verify", error: "tarball integrity mismatch; nothing was changed" });
+
+    // tar extraction failure
+    const failTar: Exec = async () => ({ code: 1, stdout: "", stderr: "tar: broken archive" });
+    expect(await installStandalone("0.6.0", { ...base, fetch: mkFetch(goodMeta), exec: failTar })).toEqual({
+      ok: false,
+      stage: "npm",
+      error: "tar extract: tar: broken archive",
+    });
+
+    // Staged tarball has wrong version (or none)
+    const emptyTar: Exec = async () => ({ code: 0, stdout: "", stderr: "" });
+    expect(await installStandalone("0.6.0", { ...base, fetch: mkFetch(goodMeta), exec: emptyTar })).toEqual({
+      ok: false,
+      stage: "verify",
+      error: "tarball holds nothing, not 0.6.0",
+    });
+
+    const stageExec =
+      (stagedVer: string, reportedVer: string): Exec =>
+      async (argv) => {
+        if (argv[0] === "tar") {
+          const dir = argv[argv.indexOf("-C") + 1] as string;
+          mkdirSync(path.join(dir, "dist"), { recursive: true });
+          writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "sessionpipe", version: stagedVer }));
+          writeFileSync(path.join(dir, "dist", "cli.js"), `console.log(${JSON.stringify(reportedVer)});\n`);
+          return { code: 0, stdout: "", stderr: "" };
+        }
+        return { code: 0, stdout: `${reportedVer}\n`, stderr: "" };
+      };
+
+    expect(
+      await installStandalone("0.6.0", { ...base, fetch: mkFetch(goodMeta), exec: stageExec("0.5.9", "0.5.9") }),
+    ).toEqual({ ok: false, stage: "verify", error: "tarball holds 0.5.9, not 0.6.0" });
+
+    // Swap failure rolls back the backup so the old install stays intact
+    let calls = 0;
+    const failSwap = (from: string, to: string): void => {
+      calls++;
+      if (calls === 2) throw new Error("EXDEV");
+      // Perform backup rename and rollback rename for real
+      if (existsSync(from)) {
+        mkdirSync(path.dirname(to), { recursive: true });
+        writeFileSync(path.join(tmp, "moved"), `${from}->${to}`);
+      }
+    };
+    expect(
+      await installStandalone("0.6.0", {
+        ...base,
+        fetch: mkFetch(goodMeta),
+        exec: stageExec("0.6.0", "0.6.0"),
+        rename: failSwap,
+      }),
+    ).toEqual({ ok: false, stage: "npm", error: "swap failed: EXDEV" });
+    expect(existsSync(path.join(root, ".standalone"))).toBe(true);
+
+    // Post-swap verification mismatch
+    expect(
+      await installStandalone("0.6.0", { ...base, fetch: mkFetch(goodMeta), exec: stageExec("0.6.0", "bad") }),
+    ).toEqual({ ok: false, stage: "verify", error: `standalone copy in ${root} says nothing, not 0.6.0` });
+
+    // Happy path through installVersion + default global fetch & real renameSync
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = mkFetch(goodMeta);
+    try {
+      const ok = await installVersion("0.6.0", {
+        node: process.execPath,
+        distDir: dist,
+        harnesses: [],
+        exec: stageExec("0.6.0", "0.6.0"),
+      });
+      expect(ok.ok).toBe(true);
+      expect(readFileSync(path.join(root, ".standalone"), "utf8")).toContain("curl");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // Exercise default exec (execCapture) on a real tar failure
+    const badRes = await installStandalone("0.6.0", {
+      node: process.execPath,
+      distDir: dist,
+      harnesses: [],
+      fetch: mkFetch(goodMeta),
+    });
+    expect(badRes.ok).toBe(false);
   });
 });

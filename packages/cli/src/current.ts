@@ -66,7 +66,11 @@ export interface CurrentDeps {
   cli: string;
   /** The prefix npm installed this copy into; null when npm didn't (a checkout, a dev build). */
   prefix: string | null;
-  /** Why npm can't write that prefix, or null. */
+  /** The Homebrew formula name when Homebrew installed this copy, else null. */
+  brew?: string | null;
+  /** The standalone (`install.sh`) app directory when installed that way, else null. */
+  standalone?: string | null;
+  /** Why this copy can't be written in place, or null. */
   unwritable: string | null;
   /** The system this runs on: how a path is quoted in a command it prints, and whether
    *  there is a `sudo` to name. */
@@ -166,25 +170,37 @@ export async function bringCurrent(d: CurrentDeps, o: { installed?: boolean } = 
       d.say({ mark: "warn", text: `couldn't ask npm for the newest release: ${unasked}` });
     }
   if (target !== d.version) {
-    if (!d.prefix)
+    if (d.brew)
+      return {
+        state: "failed",
+        error: `sessionpipe ${target} is out and this copy is ${d.version}; Homebrew manages this install`,
+        next: `brew upgrade ${d.brew} && sessionpipe update`,
+      };
+    if (!d.prefix && !d.standalone)
       return {
         state: "failed",
         error: `sessionpipe ${target} is out and this copy is ${d.version}, but npm didn't install this copy (it runs from ${d.distDir}), so npm can't update it`,
         next: "npx sessionpipe@latest update",
       };
     if (d.unwritable)
-      // Windows has no sudo: the same command does it all from a terminal that may write there.
-      return d.platform === "win32"
+      return d.standalone
         ? {
             state: "failed",
-            error: `sessionpipe ${target} is out and this copy is ${d.version}, but ${d.unwritable}. Open a terminal as administrator and run this there`,
-            next: "sessionpipe update",
-          }
-        : {
-            state: "failed",
             error: `sessionpipe ${target} is out and this copy is ${d.version}, but ${d.unwritable}`,
-            next: `sudo npm install -g --prefix ${shq(d.prefix, d.platform)} sessionpipe@${target} && sessionpipe update`,
-          };
+            next: "curl -fsSL https://sessionpipe.org/install.sh | sh",
+          }
+        : // Windows has no sudo: the same command does it all from a terminal that may write there.
+          d.platform === "win32"
+          ? {
+              state: "failed",
+              error: `sessionpipe ${target} is out and this copy is ${d.version}, but ${d.unwritable}. Open a terminal as administrator and run this there`,
+              next: "sessionpipe update",
+            }
+          : {
+              state: "failed",
+              error: `sessionpipe ${target} is out and this copy is ${d.version}, but ${d.unwritable}`,
+              next: `sudo npm install -g --prefix ${shq(d.prefix as string, d.platform)} sessionpipe@${target} && sessionpipe update`,
+            };
   }
 
   // The service's own copy, when that is another install than this one.

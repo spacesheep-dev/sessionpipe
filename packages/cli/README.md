@@ -7,7 +7,11 @@ choose per destination; secrets are removed on your machine before anything leav
 it; it goes to your server, to a file, or nowhere at all.
 
 ```sh
-npx sessionpipe install        # writes the hooks, backfills 30 days locally
+# Install via Homebrew, curl (no Node needed), or npx:
+brew install spacesheep-dev/tap/sessionpipe
+curl -fsSL https://sessionpipe.org/install.sh | sh
+
+sessionpipe install            # writes the hooks, backfills 30 days locally (or `npx sessionpipe install`)
 sessionpipe tail --tier 1      # watch events, no server needed
 sessionpipe sink add https://your-receiver.example --tier 1 --token <t>
 sessionpipe doctor             # what is wired, hook timing, sink state
