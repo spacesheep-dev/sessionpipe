@@ -21,7 +21,7 @@ describe("homebrew-formula", () => {
     expect(rb).toContain('url "https://registry.npmjs.org/sessionpipe/-/sessionpipe-0.18.6.tgz"');
     expect(rb).toContain(`sha256 "${sha}"`);
     expect(rb).toContain('depends_on "node"');
-    expect(rb).toContain('#{Formula["node"].opt_bin}/node');
+    expect(rb).toContain('#{formula_opt_bin("node")}/node');
     expect(rb).toContain("#{opt_libexec}/dist/cli.js");
     expect(rb).toContain("brew upgrade sessionpipe");
   });

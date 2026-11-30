@@ -16,7 +16,11 @@ export function renderFormula({ version, sha256, registry = "https://registry.np
   if (typeof version !== "string" || !VERSION_RE.test(version)) throw new Error(`invalid version: ${version}`);
   if (typeof sha256 !== "string" || !SHA256_RE.test(sha256)) throw new Error(`invalid sha256: ${sha256}`);
   const base = registry.replace(/\/+$/, "");
-  return `class Sessionpipe < Formula
+  return `# typed: false
+# frozen_string_literal: true
+
+# Open protocol and client for coding agent sessions.
+class Sessionpipe < Formula
   desc "Open protocol and client for what your coding agents are doing"
   homepage "https://sessionpipe.org"
   url "${base}/sessionpipe/-/sessionpipe-${version}.tgz"
@@ -29,7 +33,7 @@ export function renderFormula({ version, sha256, registry = "https://registry.np
     libexec.install Dir["*"]
     (bin/"sessionpipe").write <<~EOS
       #!/bin/sh
-      exec "#{Formula["node"].opt_bin}/node" "#{opt_libexec}/dist/cli.js" "$@"
+      exec "#{formula_opt_bin("node")}/node" "#{opt_libexec}/dist/cli.js" "$@"
     EOS
     chmod 0755, bin/"sessionpipe"
   end
