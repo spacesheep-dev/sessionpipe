@@ -832,6 +832,7 @@ button.copy:active {
   display: grid;
   gap: 7px;
   min-width: 0;
+  max-width: 100%;
 }
 .inst-bar {
   display: flex;
@@ -839,6 +840,10 @@ button.copy:active {
   justify-content: space-between;
   gap: 10px;
   padding: 0 2px;
+  min-width: 0;
+}
+.inst-cmds {
+  min-width: 0;
 }
 .inst-tabs {
   position: relative;
@@ -937,15 +942,20 @@ button.copy:active {
   color: var(--fg);
 }
 .installer .cmd {
-  gap: 10px;
-  padding: 5px 5px 5px 14px;
+  gap: 8px;
+  padding: 5px 5px 5px 13px;
   min-height: 46px;
+  width: 100%;
+  box-sizing: border-box;
 }
 .installer .cmd code {
-  font-size: 13px;
+  font-size: 12.5px;
   white-space: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
+}
+.installer .cmd button.copy {
+  min-width: 56px;
 }
 .installer .cmd code::-webkit-scrollbar {
   display: none;
@@ -1581,8 +1591,8 @@ details > p {
 }
 .home .intro {
   display: grid;
-  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
-  gap: 24px 64px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px 48px;
   align-items: end;
 }
 .home .lead {
@@ -1595,6 +1605,7 @@ details > p {
 .home .start {
   display: grid;
   gap: 12px;
+  min-width: 0;
 }
 .home .start .actions {
   display: flex;
@@ -3460,8 +3471,8 @@ footer .team .sheep {
 /* the close: the command again, on the same ink as the stream, and who made it */
 .home .closer .card {
   display: grid;
-  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
-  gap: 32px 64px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 32px 48px;
   align-items: end;
   padding: clamp(36px, 5vw, 64px);
   background: var(--plate);
@@ -3485,6 +3496,7 @@ footer .team .sheep {
 .home .closer .go {
   display: grid;
   gap: 12px;
+  min-width: 0;
 }
 .home .closer .cmd {
   background: rgb(255 255 255 / 0.05);
