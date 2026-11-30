@@ -220,13 +220,23 @@ jobs:
             echo "::warning::HOMEBREW_TAP_TOKEN is not set; skipping Homebrew tap update for v$VERSION"
             exit 0
           fi
-          url="https://registry.npmjs.org/sessionpipe/-/sessionpipe-$VERSION.tgz"
+          # Wait for npm's async provenance processing via `npm view` before ever requesting
+          # the tarball URL (requesting the .tgz early causes npm's CDN to cache a 404 for 300s).
+          url=""
+          for i in $(seq 1 36); do
+            url="$(npm view "sessionpipe@$VERSION" dist.tarball 2>/dev/null || true)"
+            if [ -n "$url" ]; then
+              break
+            fi
+            [ "$i" -eq 36 ] && { echo "::error::sessionpipe@$VERSION did not appear on npm after 6 minutes"; exit 1; }
+            sleep 10
+          done
           tgz="$RUNNER_TEMP/sessionpipe-$VERSION.tgz"
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+          for i in 1 2 3 4 5; do
             if curl -fsSL -o "$tgz" "$url"; then
               break
             fi
-            [ "$i" -eq 12 ] && { echo "::error::$url was not reachable after 12 attempts"; exit 1; }
+            [ "$i" -eq 5 ] && { echo "::error::$url was not downloadable after 5 attempts"; exit 1; }
             sleep 5
           done
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/spacesheep-dev/homebrew-tap.git" tap
