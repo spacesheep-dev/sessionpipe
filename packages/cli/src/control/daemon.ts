@@ -2923,7 +2923,9 @@ export class ControlDaemon {
         code: "stale",
         detail: `a message written into a live session must arrive within ${INBOX_FRESH_MS / 1000} s of being signed, and this one is dated ${Math.round(age / 1000)} s from now`,
       };
-    const rec = liveRecord(target, this.deps.claudeDirs());
+    // Every account, so a second process in another one still refuses; a row two
+    // accounts see through linked folders is one row, named for the account resolved.
+    const rec = liveRecord(target, this.deps.claudeDirs(), place.transcript.configDir);
     const cls = peerClass(this.modeOf(key));
     const why = inbox.vetInbox(rec, {
       sessionClass: cls,

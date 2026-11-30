@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -290,6 +291,27 @@ describe.runIf(unix)("a message into a live session's own inbox", () => {
     expect(state.modes[SESSION]).toBe("bypassPermissions");
     // And the hello says the lane exists here.
     expect(rx.hellos.at(-1)?.modes).toContain("inbox");
+  });
+
+  it("accounts that share their folders by symlink: written in place, in the account that owns them", async () => {
+    // A second login whose `projects/` and `sessions/` are links to the first: both
+    // accounts find the one transcript and the one registry row. Listed first, so a
+    // lookup that took the first account it found would vet against the wrong one (its
+    // own settings say nothing of bypass) and fork instead.
+    row();
+    const linked = path.join(tmp, "home-linked");
+    mkdirSync(linked, { recursive: true });
+    symlinkSync(path.join(configDir, "projects"), path.join(linked, "projects"));
+    symlinkSync(path.join(configDir, "sessions"), path.join(linked, "sessions"));
+    await startDaemon({ extra: { claudeDirs: () => [linked, configDir] } });
+    await sawMode("bypassPermissions");
+    const q = await rx.send({ session: SESSION, kind: "prompt", text: "through the links?" });
+    await wrote(1);
+    expect(frameIn()).toContain(markOf(q.id));
+    answered(markOf(q.id));
+    await ask(sock, { op: "event", session: SESSION, event: "UserPromptSubmit", mode: "bypassPermissions" }, 500);
+    expect(await rx.waitAck(q.id)).toMatchObject({ outcome: "delivered", mode: "inbox" });
+    expect(() => readFileSync(claudeLog, "utf8")).toThrow();
   });
 
   it("says nothing about the platform when nobody asked it to: this computer's own", async () => {
