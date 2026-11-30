@@ -4,14 +4,14 @@
 // newer installed copy or newer hooks, and the handoff of a command to a persistent
 // copy. npm is stood in for at the process boundary; nothing here installs anything.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installLauncher, launcherScript } from "../src/launcher.js";
 import { Refusal } from "../src/refusal.js";
 import { VERSION } from "../src/run.js";
-import { assertSetupVersion, rerunGlobally, stableNode, viaNpx } from "../src/runtime.js";
+import { assertSetupVersion, cliPath, rerunGlobally, stableCli, stableNode, viaNpx } from "../src/runtime.js";
 
 vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
@@ -54,6 +54,34 @@ describe.skipIf(process.platform === "win32")("stableNode and viaNpx", () => {
     expect(viaNpx("C:\\Users\\me\\.npm\\_npx\\abc\\dist")).toBe(true);
     expect(viaNpx("/home/me/.npm/x/dist")).toBe(true);
     expect(viaNpx("/usr/local/lib/node_modules/sessionpipe/dist")).toBe(false);
+  });
+
+  it("rewrites Homebrew's versioned Cellar cli path to its stable opt symlink when present", () => {
+    expect(stableCli("/usr/local/lib/node_modules/sessionpipe/dist/cli.js")).toBe(
+      "/usr/local/lib/node_modules/sessionpipe/dist/cli.js",
+    );
+    const gone = path.join(tmp, "Cellar", "sessionpipe", "0.18.6", "libexec", "dist", "cli.js");
+    expect(stableCli(gone)).toBe(gone);
+    const cellarDist = path.join(tmp, "Cellar", "sessionpipe", "0.18.6", "libexec", "dist");
+    mkdirSync(cellarDist, { recursive: true });
+    const cellarCli = path.join(cellarDist, "cli.js");
+    writeFileSync(cellarCli, "");
+    // Without the opt link, falls back to the Cellar path.
+    expect(stableCli(cellarCli)).toBe(cellarCli);
+    // Pointing opt elsewhere leaves the Cellar path alone.
+    const other = path.join(tmp, "other", "libexec", "dist");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(path.join(other, "cli.js"), "");
+    mkdirSync(path.join(tmp, "opt"), { recursive: true });
+    const optLink = path.join(tmp, "opt", "sessionpipe");
+    symlinkSync(path.join(tmp, "other"), optLink);
+    expect(stableCli(cellarCli)).toBe(cellarCli);
+    // Pointing opt at the same Cellar entry returns the stable opt path via both stableCli and cliPath.
+    rmSync(optLink);
+    symlinkSync(path.join(tmp, "Cellar", "sessionpipe", "0.18.6"), optLink);
+    const stable = path.join(optLink, "libexec", "dist", "cli.js");
+    expect(stableCli(cellarCli)).toBe(stable);
+    expect(cliPath(cellarDist)).toBe(stable);
   });
 });
 

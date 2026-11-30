@@ -27,11 +27,28 @@ export function stableNode(exe: string): string {
   return exe;
 }
 
+/** Homebrew's versioned Cellar path dies on `brew upgrade sessionpipe`; its opt link survives. */
+export function stableCli(cli: string): string {
+  const m = /^(.*)\/Cellar\/(sessionpipe(?:@[^/]+)?)\/[^/]+\/(.+)$/.exec(cli);
+  if (!m) return cli;
+  let real: string;
+  try {
+    real = realpathSync(cli);
+  } catch {
+    return cli;
+  }
+  const c = `${m[1]}/opt/${m[2]}/${m[3]}`;
+  try {
+    if (realpathSync(c) === real) return c;
+  } catch {}
+  return cli;
+}
+
 /** The installed CLI by its real path, so a service outlives a reinstall's symlink. */
 export function cliPath(distDir: string): string {
   const cli = path.join(distDir, "cli.js");
   try {
-    return realpathSync(cli);
+    return stableCli(realpathSync(cli));
   } catch {
     return cli;
   }

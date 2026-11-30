@@ -7,7 +7,19 @@
 // a dev build is somebody's deliberate choice of code, and npm installing over it
 // would be wrong or impossible: for those `globalPrefix` is null and nothing happens.
 import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, opendirSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  opendirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { viaNpx } from "./runtime.js";
@@ -19,11 +31,16 @@ import { isNewer, parseVersion } from "@sessionpipe/core/version";
 
 export { compareVersions, isNewer } from "@sessionpipe/core/version";
 
+/** The npm registry base URL (`npm_config_registry`, else npm's own). */
+export function registryBase(env: NodeJS.ProcessEnv = process.env): string {
+  const own = env.npm_config_registry || env.NPM_CONFIG_REGISTRY;
+  return own && /^https?:\/\//.test(own) ? own.replace(/\/+$/, "") : "https://registry.npmjs.org";
+}
+
 /** Where `latest` is read: the registry npm itself is told to use (`npm_config_registry`,
  *  a company's mirror), since that is where the install will come from; else npm's own. */
 export function registryLatest(env: NodeJS.ProcessEnv = process.env): string {
-  const own = env.npm_config_registry || env.NPM_CONFIG_REGISTRY;
-  return own && /^https?:\/\//.test(own) ? `${own.replace(/\/+$/, "")}/sessionpipe/latest` : REGISTRY_LATEST;
+  return `${registryBase(env)}/sessionpipe/latest`;
 }
 
 /** The registry's `latest` for sessionpipe: one GET, nothing sent but the request. */
@@ -104,6 +121,31 @@ export function versionAt(distDir: string): string | null {
     return j.name === "sessionpipe" && typeof j.version === "string" && parseVersion(j.version) ? j.version : null;
   } catch {
     return null;
+  }
+}
+
+/** The Homebrew formula name when this copy lives under Homebrew's Cellar or opt tree, else null. */
+export function homebrewFormula(distDir: string): string | null {
+  const norm = distDir.replace(/\\/g, "/");
+  const m = /\/(?:Cellar\/(sessionpipe(?:@[^/]+)?)\/[^/]+|opt\/(sessionpipe(?:@[^/]+)?))\/libexec\/dist\/?$/.exec(norm);
+  return m ? m[1] || (m[2] as string) : null;
+}
+
+/** The app directory of a standalone (`install.sh`) install, or null. Marked by a
+ *  `.standalone` file beside `package.json`, and verified to hold sessionpipe. */
+export function standaloneRoot(distDir: string): string | null {
+  const root = path.resolve(distDir, "..");
+  return existsSync(path.join(root, ".standalone")) && versionAt(distDir) ? root : null;
+}
+
+/** Why a standalone install can't be replaced in place, or null. */
+export function standaloneUnwritable(root: string): string | null {
+  try {
+    accessSync(path.dirname(root), constants.W_OK);
+    accessSync(root, constants.W_OK);
+    return null;
+  } catch {
+    return `${root} isn't writable by this user`;
   }
 }
 
@@ -215,6 +257,8 @@ export interface InstallOptions {
   env?: NodeJS.ProcessEnv;
   exec?: Exec;
   platform?: NodeJS.Platform;
+  fetch?: typeof fetch;
+  rename?: (from: string, to: string) => void;
 }
 
 export type InstallResult =
@@ -318,6 +362,100 @@ export async function installInto(
   return { ok: true };
 }
 
+/** Update a standalone (`install.sh`) copy in place from the npm registry tarball,
+ *  verified against the registry's SHA-512 integrity digest, with no npm CLI needed. */
+export async function installStandalone(
+  version: string,
+  o: InstallOptions,
+): Promise<{ ok: true } | { ok: false; error: string; stage: "prefix" | "npm" | "verify" }> {
+  const root = standaloneRoot(o.distDir);
+  if (!root) return { ok: false, stage: "prefix", error: "this copy isn't a standalone install" };
+  const f = o.fetch ?? fetch;
+  const env = o.env ?? process.env;
+  let tarball: string;
+  let integrity: string;
+  try {
+    const meta = await f(`${registryBase(env)}/sessionpipe/${encodeURIComponent(version)}`, {
+      signal: AbortSignal.timeout(30_000),
+      headers: { accept: "application/json" },
+    });
+    if (!meta.ok) return { ok: false, stage: "npm", error: `registry answered HTTP ${meta.status}` };
+    const j = (await meta.json()) as { dist?: { tarball?: unknown; integrity?: unknown } };
+    if (typeof j.dist?.tarball !== "string" || !/^https?:\/\//.test(j.dist.tarball))
+      return { ok: false, stage: "npm", error: "registry named no tarball URL" };
+    if (typeof j.dist.integrity !== "string" || !j.dist.integrity.startsWith("sha512-"))
+      return { ok: false, stage: "npm", error: "registry named no sha512 integrity" };
+    tarball = j.dist.tarball;
+    integrity = j.dist.integrity;
+  } catch (e) {
+    return { ok: false, stage: "npm", error: `registry fetch: ${(e as Error).message}` };
+  }
+  let buf: Buffer;
+  try {
+    const res = await f(tarball, { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) return { ok: false, stage: "npm", error: `tarball download answered HTTP ${res.status}` };
+    buf = Buffer.from(await res.arrayBuffer());
+  } catch (e) {
+    return { ok: false, stage: "npm", error: `tarball download: ${(e as Error).message}` };
+  }
+  const actual = `sha512-${createHash("sha512").update(buf).digest("base64")}`;
+  if (actual !== integrity)
+    return { ok: false, stage: "verify", error: "tarball integrity mismatch; nothing was changed" };
+  const parent = path.dirname(root);
+  const suffix = `${process.pid}-${Date.now().toString(36)}`;
+  const tgz = path.join(parent, `.sessionpipe-${suffix}.tgz`);
+  const stage = path.join(parent, `.sessionpipe-${suffix}.tmp`);
+  const backup = path.join(parent, `.sessionpipe-${suffix}.old`);
+  const exec = o.exec ?? execCapture;
+  const rename = o.rename ?? renameSync;
+  try {
+    mkdirSync(stage, { recursive: true, mode: 0o755 });
+    writeFileSync(tgz, buf, { mode: 0o600 });
+    const r = await exec(["tar", "-xzf", tgz, "--strip-components=1", "-C", stage], {
+      env: withNode(o),
+      timeoutMs: 60_000,
+    });
+    if (r.code !== 0) return { ok: false, stage: "npm", error: `tar extract: ${lastLine(r)}` };
+    const stagedVersion = versionAt(path.join(stage, "dist"));
+    if (stagedVersion !== version)
+      return {
+        ok: false,
+        stage: "verify",
+        error: `tarball holds ${stagedVersion ?? "nothing"}, not ${version}`,
+      };
+    writeFileSync(path.join(stage, ".standalone"), readFileSync(path.join(root, ".standalone")));
+    rename(root, backup);
+    try {
+      rename(stage, root);
+    } catch (e) {
+      rename(backup, root);
+      throw e;
+    }
+    rmSync(backup, { recursive: true, force: true });
+  } catch (e) {
+    return { ok: false, stage: "npm", error: `swap failed: ${(e as Error).message}` };
+  } finally {
+    rmSync(tgz, { force: true });
+    rmSync(stage, { recursive: true, force: true });
+  }
+  const now = await installedVersion({ node: o.node, distDir: o.distDir, env: withNode(o), exec });
+  if (now !== version)
+    return {
+      ok: false,
+      stage: "verify",
+      error: `standalone copy in ${root} says ${now ?? "nothing"}, not ${version}`,
+    };
+  return { ok: true };
+}
+
+/** Update one copy: standalone tarball swap when installed by `install.sh`, else npm. */
+function installCopy(
+  version: string,
+  o: InstallOptions,
+): Promise<{ ok: true } | { ok: false; error: string; stage: "prefix" | "npm" | "verify" }> {
+  return standaloneRoot(o.distDir) ? installStandalone(version, o) : npmInstall(version, o);
+}
+
 /** Install `version` into the running copy's prefix, check it, then write the hooks
  *  again from it (the hooks run copies in ~/.local/share/sessionpipe, which npm never
  *  touches) for the harnesses already set up here. */
@@ -336,7 +474,7 @@ export async function installEverywhere(
   o: InstallOptions & { others: readonly string[] },
 ): Promise<InstallResult> {
   const t0 = Date.now();
-  const own = await npmInstall(version, o);
+  const own = await installCopy(version, o);
   if (!own.ok) return { ...own, ms: Date.now() - t0 };
   const failed: { dir: string; error: string }[] = [];
   const along: string[] = [];
@@ -350,7 +488,7 @@ export async function installEverywhere(
       continue;
     }
     if (!isNewer(version, has, true)) continue;
-    const r = await npmInstall(version, { ...o, distDir: dir });
+    const r = await installCopy(version, { ...o, distDir: dir });
     if (r.ok) along.push(dir);
     else failed.push({ dir, error: r.error });
   }

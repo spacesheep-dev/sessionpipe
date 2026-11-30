@@ -826,6 +826,170 @@ button.copy:active {
   inset: -6px;
 }
 
+/* 3-way install switcher (Homebrew · curl · npx): segmented radio control on top,
+   mono command in the middle, one-line follow-up below. Works with no JS via :has(). */
+.installer {
+  display: grid;
+  background: var(--surface);
+  border-radius: var(--r-card);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  overflow: hidden;
+  min-width: 0;
+}
+.inst-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px 8px 8px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--well) 55%, var(--surface));
+}
+.inst-tabs {
+  position: relative;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--r-ctl);
+  background: var(--well);
+}
+.inst-tabs label {
+  position: relative;
+  cursor: pointer;
+}
+.inst-tabs input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.inst-tabs .seg {
+  position: relative;
+  isolation: isolate;
+  display: block;
+  padding: 4px 11px;
+  border-radius: var(--r-chip);
+  font: 500 12.5px / 18px var(--mono);
+  white-space: nowrap;
+  color: var(--fg2);
+}
+.inst-tabs .seg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(20 20 20 / 0.08);
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+.inst-tabs .thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  width: var(--w, 0);
+  border-radius: var(--r-chip);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(20 20 20 / 0.08);
+  transform: translateX(var(--x, 0));
+  pointer-events: none;
+}
+.inst-tabs.slide .seg {
+  transition: color 0.2s var(--ease);
+}
+.inst-tabs.slide .thumb {
+  transition:
+    transform 0.28s var(--ease),
+    width 0.28s var(--ease);
+}
+.inst-tabs:has(> .thumb) .seg::before {
+  display: none;
+}
+.inst-tabs label:hover > .seg,
+.inst-tabs input:checked + .seg {
+  color: var(--fg);
+}
+.inst-tabs input:checked + .seg::before {
+  opacity: 1;
+}
+.inst-tabs input:focus-visible + .seg {
+  outline: 2px solid var(--accent-ui);
+  outline-offset: 0;
+}
+.inst-meta {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--fg2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.installer .cmd {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  min-height: 46px;
+}
+.inst-next {
+  margin: 0;
+  padding: 7px 14px 9px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fg2);
+}
+.inst-next code {
+  font: 400 12px / 1.4 var(--mono);
+  color: var(--fg);
+}
+.inst-next a {
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: var(--underline);
+  text-underline-offset: 0.2em;
+  margin-left: 6px;
+}
+.installer [data-m] {
+  display: none;
+}
+.installer:has(input[value="brew"]:checked) [data-m="brew"] {
+  display: inline;
+}
+.installer:has(input[value="brew"]:checked) .cmd[data-m="brew"] {
+  display: flex;
+}
+.installer:has(input[value="curl"]:checked) [data-m="curl"] {
+  display: inline;
+}
+.installer:has(input[value="curl"]:checked) .cmd[data-m="curl"] {
+  display: flex;
+}
+.installer:has(input[value="npx"]:checked) [data-m="npx"] {
+  display: inline;
+}
+.installer:has(input[value="npx"]:checked) .cmd[data-m="npx"] {
+  display: flex;
+}
+@media (max-width: 520px) {
+  .inst-bar {
+    flex-wrap: wrap;
+    padding: 8px;
+  }
+}
+.prose .installer {
+  margin: 18px 0 22px;
+}
+.prose .installer .cmd {
+  margin: 0;
+}
+.prose .installer .inst-next {
+  margin: 0;
+}
+
 /* --- prose: every page rendered from Markdown --------------------------------------- */
 /* 16.5px Geist at 680px is about 75 characters a line; tables and code may run wider. */
 .prose {
@@ -3337,6 +3501,42 @@ footer .team .sheep {
 .home .closer .cmd {
   background: rgb(255 255 255 / 0.05);
   box-shadow: inset 0 0 0 1px var(--plate-line);
+  color: var(--plate-fg);
+}
+.home .closer .installer {
+  background: rgb(255 255 255 / 0.04);
+  box-shadow: inset 0 0 0 1px var(--plate-line);
+}
+.home .closer .installer .cmd {
+  background: transparent;
+  box-shadow: none;
+}
+.home .closer .inst-bar {
+  background: rgb(255 255 255 / 0.03);
+  border-bottom-color: var(--plate-line);
+}
+.home .closer .inst-tabs {
+  background: rgb(255 255 255 / 0.07);
+}
+.home .closer .inst-tabs .seg {
+  color: var(--plate-fg2);
+}
+.home .closer .inst-tabs .seg::before,
+.home .closer .inst-tabs .thumb {
+  background: rgb(255 255 255 / 0.14);
+  box-shadow: none;
+}
+.home .closer .inst-tabs label:hover > .seg,
+.home .closer .inst-tabs input:checked + .seg {
+  color: var(--plate-fg);
+}
+.home .closer .inst-meta,
+.home .closer .inst-next {
+  color: var(--plate-fg2);
+  border-top-color: var(--plate-line);
+}
+.home .closer .inst-next code,
+.home .closer .inst-next a {
   color: var(--plate-fg);
 }
 .home .closer .cmd .p {

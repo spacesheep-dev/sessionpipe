@@ -1,10 +1,18 @@
 # Get started
 
+## Install the CLI
+
+{{install:started}}
+
+Homebrew pulls Node automatically. The `curl` script uses your Node 20+ if present, or downloads a private, SHA-256-verified Node LTS runtime into `~/.local/share/sessionpipe/runtime/node` without touching your system PATH.
+
 ## To a receiver, in one command
 
 ```sh
-npx sessionpipe connect your-receiver.example
+sessionpipe connect your-receiver.example
 ```
+
+(Or without installing first: `npx sessionpipe connect your-receiver.example`, or `curl -fsSL https://sessionpipe.org/install.sh | sh -s -- --connect your-receiver.example`.)
 
 Run it on each machine your agents run on: a laptop, a lab workstation over ssh, a cloud box. It prints a link and six digits. Open the link on any device where you're signed in to the receiver, check that its page shows the same digits, and approve with that device's passkey. The link is what pairs the machine, so open it yourself and don't paste it anywhere; the digits are only a check that the page belongs to this terminal. That approval hands the machine both its control token and its sessions key, so there is nothing to copy. Then, without asking:
 

@@ -27,11 +27,27 @@ from your phone, signed by your passkey and checked on the machine.
 
 ## Install
 
+Install the CLI with Homebrew, curl (macOS and Linux — no Node required), or npx:
+
+```sh
+# Homebrew (macOS & Linux — pulls Node automatically)
+brew install spacesheep-dev/tap/sessionpipe
+
+# curl (macOS & Linux — bundles a private Node runtime if missing)
+curl -fsSL https://sessionpipe.org/install.sh | sh
+
+# npx (any OS with Node 20+)
+npx sessionpipe install
+```
+
 To a receiver that offers pairing, one command per machine:
 
 ```sh
-npx sessionpipe connect your-receiver.example
+sessionpipe connect your-receiver.example
 ```
+
+(Or without installing first: `npx sessionpipe connect your-receiver.example`, or
+`curl -fsSL https://sessionpipe.org/install.sh | sh -s -- --connect your-receiver.example`.)
 
 It shows six digits; approve them on any phone or computer where you're signed in to
 the receiver (it doesn't have to be this machine). That one approval is the whole

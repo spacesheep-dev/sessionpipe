@@ -192,6 +192,47 @@ jobs:
           ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  homebrew:
+    name: Update Homebrew tap
+    needs: [version, build, publish]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: graphide
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: pack
+      - name: Update spacesheep-dev/homebrew-tap
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -e
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set; skipping Homebrew tap update"
+            exit 0
+          fi
+          tgz="./pack/sessionpipe-$VERSION.tgz"
+          test -f "$tgz" || { echo "::error::$tgz was not packed"; exit 1; }
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/spacesheep-dev/homebrew-tap.git" tap
+          node scripts/homebrew-formula.mjs --version "$VERSION" --tarball "$tgz" --out tap/Formula/sessionpipe.rb
+          cd tap
+          if git diff --quiet Formula/sessionpipe.rb; then
+            echo "Homebrew formula already at $VERSION"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/sessionpipe.rb
+          git commit -s -m "sessionpipe $VERSION"
+          git push origin HEAD
+
   finish:
     name: Tags, GitHub release, and the bump back to main
     needs: [version, build, publish]

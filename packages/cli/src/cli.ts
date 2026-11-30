@@ -139,6 +139,7 @@ import {
 import {
   execCapture,
   globalPrefix,
+  homebrewFormula,
   installEverywhere,
   installInto,
   latestVersion,
@@ -148,6 +149,8 @@ import {
   rearmHooks,
   registryLatest,
   samePath,
+  standaloneRoot,
+  standaloneUnwritable,
   unwritable,
   versionAt,
 } from "./update.js";
@@ -2267,6 +2270,8 @@ function serviceWanted(): boolean {
 function onCopy(o: { version: string; dist: string }): CurrentDeps {
   const harnesses = enabledHarnesses(readConfig().harnesses);
   const prefix = globalPrefix(o.dist);
+  const brew = homebrewFormula(o.dist);
+  const standalone = standaloneRoot(o.dist);
   const node = stableNode(process.execPath);
   const cli = cliPath(o.dist);
   const sock = socketPath(state);
@@ -2276,7 +2281,9 @@ function onCopy(o: { version: string; dist: string }): CurrentDeps {
     node,
     cli,
     prefix,
-    unwritable: prefix ? unwritable(prefix) : null,
+    brew,
+    standalone,
+    unwritable: standalone ? standaloneUnwritable(standalone) : prefix ? unwritable(prefix) : null,
     platform: process.platform,
     latest: newest,
     install: (v, others) => installEverywhere(v, { node: process.execPath, distDir: o.dist, others, harnesses }),

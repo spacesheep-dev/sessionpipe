@@ -70,6 +70,48 @@ for (const button of document.querySelectorAll("button[data-copy], button[data-t
   });
 }
 
+// The 3-way install switcher (Homebrew · curl · npx): defaults to Homebrew on macOS,
+// curl on Linux, and npx on Windows; slides one thumb across the tabs and keeps multiple
+// switchers on the same page in sync.
+const installers = [...document.querySelectorAll("[data-installer]")];
+if (installers.length) {
+  const plat = `${navigator.userAgentData?.platform ?? navigator.platform ?? ""} ${navigator.userAgent}`;
+  const initial = /win/i.test(plat) ? "npx" : /linux|x11|cros/i.test(plat) && !/android/i.test(plat) ? "curl" : "brew";
+  const placers = [];
+  for (const box of installers) {
+    const tabs = box.querySelector(".inst-tabs");
+    const radios = [...tabs.querySelectorAll("input")];
+    const picked = radios.find((r) => r.value === initial);
+    if (picked) picked.checked = true;
+    const thumb = document.createElement("i");
+    thumb.className = "thumb";
+    thumb.setAttribute("aria-hidden", "true");
+    tabs.prepend(thumb);
+    const place = () => {
+      const label = radios.find((r) => r.checked)?.closest("label");
+      if (!label) return;
+      const [g, l] = [tabs.getBoundingClientRect(), label.getBoundingClientRect()];
+      const k = g.width / tabs.offsetWidth || 1;
+      tabs.style.setProperty("--x", `${(l.left - g.left) / k - tabs.clientLeft}px`);
+      tabs.style.setProperty("--w", `${l.width / k}px`);
+    };
+    placers.push(place);
+    place();
+    requestAnimationFrame(() => requestAnimationFrame(() => tabs.classList.add("slide")));
+    new ResizeObserver(place).observe(tabs);
+    for (const r of radios) new ResizeObserver(place).observe(r.closest("label"));
+    document.fonts?.ready.then(place);
+    tabs.addEventListener("change", (e) => {
+      const val = e.target.value;
+      for (const other of installers) {
+        const match = other.querySelector(`.inst-tabs input[value="${val}"]`);
+        if (match && !match.checked) match.checked = true;
+      }
+      for (const fn of placers) fn();
+    });
+  }
+}
+
 // The GUI's download (home page only): the file for this system first, the others beside it.
 // Read from the browser's own platform string, kept here and sent nowhere. Without the script,
 // or on a system it doesn't know, the page stays as written: macOS first, then Linux.

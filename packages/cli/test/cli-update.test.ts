@@ -15,7 +15,7 @@ import { bringCurrent, type CurrentDeps, type Outcome } from "../src/current.js"
 import { installLauncher } from "../src/launcher.js";
 import { VERSION } from "../src/run.js";
 import { rerunGlobally, viaNpx } from "../src/runtime.js";
-import { globalPrefix, installEverywhere, latestVersion, rearmHooks } from "../src/update.js";
+import { globalPrefix, installEverywhere, latestVersion, rearmHooks, standaloneRoot } from "../src/update.js";
 
 type Cli = typeof import("../src/cli.js");
 
@@ -48,6 +48,7 @@ vi.mock("../src/update.js", async (original) => {
   return {
     ...real,
     globalPrefix: vi.fn(real.globalPrefix),
+    standaloneRoot: vi.fn(real.standaloneRoot),
     latestVersion: vi.fn(),
     installEverywhere: vi.fn(),
     rearmHooks: vi.fn(),
@@ -301,6 +302,12 @@ describe.skipIf(process.platform === "win32")("sessionpipe update", () => {
     expect((await update({ state: "current", version: VERSION, said: "ok" })).deps).toMatchObject({
       prefix: tmp,
       unwritable: expect.stringContaining("isn't writable by this user"),
+    });
+    // Standalone install checks writability on the standalone root instead of npm prefix.
+    vi.mocked(standaloneRoot).mockReturnValueOnce(tmp);
+    expect((await update({ state: "current", version: VERSION, said: "ok" })).deps).toMatchObject({
+      standalone: tmp,
+      unwritable: null,
     });
   });
 

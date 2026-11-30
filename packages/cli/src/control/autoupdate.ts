@@ -27,7 +27,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Config } from "@sessionpipe/core";
-import { compareVersions, globalPrefix, isNewer, unwritable } from "../update.js";
+import {
+  compareVersions,
+  globalPrefix,
+  homebrewFormula,
+  isNewer,
+  standaloneRoot,
+  standaloneUnwritable,
+  unwritable,
+} from "../update.js";
 import { controlState, writePrivate } from "./store.js";
 
 // The exit code a restart asks for, and the parent that answers it where no service
@@ -82,6 +90,10 @@ export function autoUpdateOff(o: {
 }): string | null {
   if (o.env.SESSIONPIPE_NO_UPDATE_CHECK) return "SESSIONPIPE_NO_UPDATE_CHECK is set";
   if (o.config.update_check === false) return "update_check is false in config.json (`sessionpipe update on`)";
+  const brew = homebrewFormula(o.distDir);
+  if (brew) return `installed with Homebrew (\`brew upgrade ${brew}\`)`;
+  const standalone = standaloneRoot(o.distDir);
+  if (standalone) return standaloneUnwritable(standalone);
   const prefix = globalPrefix(o.distDir, o.platform);
   if (!prefix) return "this copy isn't a global npm install (npx, a checkout or a dev build)";
   return unwritable(prefix, o.platform);
