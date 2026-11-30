@@ -803,9 +803,14 @@ const registryRow = (file: string, configDir: string, j: Record<string, unknown>
 };
 
 /** Every live registry row for this session, across the config dirs given. A row whose
- *  pid is gone is not one: the file outlives the process. */
-export function liveRecords(session: string, dirs: string | readonly string[]): LiveRecord[] {
+ *  pid is gone is not one: the file outlives the process. One registry file seen through
+ *  several dirs (accounts that link `sessions/` to one folder) is one row, not one per
+ *  account: kept as `prefer`'s copy when that dir is among them, so the row names the
+ *  account the caller resolved the session to (the `other_home` check compares the two),
+ *  else as the first dir's. */
+export function liveRecords(session: string, dirs: string | readonly string[], prefer?: string): LiveRecord[] {
   const out: LiveRecord[] = [];
+  const at = new Map<string, number>();
   for (const dir of typeof dirs === "string" ? [dirs] : dirs) {
     let names: string[] = [];
     try {
@@ -823,7 +828,13 @@ export function liveRecords(session: string, dirs: string | readonly string[]): 
       }
       if (String(j.sessionId) !== session) continue;
       const row = registryRow(file, dir, j);
-      if (pidAlive(row.pid)) out.push(row);
+      if (!pidAlive(row.pid)) continue;
+      const real = realOf(file);
+      const seen = at.get(real);
+      if (seen === undefined) {
+        at.set(real, out.length);
+        out.push(row);
+      } else if (prefer !== undefined && dir === prefer) out[seen] = row;
     }
   }
   return out;
@@ -831,9 +842,10 @@ export function liveRecords(session: string, dirs: string | readonly string[]): 
 
 /** The ONE live process that holds this session, or null. Two rows — two accounts, or
  *  two processes in one — is a refusal rather than a guess: a lane that writes into a
- *  live session has to know which process it is writing to (spec/CONTROL.md §6.3). */
-export function liveRecord(session: string, dirs: string | readonly string[]): LiveRecord | null {
-  const all = liveRecords(session, dirs);
+ *  live session has to know which process it is writing to (spec/CONTROL.md §6.3).
+ *  `prefer` is the account the session was resolved to (`liveRecords`). */
+export function liveRecord(session: string, dirs: string | readonly string[], prefer?: string): LiveRecord | null {
+  const all = liveRecords(session, dirs, prefer);
   return all.length === 1 ? (all[0] as LiveRecord) : null;
 }
 
