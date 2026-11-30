@@ -1,5 +1,11 @@
 # @sessionpipe/core
 
+## 0.19.0
+
+### Patch Changes
+
+- 0b6b9c4: Antigravity: resolve subagent and swarm worker `parent_id` and fallback title so nested Antigravity sessions link to their parent conversation.
+
 ## 0.18.6
 
 ### Patch Changes
