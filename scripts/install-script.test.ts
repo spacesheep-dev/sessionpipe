@@ -60,6 +60,7 @@ function runPiped(
       stderr += d.toString("utf8");
     });
     child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+    child.stdin.on("error", () => {});
     child.stdin.end(scriptContent);
   });
 }
@@ -299,8 +300,8 @@ exec "${process.execPath}" -e 'const fs=require("node:fs");fetch(process.argv[1]
 `,
       { mode: 0o755 },
     );
-    // Provide system tools except curl
-    for (const tool of ["uname", "tar", "mktemp", "rm", "mkdir", "mv", "chmod", "sed", "awk", "cat"]) {
+    // Provide system tools except curl (GNU tar on Linux spawns gzip for -z)
+    for (const tool of ["uname", "tar", "gzip", "mktemp", "rm", "mkdir", "mv", "chmod", "sed", "awk", "cat"]) {
       for (const dir of ["/usr/bin", "/bin"]) {
         if (existsSync(path.join(dir, tool))) {
           writeFileSync(path.join(fakeBins, tool), `#!/bin/sh\nexec "${path.join(dir, tool)}" "$@"\n`, { mode: 0o755 });
