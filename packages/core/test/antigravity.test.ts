@@ -820,6 +820,241 @@ describe("antigravity subagent parent linking and fallback titles", () => {
   });
 });
 
+describe("antigravity /swarm workers, their coordinator, and a stub summaries row", () => {
+  // In 2.36 a coordinator's `swarm` tool (action add) starts each worker as a conversation of
+  // its own, and its hooks name no parent (Antigravity keeps the field off a hook's stdin). The
+  // parent is in the worker's files: line 1 of its transcript, the brief in its messages, its
+  // summaries row. The shapes are 2.36's; the ids and the words are made up.
+  const COORD = "3c1e7d52-9a4b-4f60-8e2d-5b7a9c0d1e2f";
+  const WORKER = "a4d2e9f1-6b3c-4d5e-9f70-81a2b3c4d5e6";
+  const OTHER = "c7b6a594-8372-4615-b049-38271605f4e3";
+  const BRIEF = "Check each worker's output against the plan before it lands.";
+  const sysMessage = (at: string, sender: string, content: string, priority = " priority=MESSAGE_PRIORITY_HIGH") =>
+    JSON.stringify({
+      type: "SYSTEM_MESSAGE",
+      created_at: at,
+      content: [
+        "The following is a <SYSTEM_MESSAGE> not actually sent by the user.",
+        "",
+        "<SYSTEM_MESSAGE>",
+        `[Message] timestamp=${at} sender=${sender}${priority} content=${content}`,
+        "</SYSTEM_MESSAGE>",
+      ].join("\n"),
+    });
+  // A worker's transcript opens with the board's welcome, from sender=system; the coordinator's
+  // brief is line 1. A classic subagent's opens with its parent's [Message] on line 0.
+  const WORKER_LINES = [
+    sysMessage("2026-11-20T10:15:00.100Z", "system", "You joined the board as @reviewer.", ""),
+    sysMessage("2026-11-20T10:15:00.110Z", COORD, BRIEF),
+    JSON.stringify({ type: "PLANNER_RESPONSE", created_at: "2026-11-20T10:15:03.000Z", content: "Reading the plan." }),
+  ];
+  const transcriptOf = (data: string, conv: string) =>
+    path.join(gemini, data, "brain", conv, ".system_generated", "logs", "transcript.jsonl");
+  /** A brief as the coordinator's `swarm` tool leaves it in the worker's messages. */
+  const brief = (from: string, to: string, title = "Message from @coordinator", content = BRIEF) => ({
+    id: "0f1e2d3c-4b5a-4968-8776-655443322110",
+    recipient: to,
+    sender: from,
+    timestamp: "2026-11-20T10:15:00.020Z",
+    priority: "MESSAGE_PRIORITY_HIGH",
+    renderDetails: { messageTitle: title },
+    sourceMetadata: { tool: { conversationId: from } },
+    content,
+  });
+  /** What the board sends, from a sender that is no conversation, and a command's notice. */
+  const boardNote = (to: string) => ({ recipient: to, sender: "system", hideFromUser: true, content: "New post." });
+  const notice = (to: string) => ({
+    recipient: to,
+    sender: `${to}/task-12`,
+    renderDetails: { messageTitle: "Command finished" },
+    content: "exit 0",
+  });
+  /** messages/*.json in a conversation's folder, oldest first, a second apart. */
+  function messages(data: string, conv: string, bodies: Record<string, unknown>[]): void {
+    const dir = path.join(gemini, data, "brain", conv, ".system_generated", "messages");
+    mkdirSync(dir, { recursive: true });
+    const t0 = Date.now() - 600_000;
+    bodies.forEach((body, i) => {
+      const file = path.join(dir, `m${i}.json`);
+      writeFileSync(file, JSON.stringify(body));
+      utimesSync(file, new Date(t0 + i * 1000), new Date(t0 + i * 1000));
+    });
+    writeFileSync(path.join(dir, "read.json"), JSON.stringify({ [String(bodies.length)]: true }));
+  }
+  // conversation_summaries as 2.36 keeps it, cut to the columns these rows set.
+  const SCHEMA = [
+    `CREATE TABLE conversation_summaries (
+      conversation_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT "",
+      agent_name TEXT NOT NULL DEFAULT "",
+      parent_conversation_id TEXT NOT NULL DEFAULT "",
+      nesting_depth INTEGER NOT NULL DEFAULT 0,
+      step_count INTEGER NOT NULL DEFAULT 0,
+      last_modified_time TEXT NOT NULL DEFAULT ""
+    )`,
+    "CREATE TABLE conversation_parents (conversation_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL) WITHOUT ROWID",
+  ];
+  type Row = [id: string, title: string, agent: string, parent: string, depth: number, steps: number, at: string];
+  function summaries(data: string, rows: Row[]): void {
+    mkdirSync(path.join(gemini, data), { recursive: true });
+    const file = path.join(gemini, data, "conversation_summaries.db");
+    const values = (r: Row) => r.map((v) => (typeof v === "number" ? String(v) : `'${v}'`)).join(", ");
+    expect(
+      execSql(file, [...SCHEMA, ...rows.map((r) => `INSERT INTO conversation_summaries VALUES (${values(r)})`)]),
+    ).toBe(true);
+  }
+  const WORKER_ROW: Row = [WORKER, "", "reviewer", COORD, 1, 7, "2026-11-20 10:21:40.500+00:00"];
+  const COORD_ROW: Row = [COORD, "Tidy the docs", "", "", 0, 90, "2026-11-20 11:02:10.250+00:00"];
+
+  it("the transcript alone: the coordinator's [Message] on line 1, after the board's from sender=system", () => {
+    const file = dataDir("antigravity", WORKER_LINES, WORKER);
+    expect(antigravityFacts(file, { conversation: WORKER, workspaces: [], env })).toMatchObject({
+      parent_id: COORD,
+      title: BRIEF,
+      title_source: "first-ask",
+      started_at: Date.parse("2026-11-20T10:15:00.100Z"),
+    });
+  });
+
+  it("the messages alone, at the first hook: its transcript is not written yet, the brief already is", () => {
+    // The brief lands some 10 ms after the worker starts; transcript.jsonl a few ms after its first hook.
+    messages("antigravity", WORKER, [brief(COORD, WORKER), boardNote(WORKER), notice(WORKER)]);
+    const r = hook("PreInvocation", {
+      conversationId: WORKER,
+      transcriptPath: transcriptOf("antigravity", WORKER),
+      workspacePaths: ["file:///w"],
+      invocationNum: 0,
+    });
+    expect(r?.session.parent_id).toBeUndefined();
+    expect(antigravity.facts(r!.session, r!.transcript, r!.hints ?? {}, noState, env)).toEqual({
+      parent_id: COORD,
+      title: BRIEF,
+      title_source: "first-ask",
+    });
+  });
+
+  it.runIf(canMakeDb)("the summaries row alone: its agent_name titles it while no brief can be read", () => {
+    summaries("antigravity", [COORD_ROW, WORKER_ROW]);
+    expect(
+      antigravityFacts(transcriptOf("antigravity", WORKER), { conversation: WORKER, workspaces: [], env }),
+    ).toEqual({ parent_id: COORD, title: "reviewer", title_source: "harness" });
+  });
+
+  it.runIf(canMakeDb)(
+    "all three together name the same parent, and the brief titles it, in facts and in backfill",
+    () => {
+      const file = dataDir("antigravity", WORKER_LINES, WORKER);
+      messages("antigravity", WORKER, [brief(COORD, WORKER), boardNote(WORKER)]);
+      summaries("antigravity", [COORD_ROW, WORKER_ROW]);
+      expect(antigravityFacts(file, { conversation: WORKER, workspaces: [], env })).toMatchObject({
+        parent_id: COORD,
+        title: BRIEF,
+        title_source: "first-ask",
+      });
+      const row = antigravity.backfill(Date.now() - 3_600_000, env).find((x) => x.session.id === WORKER);
+      expect(row?.session).toMatchObject({ parent_id: COORD, title: BRIEF, title_source: "first-ask" });
+    },
+  );
+
+  it("the coordinator, a person's conversation, stays top-level though its folder holds its workers' replies", () => {
+    const file = dataDir(
+      "antigravity",
+      [
+        JSON.stringify({
+          type: "USER_INPUT",
+          created_at: "2026-11-20T10:10:00.000Z",
+          content: "<USER_REQUEST>\n/swarm Tidy the docs and fix the broken links\n</USER_REQUEST>",
+        }),
+      ],
+      COORD,
+    );
+    messages("antigravity", COORD, [
+      brief(WORKER, COORD, "Message from @reviewer", "Every link resolves."),
+      brief(OTHER, COORD, "Message from @builder", "The docs build."),
+      boardNote(COORD),
+    ]);
+    if (canMakeDb) summaries("antigravity", [COORD_ROW, WORKER_ROW]);
+    const facts = antigravityFacts(file, { conversation: COORD, workspaces: [], env });
+    expect(facts.parent_id).toBeUndefined();
+    expect(facts.title).toBe("/swarm Tidy the docs and fix the broken links");
+  });
+
+  it("Message from Parent Agent still wins over an earlier brief, and a title that names no agent is no brief", () => {
+    messages("antigravity-cli", WORKER, [brief(OTHER, WORKER), brief(PARENT, WORKER, "Message from Parent Agent")]);
+    expect(
+      antigravityFacts(transcriptOf("antigravity-cli", WORKER), { conversation: WORKER, workspaces: [], env })
+        .parent_id,
+    ).toBe(PARENT);
+    for (const title of [
+      "Message from @two words",
+      "Message from @",
+      "Message from @-dash",
+      "Message from coordinator",
+    ]) {
+      rmSync(path.join(gemini, "antigravity-cli", "brain", CHILD), { recursive: true, force: true });
+      messages("antigravity-cli", CHILD, [brief(COORD, CHILD, title)]);
+      expect(
+        antigravityFacts(transcriptOf("antigravity-cli", CHILD), { conversation: CHILD, workspaces: [], env }),
+        title,
+      ).toEqual({});
+    }
+  });
+
+  it("the oldest brief is the parent: a later one, titled after another agent and from another conversation, is not", () => {
+    messages("antigravity", WORKER, [
+      brief(COORD, WORKER),
+      boardNote(WORKER),
+      brief(OTHER, WORKER, "Message from @auditor", "Ready when you are."),
+    ]);
+    expect(
+      antigravityFacts(transcriptOf("antigravity", WORKER), { conversation: WORKER, workspaces: [], env }),
+    ).toEqual({ parent_id: COORD, title: BRIEF, title_source: "first-ask" });
+  });
+
+  it("a brief may name any agent: up to 64 letters, digits, '_', '.' or '-', the first a letter or digit", () => {
+    const longest = `a${"b".repeat(63)}`;
+    const factsWith = (title: string) => {
+      rmSync(path.join(gemini, "antigravity", "brain", WORKER), { recursive: true, force: true });
+      messages("antigravity", WORKER, [brief(COORD, WORKER, title)]);
+      return antigravityFacts(transcriptOf("antigravity", WORKER), { conversation: WORKER, workspaces: [], env });
+    };
+    for (const title of ["Message from @lead-2.b", "Message from @Q_9", `Message from @${longest}`])
+      expect(factsWith(title).parent_id, title).toBe(COORD);
+    expect(factsWith(`Message from @${longest}c`)).toEqual({});
+  });
+
+  it.runIf(canMakeDb)(
+    "a stub summaries row (no steps, no depth, no parent, year 1) does not overrule the transcript's parent",
+    () => {
+      // Antigravity sometimes keeps a row for a subagent that names nothing; its transcript still does.
+      const file = dataDir(
+        "antigravity-cli",
+        [
+          sysMessage(
+            "2026-11-18T08:00:00.000Z",
+            PARENT,
+            "You are the **Release Checker**. Compare the tags with the changelog.",
+          ),
+          JSON.stringify({ type: "PLANNER_RESPONSE", created_at: "2026-11-18T08:00:04.000Z", content: "Comparing." }),
+        ],
+        CHILD,
+      );
+      summaries("antigravity-cli", [
+        [CHILD, "", "", "", 0, 0, "0001-01-01 00:00:00+00:00"],
+        [PARENT, "", "", "", 0, 5, "2026-11-18 08:01:00.000+00:00"],
+      ]);
+      const facts = antigravityFacts(file, { conversation: CHILD, workspaces: [], env });
+      expect(facts).toMatchObject({
+        parent_id: PARENT,
+        title: "Release Checker. Compare the tags with the changelog.",
+        title_source: "first-ask",
+      });
+      const row = antigravity.backfill(Date.now() - 3_600_000, env).find((x) => x.session.id === CHILD);
+      expect(row?.session.parent_id).toBe(PARENT);
+    },
+  );
+});
+
 describe("antigravity detect, install and uninstall", () => {
   it("detects a config dir or a data dir, and names its one config file", () => {
     expect(antigravity.detect(env)).toBe(false);

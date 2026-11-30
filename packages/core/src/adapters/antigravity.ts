@@ -47,6 +47,9 @@ const dataDirs = (env: NodeJS.ProcessEnv) =>
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SYS_MSG_SENDER_RE = /\[Message\][^\n]*\bsender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i;
+/** The brief a /swarm coordinator's `swarm` tool (action add) leaves in each worker's messages:
+ *  titled after the agent that sent it, "Message from @coordinator" in 2.36. */
+const SWARM_BRIEF_RE = /^Message from @[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const MSG_MAX_BYTES = 256 * 1024;
 const MSG_MAX_STAT = 256;
 const MSG_MAX_READ = 32;
@@ -406,8 +409,10 @@ function readParentFromMessages(
     const msgTitle = typeof rd?.messageTitle === "string" ? rd.messageTitle.trim() : "";
     const content = typeof rec.content === "string" ? rec.content : undefined;
     if (msgTitle === "Message from Parent Agent") return { parentId, content };
-    // Any other messageTitle (e.g. a reply from a child subagent or a task notice) is never a parent.
-    if (msgTitle) continue;
+    // A /swarm worker's brief names the agent that sent it. Like an untitled message, it counts only
+    // where nobody typed (a coordinator is a person's conversation, and its workers write back to it);
+    // any other title (a child subagent's reply, a task notice) is never from a parent.
+    if (msgTitle && !SWARM_BRIEF_RE.test(msgTitle)) continue;
     if (!hasUserInput && !fallback) fallback = { parentId, content };
   }
   return fallback;
