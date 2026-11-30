@@ -568,7 +568,11 @@ Accounts can share one tree by symlink (several logins on one machine that link 
 transcript and the same live record, which is one session in one process, not a choice:
 where every live copy resolves to one file on disk and every live record to one registry
 file, the machine takes that session, filed under the account whose own folders hold it
-(not links). Two files, two processes, or nothing live is still `ambiguous_home`.
+(not links). Two files, two processes, or nothing live is still `ambiguous_home`. Where
+every account is a link (to a folder none of them owns), it is the first account in the
+machine's list of config dirs, and that account's own `settings.json`, which links do not
+share, is the one that sets the machine's class (§6.3). A lane that looks the live record
+up across accounts counts that shared registry file once, under the account chosen here.
 
 ### 6.2 The session's mode
 

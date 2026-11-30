@@ -174,6 +174,17 @@ describe("resolveHome", () => {
     });
   });
 
+  it("one registry file seen through linked accounts is one live row, named for the account preferred", () => {
+    const owner = home("row-own", { session: SESSION, rows: [{ pid: process.pid, sessionId: SESSION }] });
+    const a = linkedTo("row-a", owner);
+    expect(liveRecords(SESSION, [a, owner]).map((r) => r.configDir)).toEqual([a]);
+    expect(liveRecords(SESSION, [a, owner], owner).map((r) => r.configDir)).toEqual([owner]);
+    expect(liveRecord(SESSION, [a, owner], owner)?.configDir).toBe(owner);
+    // A second process in an account of its own is still a second row.
+    const other = home("row-other", { session: SESSION, rows: [{ pid: process.ppid, sessionId: SESSION }] });
+    expect(liveRecord(SESSION, [a, owner, other], owner)).toBeNull();
+  });
+
   it("shared folders and nothing live: still ambiguous, since a copy would need an account", () => {
     const owner = home("cold-own", { session: SESSION });
     mkdirSync(path.join(owner, "sessions"), { recursive: true });
