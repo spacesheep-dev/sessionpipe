@@ -17,6 +17,39 @@ enum Format {
   FORMAT_URI = 2;
 }
 
+// Which doors expose an operation defined in a service proto (RFC 0001 §3–§4).
+enum Door {
+  // No door specified.
+  DOOR_UNSPECIFIED = 0;
+  // Command-line interface (`sessionpipe <command>`).
+  DOOR_CLI = 1;
+  // Native stdio Model Context Protocol tool (`sessionpipe mcp`).
+  DOOR_MCP = 2;
+  // Local daemon Unix socket / Windows named pipe (`local.proto`).
+  DOOR_SOCKET = 3;
+}
+
+// Stable refusal words returned by door handlers and mapped per door (CLI exit code,
+// MCP `isError`, socket refusal code).
+enum ErrorCode {
+  // No error code.
+  ERROR_CODE_UNSPECIFIED = 0;
+  // One or more inputs failed validation or were missing.
+  ERROR_CODE_INVALID_ARGUMENT = 1;
+  // The named session, sink, account, or file does not exist.
+  ERROR_CODE_NOT_FOUND = 2;
+  // The machine refused the request by policy (mode, allowlist, cap, or state).
+  ERROR_CODE_REFUSED = 3;
+  // The control daemon is not running or cannot be reached on its local socket.
+  ERROR_CODE_DAEMON_OFFLINE = 4;
+  // An upstream service, network call, or external tool failed or timed out.
+  ERROR_CODE_UNAVAILABLE = 5;
+  // The caller lacks permission to perform the operation (read-only path or sandbox).
+  ERROR_CODE_PERMISSION_DENIED = 6;
+  // An unexpected internal error occurred.
+  ERROR_CODE_INTERNAL = 7;
+}
+
 extend google.protobuf.FieldOptions {
   // The string's format (JSON Schema `format`).
   Format format = 53001;
@@ -28,6 +61,12 @@ extend google.protobuf.FieldOptions {
   bool nullable = 53002;
   // What a reader takes when the field is absent, as JSON text (`["bearer"]`).
   string default_json = 53003;
+  // A secret value (token or signing key): never logged, masked in JSON output.
+  bool secret = 53005;
+  // A positional CLI argument rather than a `--flag`.
+  bool positional = 53006;
+  // Explicit CLI flag spelling when different from `--kebab-case`.
+  string flag = 53007;
 }
 
 extend google.protobuf.MessageOptions {
@@ -51,4 +90,37 @@ extend google.protobuf.EnumValueOptions {
   // The word on the wire when it isn't the value's name in lowercase without its prefix
   // (`first-ask`, `permission.answer`).
   string word = 53020;
+  // Human-readable display name for a harness in generated documentation.
+  string harness_label = 53021;
+  // Primary configuration or state path read by a harness adapter.
+  string harness_config = 53022;
+  // How sessionpipe observes a harness (for example, `hooks`, `hooks + sqlite`, or `planned`).
+  string harness_hook_kind = 53023;
+}
+
+extend google.protobuf.MethodOptions {
+  // Which doors expose this call. When unset, the CLI door alone exposes it.
+  repeated Door doors = 53030;
+  // The operation runs inside the background daemon; the CLI forwards it over the local socket.
+  bool daemon = 53031;
+  // Exact CLI command spelling (`status`, `sink add`, `control keys remove`).
+  string cli_name = 53032;
+  // Exact CLI usage template (`{harnesses}` expands to the harness flag list).
+  string cli_usage = 53033;
+  // Command group heading printed in `sessionpipe --help`.
+  string cli_group = 53034;
+  // Alternate or legacy CLI spellings that resolve to the same usage entry.
+  repeated string replaces = 53035;
+  // Internal command omitted from public documentation and overview listings.
+  bool internal = 53036;
+  // Command supports machine-readable `--json` output.
+  bool supports_json = 53037;
+  // Refusal codes this operation can return.
+  repeated ErrorCode errors = 53038;
+  // MCP tool annotation: true when the call makes no state changes.
+  bool mcp_read_only = 53039;
+  // MCP tool annotation: true when the call may perform destructive updates.
+  bool mcp_destructive = 53040;
+  // MCP tool annotation: true when repeated calls with identical input have the same effect.
+  bool mcp_idempotent = 53041;
 }

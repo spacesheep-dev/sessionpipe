@@ -1,0 +1,180 @@
+// Control channel pairing, mode, trusted keys, and daemon lifecycle operations (RFC 0001 §3, step 3).
+syntax = "proto3";
+
+package sessionpipe.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/struct.proto";
+import "sessionpipe/v1/options.proto";
+
+// Manage the signed control channel and background control daemon on this machine.
+service ControlService {
+  // Pair with a receiver at this terminal and enroll a trusted device key.
+  rpc Pair(PairRequest) returns (PairResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "control pair";
+    option (sessionpipe.v1.cli_usage) = "control pair <receiver> [--folder DIR]… [--mode safe|auto|inherit] [--tier 0-3] [--token T] [--name N] [--no-service]";
+    option (sessionpipe.v1.cli_group) = "Messages from your devices";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
+  }
+
+  // Set the machine's control permission mode (`auto`, `safe`, or `inherit`).
+  rpc Mode(ModeRequest) returns (ModeResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "control mode";
+    option (sessionpipe.v1.cli_usage) = "control mode auto|safe|inherit";
+    option (sessionpipe.v1.cli_group) = "Messages from your devices";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+  }
+
+  // Show the background control daemon's live status, paired receivers, and held sessions.
+  rpc Status(ControlServiceStatusRequest) returns (ControlServiceStatusResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_MCP;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "control status";
+    option (sessionpipe.v1.cli_usage) = "control status";
+    option (sessionpipe.v1.cli_group) = "Messages from your devices";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.mcp_read_only) = true;
+    option (sessionpipe.v1.mcp_idempotent) = true;
+    option (sessionpipe.v1.errors) = ERROR_CODE_DAEMON_OFFLINE;
+  }
+
+  // List the device public keys trusted by this machine.
+  rpc Keys(KeysRequest) returns (KeysResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "control keys";
+    option (sessionpipe.v1.cli_usage) = "control keys [remove <id>]";
+    option (sessionpipe.v1.cli_group) = "Messages from your devices";
+  }
+
+  // Revoke a trusted device key by its identifier.
+  rpc KeysRemove(KeysRemoveRequest) returns (KeysRemoveResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "control keys remove";
+    option (sessionpipe.v1.cli_usage) = "control keys remove <id>";
+    option (sessionpipe.v1.cli_group) = "Messages from your devices";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
+
+  // Stop taking remote control messages from one or all paired receivers.
+  rpc Off(ControlServiceOffRequest) returns (ControlServiceOffResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "control off";
+    option (sessionpipe.v1.cli_usage) = "control off [<receiver>]";
+    option (sessionpipe.v1.cli_group) = "Messages from your devices";
+  }
+
+  // Run the control daemon in the foreground (used by launchd, systemd, or manual runs).
+  rpc Run(RunRequest) returns (RunResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "control run";
+    option (sessionpipe.v1.cli_usage) = "control run";
+    option (sessionpipe.v1.cli_group) = "Messages from your devices";
+  }
+}
+
+// Arguments for `sessionpipe control pair`.
+message PairRequest {
+  // Receiver URL to pair with.
+  string receiver = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+  // Allowed project folders where messaged sessions may run.
+  repeated string folder = 2;
+  // Control permission mode (`safe`, `auto`, or `inherit`).
+  string mode = 3;
+  // Privacy tier (0 to 3).
+  int32 tier = 4 [(buf.validate.field).int32 = {
+    in: [0, 1, 2, 3]
+  }];
+  // Optional bearer token for the receiver.
+  string token = 5 [(sessionpipe.v1.secret) = true];
+  // Explicit receiver name.
+  string name = 6;
+  // Skip installing the background service.
+  bool no_service = 7;
+}
+
+// Result of `sessionpipe control pair`.
+message PairResponse {
+  // Whether pairing succeeded.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe control mode`.
+message ModeRequest {
+  // Control permission mode (`auto`, `safe`, or `inherit`).
+  string mode = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe control mode`.
+message ModeResponse {
+  // Active control permission mode.
+  string mode = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe control status`.
+message ControlServiceStatusRequest {}
+
+// Result of `sessionpipe control status`.
+message ControlServiceStatusResponse {
+  // Whether the background control daemon responded on its local socket.
+  bool running = 1 [(google.api.field_behavior) = REQUIRED];
+  // Live daemon status object when running.
+  google.protobuf.Struct status = 2;
+}
+
+// Arguments for `sessionpipe control keys`.
+message KeysRequest {}
+
+// Result of `sessionpipe control keys`.
+message KeysResponse {
+  // Trusted key identifiers configured on this machine.
+  repeated string keys = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe control keys remove`.
+message KeysRemoveRequest {
+  // Identifier of the trusted key to revoke.
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe control keys remove`.
+message KeysRemoveResponse {
+  // Whether the key was removed.
+  bool removed = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe control off`.
+message ControlServiceOffRequest {
+  // Optional receiver URL or name to disconnect (all receivers when omitted).
+  string receiver = 1 [(sessionpipe.v1.positional) = true];
+}
+
+// Result of `sessionpipe control off`.
+message ControlServiceOffResponse {
+  // Whether control polling was stopped.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe control run`.
+message RunRequest {}
+
+// Result of `sessionpipe control run`.
+message RunResponse {
+  // Whether the daemon exited cleanly.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}

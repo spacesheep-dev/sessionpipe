@@ -1,0 +1,522 @@
+// Client setup, diagnostics, local event inspection, self-update, and internal runtime
+// operations (RFC 0001 §3, step 3).
+syntax = "proto3";
+
+package sessionpipe.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/struct.proto";
+import "sessionpipe/v1/options.proto";
+
+// Core client lifecycle, inspection, and maintenance operations on this machine.
+service ClientService {
+  // Pair with a receiver, install hooks, configure a sink, and backfill recent sessions in one step.
+  rpc Connect(ConnectRequest) returns (ConnectResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "connect";
+    option (sessionpipe.v1.cli_usage) = "connect <receiver> [--machine NAME] [--rename-machine] [--allow-downgrade] [--tier 0-3] [--mode safe|auto|inherit] [--folder DIR]… [--status-line|--no-status-line] [--no-service]";
+    option (sessionpipe.v1.cli_group) = "Set up";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
+  }
+
+  // Install sessionpipe hooks for detected or named harnesses without configuring a sink.
+  rpc Install(InstallRequest) returns (InstallResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "install";
+    option (sessionpipe.v1.cli_usage) = "install [{harnesses}] [--machine NAME] [--rename-machine] [--allow-downgrade] [--backfill DAYS] [--sink URL --tier N] [--status-line|--no-status-line]";
+    option (sessionpipe.v1.cli_group) = "Set up";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_PERMISSION_DENIED;
+  }
+
+  // Remove sessionpipe hook entries from harness configurations, leaving other settings untouched.
+  rpc Uninstall(UninstallRequest) returns (UninstallResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "uninstall";
+    option (sessionpipe.v1.cli_usage) = "uninstall [{harnesses} | --all] [--keep-state]";
+    option (sessionpipe.v1.cli_group) = "Set up";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+  }
+
+  // Show a concise summary of installed harnesses, sinks, outbox, control daemon, and updates.
+  rpc Status(StatusRequest) returns (StatusResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_MCP;
+    option (sessionpipe.v1.cli_name) = "status";
+    option (sessionpipe.v1.cli_usage) = "status [--json]";
+    option (sessionpipe.v1.cli_group) = "Check";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.mcp_read_only) = true;
+    option (sessionpipe.v1.mcp_idempotent) = true;
+  }
+
+  // Run full machine diagnostics across hooks, sinks, secrets, control daemon, and installed copies.
+  rpc Doctor(DoctorRequest) returns (DoctorResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_MCP;
+    option (sessionpipe.v1.cli_name) = "doctor";
+    option (sessionpipe.v1.cli_usage) = "doctor [--json]";
+    option (sessionpipe.v1.cli_group) = "Check";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.mcp_read_only) = true;
+    option (sessionpipe.v1.mcp_idempotent) = true;
+  }
+
+  // Stream or inspect local events from the machine's outbox as they happen.
+  rpc Tail(TailRequest) returns (TailResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_MCP;
+    option (sessionpipe.v1.cli_name) = "tail";
+    option (sessionpipe.v1.cli_usage) = "tail [--session ID] [--tier 0-3] [--harness NAME] [--all] [--json]";
+    option (sessionpipe.v1.cli_group) = "Check";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.mcp_read_only) = true;
+    option (sessionpipe.v1.mcp_idempotent) = true;
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+  }
+
+  // Queue recent historical sessions from installed harnesses into the local outbox.
+  rpc Backfill(BackfillRequest) returns (BackfillResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "backfill";
+    option (sessionpipe.v1.cli_usage) = "backfill [--days 30] [{harnesses}] (each session as session.backfill; for a tier-2 sink, also the words no hook sent of Claude Code, Codex and Grok Build sessions)";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+  }
+
+  // Delete one session from the local outbox and send a delete notice to every sink.
+  rpc Forget(ForgetRequest) returns (ForgetResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "forget";
+    option (sessionpipe.v1.cli_usage) = "forget <harness> <session>";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+  }
+
+  // Drain or replay queued events from the local outbox to configured sinks.
+  rpc Replay(ReplayRequest) returns (ReplayResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "replay";
+    option (sessionpipe.v1.cli_usage) = "replay [--sink NAME] [--from-start] [--tools all|main|beat]";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
+
+  // Bring this whole computer up to date now, or toggle the background service's daily update.
+  rpc Update(UpdateRequest) returns (UpdateResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "update";
+    option (sessionpipe.v1.cli_usage) = "update [off|on] (bring this whole computer up to date now; off/on: the background service's daily update)";
+    option (sessionpipe.v1.cli_group) = "Set up";
+    option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
+    option (sessionpipe.v1.errors) = ERROR_CODE_PERMISSION_DENIED;
+  }
+
+  // Disable automatic daily updates in the background control daemon.
+  rpc UpdateOff(UpdateOffRequest) returns (UpdateOffResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "update off";
+    option (sessionpipe.v1.cli_usage) = "update off";
+    option (sessionpipe.v1.cli_group) = "Set up";
+  }
+
+  // Enable automatic daily updates in the background control daemon.
+  rpc UpdateOn(UpdateOnRequest) returns (UpdateOnResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "update on";
+    option (sessionpipe.v1.cli_usage) = "update on";
+    option (sessionpipe.v1.cli_group) = "Set up";
+  }
+
+  // Repair installation by replacing every local copy with one clean latest release.
+  rpc Reinstall(ReinstallRequest) returns (ReinstallResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "reinstall";
+    option (sessionpipe.v1.cli_usage) = "reinstall [--dry-run] [--yes] (repair: find every copy of sessionpipe on this computer, install the newest release fresh, move the hooks and the background service onto it, remove the rest; pairings and settings are kept)";
+    option (sessionpipe.v1.cli_group) = "Set up";
+    option (sessionpipe.v1.errors) = ERROR_CODE_REFUSED;
+    option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
+  }
+
+  // Show or manage remote Claude Code session title fetching.
+  rpc Titles(TitlesRequest) returns (TitlesResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "titles";
+    option (sessionpipe.v1.cli_usage) = "titles [on|off|refresh] [--days 30] (on: name Claude Code sessions as claude.ai does, reading Claude Code's sign-in; off by default)";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+  }
+
+  // Enable remote session title fetching and refresh recent sessions.
+  rpc TitlesOn(TitlesOnRequest) returns (TitlesOnResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "titles on";
+    option (sessionpipe.v1.cli_usage) = "titles on [--days 30]";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+  }
+
+  // Disable remote session title fetching.
+  rpc TitlesOff(TitlesOffRequest) returns (TitlesOffResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "titles off";
+    option (sessionpipe.v1.cli_usage) = "titles off";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+  }
+
+  // Refresh remote session titles for recent Claude Code sessions.
+  rpc TitlesRefresh(TitlesRefreshRequest) returns (TitlesRefreshResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "titles refresh";
+    option (sessionpipe.v1.cli_usage) = "titles refresh [--days 30]";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+  }
+
+  // Serve sessionpipe's MCP-enabled tools over stdio using JSON-RPC 2.0.
+  rpc Mcp(McpRequest) returns (McpResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "mcp";
+    option (sessionpipe.v1.cli_usage) = "mcp (stdio MCP server exposing sessionpipe tools generated from proto)";
+    option (sessionpipe.v1.cli_group) = "Agents asking agents";
+  }
+
+  // Print the installed sessionpipe version.
+  rpc Version(VersionRequest) returns (VersionResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_MCP;
+    option (sessionpipe.v1.cli_name) = "version";
+    option (sessionpipe.v1.cli_usage) = "version (print the installed version)";
+    option (sessionpipe.v1.replaces) = "--version";
+    option (sessionpipe.v1.replaces) = "-v";
+    option (sessionpipe.v1.mcp_read_only) = true;
+    option (sessionpipe.v1.mcp_idempotent) = true;
+  }
+
+  // Internal worker entry point that processes one queued hook job file.
+  rpc Worker(WorkerRequest) returns (WorkerResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "worker";
+    option (sessionpipe.v1.cli_usage) = "worker <job-file> (internal: process one queued job)";
+    option (sessionpipe.v1.internal) = true;
+  }
+
+  // Internal hook entry point invoked directly by harnesses via dist/hook.js.
+  rpc Hook(HookRequest) returns (HookResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "hook";
+    option (sessionpipe.v1.cli_usage) = "hook (internal: harnesses run dist/hook.js directly)";
+    option (sessionpipe.v1.internal) = true;
+  }
+}
+
+// Arguments for `sessionpipe connect`.
+message ConnectRequest {
+  // Receiver URL or shorthand host to pair with.
+  string receiver = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+  // Optional explicit machine name.
+  string machine = 2;
+  // Rename this machine if a different name is already configured.
+  bool rename_machine = 3;
+  // Allow pairing even if the receiver advertises a lower protocol tier.
+  bool allow_downgrade = 4;
+  // Privacy tier (0 to 3) for the paired sink.
+  int32 tier = 5 [(buf.validate.field).int32 = {
+    in: [0, 1, 2, 3]
+  }];
+  // Control permission mode (`safe`, `auto`, or `inherit`).
+  string mode = 6;
+  // Folders where remotely messaged sessions may run.
+  repeated string folder = 7;
+  // Install Claude Code's status line integration.
+  bool status_line = 8;
+  // Skip installing the background daemon service.
+  bool no_service = 9;
+}
+
+// Result of `sessionpipe connect`.
+message ConnectResponse {
+  // Whether pairing and setup completed.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe install`.
+message InstallRequest {
+  // Specific harnesses to install (defaults to all detected harnesses).
+  repeated string harnesses = 1;
+  // Optional machine name to record in config.json.
+  string machine = 2;
+  // Allow changing an existing machine name.
+  bool rename_machine = 3;
+  // Allow configuring a sink at a lower tier than previously configured.
+  bool allow_downgrade = 4;
+  // Days of past sessions to backfill during install.
+  int32 backfill = 5;
+  // Optional sink URL to add during install.
+  string sink = 6;
+  // Privacy tier (0 to 3) for `--sink`.
+  int32 tier = 7 [(buf.validate.field).int32 = {
+    in: [0, 1, 2, 3]
+  }];
+  // Install Claude Code's status line integration.
+  bool status_line = 8;
+}
+
+// Result of `sessionpipe install`.
+message InstallResponse {
+  // Harness names that were wired during install.
+  repeated string installed = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe uninstall`.
+message UninstallRequest {
+  // Specific harnesses to remove hooks from.
+  repeated string harnesses = 1;
+  // Remove hooks from every known harness.
+  bool all = 2;
+  // Keep local state and outbox files after uninstalling.
+  bool keep_state = 3;
+}
+
+// Result of `sessionpipe uninstall`.
+message UninstallResponse {
+  // Harness names whose hooks were removed.
+  repeated string removed = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe status`.
+message StatusRequest {
+  // Output structured JSON instead of terminal prose.
+  bool json = 1;
+}
+
+// Result of `sessionpipe status`.
+message StatusResponse {
+  // Structured status report for this machine.
+  google.protobuf.Struct report = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe doctor`.
+message DoctorRequest {
+  // Output structured JSON instead of terminal prose.
+  bool json = 1;
+}
+
+// Result of `sessionpipe doctor`.
+message DoctorResponse {
+  // Structured diagnostics report for this machine.
+  google.protobuf.Struct report = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe tail`.
+message TailRequest {
+  // Filter to events for one session id or prefix.
+  string session = 1;
+  // Maximum privacy tier to show (0 to 3).
+  int32 tier = 2 [(buf.validate.field).int32 = {
+    in: [0, 1, 2, 3]
+  }];
+  // Filter to events from one harness name.
+  string harness = 3;
+  // Include all historical events currently in the outbox.
+  bool all = 4;
+  // Output raw JSON lines.
+  bool json = 5;
+  // Maximum number of recent events to return in non-streaming calls (for example MCP).
+  int32 limit = 6 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 500
+  }];
+}
+
+// Result of `sessionpipe tail` for bounded reads (such as MCP).
+message TailResponse {
+  // Matching events from the local outbox, oldest to newest within the requested window.
+  repeated google.protobuf.Struct events = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe backfill`.
+message BackfillRequest {
+  // Number of days of historical sessions to scan.
+  int32 days = 1;
+  // Specific harnesses to backfill.
+  repeated string harnesses = 2;
+}
+
+// Result of `sessionpipe backfill`.
+message BackfillResponse {
+  // Number of historical events queued into the outbox.
+  int32 queued = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe forget`.
+message ForgetRequest {
+  // Harness name owning the session to forget.
+  string harness = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+  // Session identifier to delete locally and at every sink.
+  string session = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe forget`.
+message ForgetResponse {
+  // Whether the session was forgotten.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe replay`.
+message ReplayRequest {
+  // Limit replay to one named sink.
+  string sink = 1;
+  // Re-send from the start of the outbox rather than from the cursor.
+  bool from_start = 2;
+  // Override tool event cadence (`all`, `main`, or `beat`).
+  string tools = 3;
+}
+
+// Result of `sessionpipe replay`.
+message ReplayResponse {
+  // Whether replay finished without errors.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe update`.
+message UpdateRequest {
+  // Optional subcommand (`on` or `off`) to toggle automatic daily updates.
+  string action = 1 [(sessionpipe.v1.positional) = true];
+}
+
+// Result of `sessionpipe update`.
+message UpdateResponse {
+  // Running or newly installed version.
+  string version = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe update off`.
+message UpdateOffRequest {}
+
+// Result of `sessionpipe update off`.
+message UpdateOffResponse {
+  // Always false after disabling automatic updates.
+  bool update_check = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe update on`.
+message UpdateOnRequest {}
+
+// Result of `sessionpipe update on`.
+message UpdateOnResponse {
+  // Always true after enabling automatic updates.
+  bool update_check = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe reinstall`.
+message ReinstallRequest {
+  // Print what reinstall would change without modifying the machine.
+  bool dry_run = 1;
+  // Proceed without an interactive confirmation prompt.
+  bool yes = 2;
+}
+
+// Result of `sessionpipe reinstall`.
+message ReinstallResponse {
+  // Version installed by the repair.
+  string version = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe titles`.
+message TitlesRequest {
+  // Optional subcommand (`on`, `off`, or `refresh`).
+  string action = 1 [(sessionpipe.v1.positional) = true];
+  // Number of days of sessions to refresh when turning on or refreshing.
+  int32 days = 2;
+}
+
+// Result of `sessionpipe titles`.
+message TitlesResponse {
+  // Whether remote titles are enabled.
+  bool enabled = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe titles on`.
+message TitlesOnRequest {
+  // Number of days of recent Claude Code sessions to name.
+  int32 days = 1;
+}
+
+// Result of `sessionpipe titles on`.
+message TitlesOnResponse {
+  // Always true after enabling remote titles.
+  bool enabled = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe titles off`.
+message TitlesOffRequest {}
+
+// Result of `sessionpipe titles off`.
+message TitlesOffResponse {
+  // Always false after disabling remote titles.
+  bool enabled = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe titles refresh`.
+message TitlesRefreshRequest {
+  // Number of days of recent Claude Code sessions to refresh.
+  int32 days = 1;
+}
+
+// Result of `sessionpipe titles refresh`.
+message TitlesRefreshResponse {
+  // Number of session titles refreshed.
+  int32 updated = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe mcp`.
+message McpRequest {}
+
+// Result of `sessionpipe mcp`.
+message McpResponse {
+  // Whether the stdio MCP server exited cleanly.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe version`.
+message VersionRequest {}
+
+// Result of `sessionpipe version`.
+message VersionResponse {
+  // Installed sessionpipe semantic version.
+  string version = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for internal `sessionpipe worker`.
+message WorkerRequest {
+  // Path to the queued hook job file.
+  string job_file = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of internal `sessionpipe worker`.
+message WorkerResponse {
+  // Whether the job was processed.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for internal `sessionpipe hook`.
+message HookRequest {}
+
+// Result of internal `sessionpipe hook`.
+message HookResponse {
+  // Whether the hook invocation succeeded.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}

@@ -1,40 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-// TypeScript types from the descriptors: what packages/core/gen/v1.ts holds. Types only, no runtime,
-// so sessionpipe-core keeps its zero dependencies; the shapes are the wire's, which is why no
-// off-the-shelf generator fits (decision 002): keys stay snake_case, every integer is a `number`, an
-// enum is the union of its words on the wire, an `either` message is a union, a REQUIRED field is
-// required and every other one is `?: T | undefined`, as the Zod-inferred types were. Every comment in
-// the proto becomes the type's doc comment.
-//
-//   message                 export interface Name { … }     (`open`: with `[key: string]: unknown`)
-//   either message          export type Name = A | B;
-//   enum                    export type Name = "word" | "word";
-//   string/bool/number      string | boolean | number; a `const` rule is its literal; `in` a union
-//   repeated / map          T[] / Record<string, T>
-//   google.protobuf.Value   unknown;  Struct → Record<string, unknown>
-//   nullable                | null
-import { type DescField, type DescFile, ScalarType } from "@bufbuild/protobuf";
+// TypeScript types from the descriptors: what packages/core/gen/v1.ts (and config.ts / local.ts)
+// holds. Types only, no runtime, so sessionpipe-core keeps its zero dependencies; the shapes are
+// the wire's, which is why no off-the-shelf generator fits (decision 002): keys stay snake_case,
+// every integer is a `number`, an enum is the union of its words on the wire, an `either` message
+// is a union, a REQUIRED field is required and every other one is `?: T | undefined`. Every comment
+// in the proto becomes the type's doc comment.
+import { type DescField, ScalarType } from "@bufbuild/protobuf";
 import {
   type Descriptors,
   enumWords,
   type FieldRules,
+  fileComments,
   INT_CASES,
   type Kind,
   kindOf,
   type NumberRules,
   wireName,
 } from "./read.js";
-
-/** The leading comment on each message, enum, field or enum value, by its source path (`4.i.2.j`). */
-function comments(file: DescFile): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const loc of file.proto.sourceCodeInfo!.location) {
-    // buf build keeps source info unless told not to; this generator always wants it
-    const c = loc.leadingComments.trim();
-    if (c) out.set(loc.path.join("."), c);
-  }
-  return out;
-}
 
 const doc = (text: string | undefined, indent = ""): string => {
   if (!text) return "";
@@ -87,7 +69,10 @@ function fieldType(d: Descriptors, f: DescField): string {
   return valueType(kindOf(f), rules);
 }
 
-/** The proto files whose messages and enums the types file holds, in order. */
+/** Option-only enums that are not exported as wire types. */
+const SKIP_ENUMS = new Set(["Format"]);
+
+/** The proto files whose messages and enums the wire types file holds, in order. */
 export const WIRE_FILES: readonly string[] = ["options", "events", "http", "control"];
 
 /** The whole file's text: every message and enum of the given `sessionpipe/v1/<name>.proto` files, in order. */
@@ -100,9 +85,9 @@ export function typesFile(d: Descriptors, files: readonly string[] = WIRE_FILES)
   ];
   for (const name of files) {
     const file = d.registry.getFile(`sessionpipe/v1/${name}.proto`)!;
-    const notes = comments(file);
+    const notes = fileComments(file);
     file.enums.forEach((e, i) => {
-      if (e.name === "Format") return; // an option's own enum, not a wire type
+      if (SKIP_ENUMS.has(e.name)) return;
       parts.push(
         `${doc(notes.get(`5.${i}`))}export type ${e.name} = ${enumWords(e, d)
           .map((w) => JSON.stringify(w))

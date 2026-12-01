@@ -26,7 +26,7 @@
 // (`sessionpipe update off`), or when the running copy isn't a global npm install.
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { Config } from "@sessionpipe/core";
+import type { Config, UpdateRecord } from "@sessionpipe/core";
 import {
   compareVersions,
   globalPrefix,
@@ -45,22 +45,8 @@ export const DAY_MS = 24 * 3600_000;
 const LABEL = "org.sessionpipe.control";
 const UNIT = "sessionpipe-control.service";
 
-/** What the daemon remembers about updating, in state/control/update.json. */
-export interface UpdateRecord {
-  /** The last time it asked npm, whatever the answer. */
-  checked_at?: string;
-  /** What npm said was `latest` then; null when the check failed. */
-  latest?: string | null;
-  error?: string | null;
-  /** The version that checked. */
-  running?: string;
-  /** Why the daemon's auto-update is off, as the daemon sees it (its own env), or null. */
-  off?: string | null;
-  /** A newer release waiting for the daemon to be idle. */
-  pending?: string | null;
-  updated?: { from: string; to: string; at: string; ms: number } | null;
-  failed?: { version: string; at: string; error: string } | null;
-}
+/** What the daemon remembers about updating, in state/control/update.json (proto/sessionpipe/v1/config.proto). */
+export type { UpdateRecord };
 
 export const updateFile = (env: NodeJS.ProcessEnv = process.env): string => path.join(controlState(env), "update.json");
 

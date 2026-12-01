@@ -9,6 +9,7 @@ import type { JsonSchema } from "../../gen/schemas.js";
 const KNOWN = new Set([
   "$id",
   "$schema",
+  "description",
   "default",
   "type",
   "properties",

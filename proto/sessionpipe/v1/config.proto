@@ -1,0 +1,145 @@
+// Local configuration files on the person's machine (~/.config/sessionpipe/config.json and
+// state/control/update.json), defined once so TypeScript and future Rust clients share one shape
+// (RFC 0001 §3, RFC 0002 §4).
+syntax = "proto3";
+
+package sessionpipe.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "sessionpipe/v1/options.proto";
+
+// Secret backend where a sink's token and signing secret are stored outside config.json.
+enum TokenStore {
+  // No external store; credentials are stored inline in config.json.
+  TOKEN_STORE_UNSPECIFIED = 0;
+  // macOS Keychain.
+  TOKEN_STORE_KEYCHAIN = 1;
+  // Linux Freedesktop Secret Service.
+  TOKEN_STORE_SECRET_SERVICE = 2 [(sessionpipe.v1.word) = "secret-service"];
+}
+
+// Which tool events a sink receives (spec/HTTP.md, issue #208).
+enum ToolEventMode {
+  // Unset; falls back to the receiver's well-known preference, else `all`.
+  TOOL_EVENT_MODE_UNSPECIFIED = 0;
+  // Every tool event on every thread.
+  TOOL_EVENT_MODE_ALL = 1;
+  // Main thread tool events as they happen; subagent completions throttled to one per minute.
+  TOOL_EVENT_MODE_MAIN = 2;
+  // Main and subagent tool events throttled to one per session per minute.
+  TOOL_EVENT_MODE_BEAT = 3;
+}
+
+// One configured destination for session events in config.json.
+message SinkConfig {
+  // Short unique name identifying this sink on this machine.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  // Destination URL (`https://...`, `file:PATH`, `stdout`, or `otlp:URL`).
+  string url = 2 [(google.api.field_behavior) = REQUIRED];
+  // Maximum privacy tier sent to this sink (0 to 3).
+  int32 tier = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).int32 = {
+      in: [0, 1, 2, 3]
+    }
+  ];
+  // Whether PII redaction is enabled for this sink.
+  bool pii = 4;
+  // Deprecated per-sink control flag; control is configured per machine (spec/CONTROL.md §2).
+  bool control = 5 [deprecated = true];
+  // Bearer token sent to an HTTP receiver (inline only when no external store is used).
+  string token = 6 [(sessionpipe.v1.secret) = true];
+  // Standard Webhooks signing secret (`whsec_...`).
+  string secret = 7 [(sessionpipe.v1.secret) = true];
+  // External secret store holding `token` and `secret` when not stored inline.
+  TokenStore token_in = 8;
+  // Maximum tier advertised by the receiver's well-known file.
+  int32 max_tier = 9 [(buf.validate.field).int32 = {
+    in: [0, 1, 2, 3]
+  }];
+  // Tool event cadence requested by the receiver's well-known file.
+  ToolEventMode receiver_tools = 10;
+  // RFC 3339 timestamp when the receiver's well-known document was last fetched.
+  string well_known_at = 11 [(sessionpipe.v1.format) = FORMAT_DATE_TIME];
+  // RFC 3339 timestamp when a worker last attempted to refresh the well-known document.
+  string well_known_checked_at = 12 [(sessionpipe.v1.format) = FORMAT_DATE_TIME];
+  // Reason this sink is paused, when delivery has been halted.
+  string paused = 13;
+  // Local override for which tool events this sink receives.
+  ToolEventMode tools = 14;
+}
+
+// Per-harness installation state stored in config.json.
+message HarnessConfig {
+  // Whether sessionpipe hooks are enabled for this harness.
+  bool enabled = 1;
+  // Config files created from scratch during `sessionpipe install`, removed on uninstall.
+  repeated string created = 2;
+  // Whether Claude Code's status line is managed by sessionpipe (`install --status-line`).
+  bool status_line = 3;
+}
+
+// Machine-level configuration stored in `~/.config/sessionpipe/config.json` (mode 0600).
+message Config {
+  // Human-readable name for this machine (defaults to the hostname without local suffixes).
+  string machine = 1;
+  // Configured event destinations; empty means events stay local in the outbox.
+  repeated SinkConfig sinks = 2 [(google.api.field_behavior) = REQUIRED];
+  // Per-harness installation settings keyed by harness name.
+  map<string, HarnessConfig> harnesses = 3 [(google.api.field_behavior) = REQUIRED];
+  // Whether the background control daemon checks npm once a day for newer releases.
+  bool update_check = 4;
+  // Number of days to retain local outbox files before pruning.
+  int32 keep_days = 5;
+  // Whether sessionpipe may read a harness's sign-in to fetch remote session titles.
+  bool remote_titles = 6;
+}
+
+// Record of a completed automatic or manual self-update.
+message UpdateApplied {
+  // Version that was running before the update.
+  string from = 1 [(google.api.field_behavior) = REQUIRED];
+  // Version installed and restarted onto.
+  string to = 2 [(google.api.field_behavior) = REQUIRED];
+  // RFC 3339 timestamp when the update completed.
+  string at = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.format) = FORMAT_DATE_TIME
+  ];
+  // Elapsed milliseconds for the install step.
+  int64 ms = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Record of a failed automatic update attempt.
+message UpdateFailure {
+  // Target version that failed to install.
+  string version = 1 [(google.api.field_behavior) = REQUIRED];
+  // RFC 3339 timestamp when the attempt failed.
+  string at = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.format) = FORMAT_DATE_TIME
+  ];
+  // Error message summarizing why installation failed.
+  string error = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Auto-update state persisted in `state/control/update.json`.
+message UpdateRecord {
+  // RFC 3339 timestamp of the last npm registry check.
+  string checked_at = 1 [(sessionpipe.v1.format) = FORMAT_DATE_TIME];
+  // Latest version returned by the registry, or null when the check failed.
+  string latest = 2 [(sessionpipe.v1.nullable) = true];
+  // Error from the last check, or null when it succeeded.
+  string error = 3 [(sessionpipe.v1.nullable) = true];
+  // Version of the daemon that performed the check.
+  string running = 4;
+  // Reason automatic updates are disabled in the daemon's environment, or null when active.
+  string off = 5 [(sessionpipe.v1.nullable) = true];
+  // Newer release waiting for the daemon to become idle before installing.
+  string pending = 6 [(sessionpipe.v1.nullable) = true];
+  // Details of the most recent completed update, if any.
+  UpdateApplied updated = 7 [(sessionpipe.v1.nullable) = true];
+  // Details of the most recent failed update attempt, if any.
+  UpdateFailure failed = 8 [(sessionpipe.v1.nullable) = true];
+}

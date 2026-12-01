@@ -82,9 +82,11 @@ import {
 } from "./control/store.js";
 import { heardAgo, hostOf, isLive } from "./control/view.js";
 import { bringCurrent, type CurrentDeps } from "./current.js";
+import { sanitizeSinks } from "./doors/handlers.js";
+import { helpFor, usageTable } from "./doors/table.js";
 import { isToolsMode, ToolClock, type ToolsMode, toolsMode } from "./fold.js";
-import { helpFor, usageTable } from "./help.js";
 import { installLauncher, launcherPath, launcherState, removeLauncher, usesLauncher } from "./launcher.js";
+import { mcpMain } from "./mcp.js";
 import { poolMain, poolOffForUninstall } from "./pool/cli.js";
 import { readPool } from "./pool/index.js";
 import { SIGN_IN } from "./pool/server.js";
@@ -189,7 +191,11 @@ export interface Io {
   columns?: number | undefined;
   /** Where errors go is a terminal. */
   errTty?: boolean;
+  /** Optional stdin stream for `sessionpipe mcp` (defaults to `process.stdin`). */
+  stdin?: NodeJS.ReadableStream;
 }
+
+let stdinStream: NodeJS.ReadableStream = process.stdin;
 
 const processIo = (): Io => ({
   out: print,
@@ -202,7 +208,7 @@ const processIo = (): Io => ({
 
 /** What these commands write is read by a program, so it is never coloured or folded:
  *  the daemon's log, a session's events, a waiter's message, an agent's answer. */
-const FOR_PROGRAMS = ["tail", "wait", "channel", "worker", "hook", "version", "--version", "-v"];
+const FOR_PROGRAMS = ["tail", "wait", "channel", "mcp", "worker", "hook", "version", "--version", "-v"];
 
 /** Whether this run's lines are for a person to read (style.ts `paint`). */
 function forPeople(a: readonly string[], tty: boolean): boolean {
@@ -228,6 +234,7 @@ export async function main(argv: string[], io: Io = processIo()): Promise<void> 
   const write = (s = ""): void => io.out(clean(s, { breaks: true, colour: true }));
   out = people ? (s = "") => write(paint(ui, s)) : io.out;
   say = write;
+  stdinStream = io.stdin ?? process.stdin;
   state = stateDir();
   try {
     await command(args[0] ?? "help");
@@ -358,6 +365,8 @@ async function command(cmd: string): Promise<void> {
     }
     case "channel":
       return channelMain(args, channelIo);
+    case "mcp":
+      return mcpCommand();
     case "hook":
       out("sessionpipe hook is dist/hook.js; harnesses run it directly");
       return;
@@ -373,6 +382,31 @@ async function command(cmd: string): Promise<void> {
 
 function help(): void {
   say(overview(ui, VERSION));
+}
+
+async function mcpCommand(): Promise<void> {
+  const mcpOut = out;
+  const mcpState = state;
+  const mcpStdin = stdinStream;
+  await mcpMain(VERSION, mcpState, {
+    input: mcpStdin,
+    write: (line) => mcpOut(line.trimEnd()),
+    runCliJson: async (subArgv) => {
+      const lines: string[] = [];
+      const errs: string[] = [];
+      let code = 0;
+      await main(subArgv, {
+        out: (s) => lines.push(String(s)),
+        /* v8 ignore start -- nested --json subcommands only fail on unexpected runtime errors */
+        err: (s) => errs.push(s),
+        exit: (c) => {
+          code = c;
+        },
+        /* v8 ignore stop */
+      });
+      return { code, stdout: lines.join("\n"), stderr: errs.join("") };
+    },
+  });
 }
 
 /** --machine names a first install. A repeat setup must not split sessions from control. */
@@ -812,6 +846,10 @@ async function sink(): Promise<void> {
     return;
   }
   if (sub === "list") {
+    if (has("--json")) {
+      out(JSON.stringify({ sinks: sanitizeSinks(cfg.sinks) }, null, 2));
+      return;
+    }
     if (!cfg.sinks.length) out("  no sinks");
     const rest = (s: SinkConfig): string =>
       `tier ${s.tier}${s.max_tier !== undefined && s.max_tier < s.tier ? ` (capped ${s.max_tier})` : ""}${s.pii ? " pii" : ""}${s.control ? " control" : ""}${s.paused ? ` PAUSED ${clean(s.paused)}` : ""}${toolsNote(s.tier, s.max_tier, toolsMode(s))}`;

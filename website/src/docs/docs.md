@@ -256,6 +256,12 @@ out byte for byte. Hooks still inject nothing.
 The same reach, as a Claude Code channel: run it with `--channels` and a message arrives in
 the live session's own thread and permission mode, the way the app's other channels do.
 
+{{usage mcp}}
+
+Runs a stdio Model Context Protocol (MCP) server exposing sessionpipe's proto-defined tools
+(`status`, `doctor`, `tail`, `sink_list`, `control_status`, `pool`, `ask`, `ask_status`, and
+`version`) so coding agents can inspect sessions or delegate tasks without shelling out.
+
 ### Self-update
 
 {{usage update}}

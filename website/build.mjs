@@ -16,7 +16,6 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { transformSync } from "esbuild";
 import { marked } from "marked";
 import { loadChangelog, splitLead } from "./src/changelog.mjs";
 
@@ -521,6 +520,7 @@ const specNav = (current) =>
     ["/protocol/control/", "Control"],
     ["/protocol/adapters/", "Adapters"],
     ["/protocol/versioning/", "Versioning"],
+    ["/protocol/reference/", "Reference"],
     ["/schema/", "Schemas"],
   ]
     .map(([href, label]) => `<a href="${href}"${href === current ? ' aria-current="page"' : ""}>${label}</a>`)
@@ -549,6 +549,46 @@ for (const [pathname, file, title, description] of specs) {
       body,
       pathname,
       edit: `https://github.com/spacesheep-dev/sessionpipe/edit/main/${file}`,
+      license: "spec",
+    }),
+  );
+}
+
+// --- generated proto reference (/protocol/reference/) -------------------------------
+{
+  const md = [
+    "# Protobuf reference",
+    "",
+    "Every table on this page is generated directly from `proto/sessionpipe/v1/*.proto` by `tools/doors` and checked in CI (`npm run schemas -- --check`), so it cannot drift from the implementation.",
+    "",
+    "## Event vocabulary",
+    "",
+    read("website/src/generated/protocol-events.md").trim(),
+    "",
+    "## Privacy tiers",
+    "",
+    read("website/src/generated/privacy-tiers.md").trim(),
+    "",
+    "## Harness registry",
+    "",
+    read("website/src/generated/adapters-table.md").trim(),
+    "",
+    "## CLI & MCP doors",
+    "",
+    read("website/src/generated/cli-commands.md").trim(),
+    "",
+  ].join("\n");
+  twin("/protocol/reference/", md);
+  const { html, toc } = anchored(marked.parse(md));
+  const body = `${specNav("/protocol/reference/")}<div class="docs spec">${toc}<article class="prose">${html}</article></div>`;
+  write(
+    "/protocol/reference/",
+    page({
+      title: "Protobuf reference · sessionpipe protocol",
+      description:
+        "Event vocabulary, privacy tier allow-lists, harness registry, and CLI/MCP doors generated from proto/sessionpipe/v1/*.proto.",
+      body,
+      pathname: "/protocol/reference/",
       license: "spec",
     }),
   );
@@ -704,12 +744,18 @@ for (const [pathname, file, title, description] of [
   write(pathname, page({ title, description, body, pathname }));
 }
 
-// --- docs, from website/src/docs/docs.md, the CLI's usage table and the READMEs --------
-// The CLI's own usage table (packages/cli/src/help.ts), so a usage line is written once.
-const usage = await (async () => {
-  const { code } = transformSync(read("packages/cli/src/help.ts"), { loader: "ts", format: "esm" });
-  const { usageTable } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
-  return usageTable(["<harness>"]);
+// --- docs, from website/src/docs/docs.md, shared/doors.json and the READMEs ------------
+// The CLI's own usage table (shared/doors.json, generated from proto/sessionpipe/v1/*_service.proto),
+// so a usage line is written once.
+const usage = (() => {
+  const table = JSON.parse(read("shared/doors.json"));
+  const out = { ...table.parents };
+  for (const d of table.doors) {
+    const line = d.cli.usage.replaceAll("{harnesses}", "--<harness>");
+    out[d.cli.name] = line;
+    for (const alias of d.cli.replaces) out[alias] = line.replace(d.cli.name, alias);
+  }
+  return out;
 })();
 const usageLine = (cmd) => `sessionpipe ${usage[cmd].replace(/ \([^()]*\)$/, "")}`;
 const publicCommands = Object.keys(usage).filter(

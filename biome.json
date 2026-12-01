@@ -12,6 +12,7 @@
       "!**/node_modules",
       "!schemas",
       "!packages/core/gen",
+      "!shared/doors.json",
       "!conformance",
       "!website/dist",
       "!package-lock.json"
