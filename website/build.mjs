@@ -246,6 +246,7 @@ const team = `<a class="team" href="https://spacesheep.dev">${sheep}<span>From t
 const specPath = {
   "PROTOCOL.md": "/protocol/",
   "HTTP.md": "/protocol/http/",
+  "OTLP.md": "/protocol/otlp/",
   "PRIVACY.md": "/protocol/privacy/",
   "CONTROL.md": "/protocol/control/",
   "ADAPTERS.md": "/protocol/adapters/",
@@ -488,6 +489,12 @@ const specs = [
     "Discovery, batches, errors, retry, idempotency, the control long-poll and the native lane.",
   ],
   [
+    "/protocol/otlp/",
+    "spec/OTLP.md",
+    "OTLP binding · sessionpipe protocol",
+    "OpenTelemetry OTLP/HTTP JSON export for traces and logs with GenAI semantic conventions.",
+  ],
+  [
     "/protocol/privacy/",
     "spec/PRIVACY.md",
     "Privacy: tiers and rulesets · sessionpipe protocol",
@@ -516,6 +523,7 @@ const specNav = (current) =>
   `<nav class="subnav" aria-label="Protocol">${[
     ["/protocol/", "Protocol"],
     ["/protocol/http/", "HTTP"],
+    ["/protocol/otlp/", "OTLP"],
     ["/protocol/privacy/", "Privacy"],
     ["/protocol/control/", "Control"],
     ["/protocol/adapters/", "Adapters"],

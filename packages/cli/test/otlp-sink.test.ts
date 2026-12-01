@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: Apache-2.0
+// End-to-end CLI + outbox/drain integration tests for the OTLP sink with a local mock collector.
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import {
+  Cursors,
+  type Event,
+  type OtlpLogsRequest,
+  type OtlpTracesRequest,
+  Outbox,
+  readConfig,
+  ulid,
+} from "@sessionpipe/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { main } from "../src/cli.js";
+import { drain, flush, readBackoff } from "../src/run.js";
+import { refreshWellKnown } from "../src/wellknown.js";
+
+interface Hit {
+  path: string;
+  headers: IncomingMessage["headers"];
+  body: unknown;
+}
+
+async function mockOtlp(
+  answer: (hit: Hit, res: ServerResponse) => void = (_h, res) =>
+    res.writeHead(200, { "content-type": "application/json" }).end("{}"),
+): Promise<{ url: string; host: string; hits: Hit[]; close: () => Promise<void> }> {
+  const hits: Hit[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d: Buffer) => {
+      raw += d.toString("utf8");
+    });
+    req.on("end", () => {
+      const hit: Hit = { path: req.url ?? "/", headers: req.headers, body: raw ? JSON.parse(raw) : null };
+      hits.push(hit);
+      answer(hit, res);
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    host: `127.0.0.1:${port}`,
+    hits,
+    close: () => new Promise<void>((r) => server.close(() => r())),
+  };
+}
+
+let tmp = "";
+const prevEnv: Record<string, string | undefined> = {};
+
+beforeEach(() => {
+  tmp = mkdtempSync(path.join(os.tmpdir(), "sp-otlp-cli-"));
+  for (const k of ["SESSIONPIPE_STATE", "SESSIONPIPE_CONFIG", "SESSIONPIPE_NO_UPDATE_CHECK"])
+    prevEnv[k] = process.env[k];
+  process.env.SESSIONPIPE_STATE = path.join(tmp, "state");
+  process.env.SESSIONPIPE_CONFIG = path.join(tmp, "config.json");
+  process.env.SESSIONPIPE_NO_UPDATE_CHECK = "1";
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const [k, v] of Object.entries(prevEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+async function runCli(...argv: string[]) {
+  const lines: string[] = [];
+  const err = vi.fn();
+  const exit = vi.fn();
+  await main(argv, { out: (s = "") => lines.push(s), err, exit });
+  return { lines, text: lines.join("\n"), err, exit };
+}
+
+describe("OTLP sink CLI wiring (sink add | list | test | status | doctor | forget)", () => {
+  it("adds otlp: and otlp+ sinks with headers and token, tests them, and preserves headers on update", async () => {
+    const col = await mockOtlp();
+    try {
+      const added = await runCli(
+        "sink",
+        "add",
+        `otlp:${col.url}`,
+        "--tier",
+        "2",
+        "--token",
+        "tok_123",
+        "--header",
+        "X-Honeycomb-Dataset: agents",
+        "--header",
+        "dd-api-key=dd_secret_999",
+      );
+      expect(added.text).toContain(`✓ sink ${col.host}: otlp:${col.url} at tier 2`);
+      expect(added.text).toContain(`otlp: ${col.url}/v1/traces + ${col.url}/v1/logs`);
+      expect(added.text).toContain("(headers: x-honeycomb-dataset, dd-api-key)");
+      expect(added.text).not.toContain("dd_secret_999");
+
+      // Re-adding the same sink at a new tier preserves its headers & token
+      await runCli("sink", "add", `otlp:${col.url}`, "--tier", "1");
+      const cfg = readConfig();
+      expect(cfg.sinks[0]).toMatchObject({
+        name: col.host,
+        url: `otlp:${col.url}`,
+        tier: 1,
+        token: "tok_123",
+        headers: { "x-honeycomb-dataset": "agents", "dd-api-key": "dd_secret_999" },
+      });
+
+      // Explicit signal URL with otlp+http://
+      const logsOnly = await runCli("sink", "add", `otlp+http://${col.host}/v1/logs`, "--name", "loki", "--tier", "0");
+      expect(logsOnly.text).toContain(`otlp: ${col.url}/v1/logs`);
+      expect(logsOnly.text).not.toContain("headers:");
+
+      // sink list shows both
+      const list = await runCli("sink", "list");
+      expect(list.text).toContain(`otlp:${col.url}`);
+      expect(list.text).toContain(`otlp+http://${col.host}/v1/logs`);
+      expect(list.text).not.toContain("dd_secret_999");
+
+      // sink test exercises both /v1/logs and /v1/traces on the base OTLP sink
+      const testRes = await runCli("sink", "test", col.host);
+      expect(testRes.text).toContain(`✓ ${col.host}: 200 accepted 2 (a heartbeat and its forget)`);
+      expect(col.hits.map((h) => h.path).sort()).toEqual(["/v1/logs", "/v1/traces"]);
+      expect(col.hits[0]!.headers.authorization).toBe("Bearer tok_123");
+      expect(col.hits[0]!.headers["x-honeycomb-dataset"]).toBe("agents");
+      expect(col.hits[0]!.headers["dd-api-key"]).toBe("dd_secret_999");
+
+      // status and doctor --json report the OTLP sinks without leaking header values
+      const st = await runCli("status", "--json");
+      const stJson = JSON.parse(st.text) as { sinks: { name: string; url: string }[] };
+      expect(stJson.sinks.map((s) => s.name)).toEqual([col.host, "loki"]);
+      expect(st.text).not.toContain("dd_secret_999");
+
+      // refreshWellKnown ignores OTLP sinks (no /.well-known/sessionpipe call)
+      const fetchSpy = vi.fn();
+      expect(await refreshWellKnown(readConfig(), { fetchFn: fetchSpy as unknown as typeof fetch })).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // forget sends session.forgotten to OTLP sinks
+      col.hits.length = 0;
+      const fg = await runCli("forget", "claude-code", "sess-forget-1");
+      expect(fg.text).toContain(`✓ ${col.host}: asked to delete claude-code:sess-forget-1`);
+      expect(fg.text).toContain("✓ loki: asked to delete claude-code:sess-forget-1");
+      expect(col.hits.some((h) => h.path === "/v1/logs")).toBe(true);
+      expect(col.hits.some((h) => h.path === "/v1/traces")).toBe(true);
+    } finally {
+      await col.close();
+    }
+  });
+
+  it("rejects malformed OTLP URLs and invalid --header values without changing config", async () => {
+    const badUrl = await runCli("sink", "add", "otlp:not-a-url");
+    expect(badUrl.exit).toHaveBeenCalledWith(1);
+    expect(badUrl.err).toHaveBeenCalledWith(expect.stringContaining("invalid OTLP URL"));
+
+    const badPlus = await runCli("sink", "add", "otlp+ftp://bad.example");
+    expect(badPlus.exit).toHaveBeenCalledWith(1);
+
+    const badHdr = await runCli("sink", "add", "otlp:http://127.0.0.1:4318", "--header", "no-separator");
+    expect(badHdr.text).toContain("--header takes Name: Value");
+    expect(process.exitCode).toBe(2);
+    process.exitCode = undefined;
+
+    expect(readConfig().sinks).toEqual([]);
+  });
+});
+
+describe("OTLP sink outbox drain, privacy filtering, pacing, and error recovery", () => {
+  const sampleEvent = (seq: number, type: string, data: Record<string, unknown>): Event => ({
+    protocol: 1,
+    id: ulid(),
+    type,
+    time: "2026-10-16T12:00:05.000Z",
+    tier: 3,
+    harness: { name: "claude-code", version: "2.1.0" },
+    session: { id: "sess-e2e", seq, machine: "workstation", model: "claude-sonnet-4-6", account_id: "acct_secret" },
+    privacy: { rulesets: [], pii: false },
+    data,
+  });
+
+  it("drains outbox through filterEvent to mock collector, advances cursor, and paces requests", async () => {
+    const col = await mockOtlp();
+    const state = process.env.SESSIONPIPE_STATE!;
+    try {
+      const outbox = new Outbox(state);
+      const ref = { harness: "claude-code", session: "sess-e2e" };
+      outbox.append(ref, [
+        sampleEvent(0, "session.started", { source: "startup" }),
+        sampleEvent(1, "tool.ended", {
+          tool: "Bash",
+          call_id: "call_1",
+          turn_id: "turn_1",
+          ms: 120,
+          ok: true,
+          input: { cmd: "echo ghp_1234567890abcdef1234567890abcdef1234" },
+          output: "ok",
+        }),
+        sampleEvent(2, "turn.ended", { turn_id: "turn_1", reason: "stop", ms: 500 }),
+        sampleEvent(3, "turn.transcript", {
+          turn: 0,
+          user: "secret ghp_1234567890abcdef1234567890abcdef1234",
+          assistant: "done",
+          at: "2026-10-16T12:00:05.000Z",
+        }),
+      ]);
+
+      const sinks = [{ name: "otel", url: `otlp:${col.url}`, tier: 2 as const, pii: true, token: "t" }];
+      const delivered = await drain(state, sinks, outbox);
+      expect(delivered).toEqual({ otel: 4 });
+      expect(col.hits.map((h) => h.path).sort()).toEqual(["/v1/logs", "/v1/traces"]);
+
+      // Cursor moved to end of outbox file
+      expect(new Cursors(state, "otel").read()["claude-code/sess-e2e"]).toBe(statSync(outbox.file(ref)).size);
+      // Pacing timestamp was recorded for OTLP sink
+      expect(Number(readFileSync(path.join(state, "locks", "flush.sent"), "utf8"))).toBeGreaterThan(0);
+
+      // Privacy verified: tier 2 dropped tool input/output, secrets redacted, pii hashed machine & dropped account_id
+      const wire = JSON.stringify(col.hits.map((h) => h.body));
+      expect(wire).not.toContain("ghp_1234567890");
+      expect(wire).not.toContain("acct_secret");
+      expect(wire).not.toContain("workstation");
+      expect(wire).not.toContain("gen_ai.tool.call.arguments");
+      expect(wire).toContain("[redacted]");
+
+      const logsBody = col.hits.find((h) => h.path === "/v1/logs")!.body as OtlpLogsRequest;
+      const tracesBody = col.hits.find((h) => h.path === "/v1/traces")!.body as OtlpTracesRequest;
+      expect(logsBody.resourceLogs[0]!.scopeLogs[0]!.logRecords).toHaveLength(4);
+      expect(tracesBody.resourceSpans[0]!.scopeSpans[0]!.spans).toHaveLength(3); // session.started, tool.ended, turn.ended
+
+      // Second drain sends nothing (cursor already at end)
+      col.hits.length = 0;
+      expect(await drain(state, sinks, outbox)).toEqual({ otel: 0 });
+      expect(col.hits).toHaveLength(0);
+    } finally {
+      await col.close();
+    }
+  });
+
+  it("backs off on 503 and recovers once collector is healthy", async () => {
+    let down = true;
+    const col = await mockOtlp((_h, res) => {
+      if (down) return res.writeHead(503).end("overloaded");
+      return res.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+    const state = process.env.SESSIONPIPE_STATE!;
+    try {
+      const outbox = new Outbox(state);
+      outbox.append({ harness: "claude-code", session: "s-retry" }, [sampleEvent(0, "session.heartbeat", {})]);
+      const sinks = [{ name: "otel", url: `otlp:${col.url}`, tier: 0 as const }];
+
+      expect(await flush(state, sinks, outbox)).toEqual({ otel: 0 });
+      expect(readBackoff(state, "otel")?.failures).toBe(1);
+      expect(new Cursors(state, "otel").read()["claude-code/s-retry"]).toBeUndefined();
+
+      // Pacing check respects backoff: waitingForReceiver returns false while in backoff
+      const clock = { now: () => Date.now(), sleep: vi.fn(async () => {}) };
+      expect(await drain(state, sinks, outbox, undefined, { clock })).toEqual({ otel: 0 });
+      expect(clock.sleep).not.toHaveBeenCalled();
+
+      down = false;
+      expect(await flush(state, sinks, outbox, undefined, { force: true })).toEqual({ otel: 1 });
+      expect(readBackoff(state, "otel")).toBeNull();
+    } finally {
+      await col.close();
+    }
+  });
+});

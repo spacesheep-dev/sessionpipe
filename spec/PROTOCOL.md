@@ -16,7 +16,8 @@ The protocol carries **facts and timestamps**. It never carries a verdict: what
 is about are a receiver's readings, made from the facts.
 
 This document defines the envelope, the session block, the event vocabulary and the
-tiers. [HTTP.md](HTTP.md) is the wire binding, [PRIVACY.md](PRIVACY.md) the tiers and
+tiers. [HTTP.md](HTTP.md) is the wire binding, [OTLP.md](OTLP.md) the OpenTelemetry export
+binding, [PRIVACY.md](PRIVACY.md) the tiers and
 rulesets in detail, [CONTROL.md](CONTROL.md) the channel back, [ADAPTERS.md](ADAPTERS.md)
 the per-harness mapping, [VERSIONING.md](VERSIONING.md) how this changes.
 

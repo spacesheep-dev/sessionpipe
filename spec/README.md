@@ -7,6 +7,7 @@ rendered at [sessionpipe.org/protocol](https://sessionpipe.org/protocol/).
 |------|--------|
 | PROTOCOL.md | envelope, event vocabulary, session block, tiers |
 | HTTP.md | the HTTP binding: headers, batches, errors, retry, discovery |
+| OTLP.md | the OTLP/HTTP JSON binding: OpenTelemetry traces, logs, GenAI attributes |
 | PRIVACY.md | the four tiers in detail, the rulesets, guidance for receivers |
 | CONTROL.md | the channel back: permission answers, prompts, cancel |
 | ADAPTERS.md | per-harness mapping tables |
