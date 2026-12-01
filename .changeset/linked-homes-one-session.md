@@ -1,4 +1,5 @@
 ---
+"sessionpipe": patch
 "sessionpipe-core": patch
 ---
 

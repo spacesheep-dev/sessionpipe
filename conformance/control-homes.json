@@ -1,0 +1,75 @@
+{
+  "spec": "CONTROL.md §6.1 Homes",
+  "note": "Which Claude Code account a session id belongs to when a machine has more than one config dir. `stores` names backing folders outside `accounts` (for the all-links case); each entry in `accounts` is a config dir in the order the machine lists them, with `transcript` (holds the session's transcript), `live` (live registry rows, named `self` or `parent` so two processes are distinct), and `link_projects` / `link_sessions` (symlinked to another named store or account). `expect` is `{ \"home\": <name> }`, `{ \"ambiguous\": [...], \"live\": [...] }` (directory names only, sorted), or null when no account has the session.",
+  "cases": [
+    {
+      "name": "one account has the transcript, no live process needed",
+      "accounts": [{ "name": "only", "transcript": true }],
+      "expect": { "home": "only" }
+    },
+    {
+      "name": "no account has the transcript",
+      "accounts": [{ "name": "empty" }],
+      "expect": null
+    },
+    {
+      "name": "two accounts, one holds it open",
+      "accounts": [
+        { "name": "cold", "transcript": true },
+        { "name": "live", "transcript": true, "live": ["self"] }
+      ],
+      "expect": { "home": "live" }
+    },
+    {
+      "name": "two accounts, neither live: ambiguous",
+      "accounts": [
+        { "name": "b", "transcript": true },
+        { "name": "a", "transcript": true }
+      ],
+      "expect": { "ambiguous": ["a", "b"], "live": [] }
+    },
+    {
+      "name": "three accounts, two live and one cold: ambiguous, naming the two live",
+      "accounts": [
+        { "name": "a", "transcript": true, "live": ["self"] },
+        { "name": "b", "transcript": true, "live": ["parent"] },
+        { "name": "c", "transcript": true }
+      ],
+      "expect": { "ambiguous": ["a", "b", "c"], "live": ["a", "b"] }
+    },
+    {
+      "name": "linked accounts sharing projects/ and sessions/, one live process: chosen under the owner",
+      "accounts": [
+        { "name": "linked-a", "link_projects": "own", "link_sessions": "own" },
+        { "name": "own", "transcript": true, "live": ["self"] },
+        { "name": "linked-b", "link_projects": "own", "link_sessions": "own" }
+      ],
+      "expect": { "home": "own" }
+    },
+    {
+      "name": "all accounts link to a shared folder none of them owns, one live process: first account in dirs",
+      "stores": [{ "name": "shared", "transcript": true, "live": ["self"] }],
+      "accounts": [
+        { "name": "first", "link_projects": "shared", "link_sessions": "shared" },
+        { "name": "second", "link_projects": "shared", "link_sessions": "shared" }
+      ],
+      "expect": { "home": "first" }
+    },
+    {
+      "name": "linked accounts, nothing live: still ambiguous",
+      "accounts": [
+        { "name": "own", "transcript": true, "live": [] },
+        { "name": "linked", "link_projects": "own", "link_sessions": "own" }
+      ],
+      "expect": { "ambiguous": ["linked", "own"], "live": [] }
+    },
+    {
+      "name": "linked projects/ but separate registries with two live processes: still ambiguous",
+      "accounts": [
+        { "name": "own", "transcript": true, "live": ["self"] },
+        { "name": "other", "link_projects": "own", "live": ["parent"] }
+      ],
+      "expect": { "ambiguous": ["other", "own"], "live": ["other", "own"] }
+    }
+  ]
+}

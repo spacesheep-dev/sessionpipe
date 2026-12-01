@@ -2,11 +2,14 @@
 // Which one process holds a Claude Code session, and which account it belongs to when
 // more than one has its transcript (spec/CONTROL.md §6, Homes; §6.3 `inbox`). Registry
 // rows are files in a temp dir; the live pid is this test process's own.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { findTranscripts, liveRecord, liveRecords, resolveHome } from "../src/adapters/claude-code-control.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "sp-live-record-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -205,4 +208,84 @@ describe("resolveHome", () => {
       live: ["pair-b", "pair-own"],
     });
   });
+
+  it("all accounts linked to a shared store outside dirs: picks the first account in dirs", () => {
+    const shared = home("ext-shared", { session: SESSION, rows: [{ pid: process.pid, sessionId: SESSION }] });
+    const first = linkedTo("ext-first", shared);
+    const second = linkedTo("ext-second", shared);
+    expect(resolveHome(SESSION, [first, second])).toEqual({
+      transcript: {
+        file: path.join(first, "projects", PROJECT, `${SESSION}.jsonl`),
+        configDir: first,
+        project: PROJECT,
+      },
+    });
+  });
+});
+
+describe("homes (conformance/control-homes.json)", () => {
+  type SpecDir = {
+    name: string;
+    transcript?: boolean;
+    live?: ("self" | "parent")[];
+    link_projects?: string;
+    link_sessions?: string;
+  };
+  type HomesVector = {
+    cases: {
+      name: string;
+      stores?: SpecDir[];
+      accounts: SpecDir[];
+      expect: { home: string } | { ambiguous: string[]; live: string[] } | null;
+    }[];
+  };
+  const vectors = JSON.parse(
+    readFileSync(path.resolve(here, "../../../conformance/control-homes.json"), "utf8"),
+  ) as HomesVector;
+  const pidOf = (k: "self" | "parent") => (k === "self" ? process.pid : process.ppid);
+
+  for (const [i, c] of vectors.cases.entries()) {
+    it(c.name, () => {
+      const root = path.join(tmp, `vec-${i}`);
+      mkdirSync(root, { recursive: true });
+      const all = [...(c.stores ?? []), ...c.accounts];
+      const byName = new Map<string, string>();
+      for (const a of all) {
+        const dir = path.join(root, a.name);
+        mkdirSync(dir, { recursive: true });
+        byName.set(a.name, dir);
+        if (a.transcript) {
+          mkdirSync(path.join(dir, "projects", PROJECT), { recursive: true });
+          writeFileSync(path.join(dir, "projects", PROJECT, `${SESSION}.jsonl`), "");
+        }
+        if (a.live !== undefined) {
+          mkdirSync(path.join(dir, "sessions"), { recursive: true });
+          for (const k of a.live) {
+            const pid = pidOf(k);
+            writeFileSync(path.join(dir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId: SESSION }));
+          }
+        }
+      }
+      for (const a of all) {
+        const dir = byName.get(a.name) as string;
+        if (a.link_projects)
+          symlinkSync(path.join(byName.get(a.link_projects) as string, "projects"), path.join(dir, "projects"));
+        if (a.link_sessions)
+          symlinkSync(path.join(byName.get(a.link_sessions) as string, "sessions"), path.join(dir, "sessions"));
+      }
+      const dirs = c.accounts.map((a) => byName.get(a.name) as string);
+      const got = resolveHome(SESSION, dirs);
+      if (c.expect === null) expect(got).toBeNull();
+      else if ("home" in c.expect) {
+        const expectedDir = byName.get(c.expect.home) as string;
+        expect(got).toEqual({
+          transcript: {
+            file: path.join(expectedDir, "projects", PROJECT, `${SESSION}.jsonl`),
+            configDir: expectedDir,
+            project: PROJECT,
+          },
+        });
+      } else expect(got).toEqual(c.expect);
+    });
+  }
 });
