@@ -37,16 +37,38 @@ from one install made. The outbox stays under the state folder and is pruned aft
 
 {{usage sink add}}
 
-Adds a destination: an HTTPS receiver, a file, or stdout. For a receiver it reads
-`/.well-known/sessionpipe`, caps the tier at the receiver's `max_tier`, stores the token and
-sends one heartbeat as a test. `--pii` turns on the PII pass for this sink. `--tools` says which
-tool events it is sent: `all` (the default) sends every one; `main` sends the main thread's as they
-happen and a subagent's finished calls at most one per session per minute (and the one that answers
-its permission prompt); `beat` thins the main thread's the same way. Left unset, a sink sends what
-the receiver's well-known file asks for (`tools`), read again once a day, so a receiver that meters
-requests gets `main` without anyone touching the machine. `replay --tools all` sends every one once. The local outbox keeps every event either
-way. A receiver also gets at most one request a second from the machine, with everything that piled
-up meanwhile in it.
+Adds a destination: an HTTPS receiver, an OpenTelemetry OTLP/HTTP collector (`otlp:http(s)://…` or
+`otlp+http(s)://…`), a file, or stdout. For a receiver it reads `/.well-known/sessionpipe`, caps
+the tier at the receiver's `max_tier`, and stores the token. For an OTLP sink it exports filtered
+events as OTLP/HTTP JSON traces (`/v1/traces`) and logs (`/v1/logs`) with OpenTelemetry GenAI
+(`gen_ai.*`) and `sessionpipe.*` attributes — or only one signal when the URL ends in `/v1/logs`
+or `/v1/traces` ([OTLP binding](/protocol/otlp/)). Pass `--token` for a bearer token or repeatable
+`--header "Name: Value"` flags for vendor headers (Grafana Cloud, Honeycomb, Datadog). `--pii`
+turns on the PII pass for this sink. `--tools` says which tool events it is sent: `all` (the
+default) sends every one; `main` sends the main thread's as they happen and a subagent's finished
+calls at most one per session per minute (and the one that answers its permission prompt); `beat`
+thins the main thread's the same way. Left unset, a sink sends what the receiver's well-known file
+asks for (`tools`), read again once a day, so a receiver that meters requests gets `main` without
+anyone touching the machine. `replay --tools all` sends every one once. The local outbox keeps
+every event either way. A receiver also gets at most one request a second from the machine, with
+everything that piled up meanwhile in it.
+
+```sh
+# Local OpenTelemetry Collector / Jaeger / Grafana LGTM (both /v1/traces and /v1/logs)
+sessionpipe sink add otlp:http://localhost:4318 --tier 1 --name otel
+
+# Grafana Cloud OTLP
+sessionpipe sink add otlp:https://otlp-gateway-prod-us-east-0.grafana.net/otlp \
+  --tier 1 --header "Authorization: Basic <base64-instance-id:api-token>" --name grafana
+
+# Honeycomb (traces only)
+sessionpipe sink add otlp+https://api.honeycomb.io/v1/traces \
+  --tier 1 --header "x-honeycomb-team: <api-key>" --name honeycomb
+
+# Datadog OTLP
+sessionpipe sink add otlp:https://otlp.datadoghq.com \
+  --tier 1 --header "dd-api-key: <api-key>" --name datadog
+```
 
 {{usage sink list}}
 

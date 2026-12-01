@@ -792,20 +792,22 @@ describe("the drain and its cursors (PROTOCOL.md ground rule 1, HTTP.md §2)", (
 });
 
 describe("the drain: which sinks it builds, and how much it sends per run", () => {
-  it("builds stdout, file (with ~ expanded) and http sinks; skips a paused one and a scheme it has no sink for", () => {
+  it("builds stdout, file (with ~ expanded), otlp and http sinks; skips a paused one and a scheme it has no sink for", () => {
     const sinks = buildSinks([
       { name: "o", url: "stdout", tier: 3 },
       { name: "f", url: "file:~/x/out.jsonl", tier: 2, max_tier: 1 },
       { name: "h", url: "https://r.example", tier: 1, pii: true },
+      { name: "t", url: "otlp:https://otlp.example", tier: 2 },
       { name: "p", url: "stdout", tier: 0, paused: "2026-10-16T00:00:00.000Z 401" },
-      { name: "z", url: "otlp:https://r.example", tier: 0 },
+      { name: "z", url: "ftp://r.example", tier: 0 },
     ]);
-    expect(sinks.map((s) => s.name)).toEqual(["o", "f", "h"]);
+    expect(sinks.map((s) => s.name)).toEqual(["o", "f", "h", "t"]);
     expect(sinks[0]).toBeInstanceOf(StdoutSink);
     expect((sinks[1] as FileSink).file).toBe(`${os.homedir()}/x/out.jsonl`);
     expect(sinks[1]!.tier).toBe(1);
     expect(sinks[2]).toBeInstanceOf(HttpSink);
     expect(sinks[2]!.pii).toBe(true);
+    expect(sinks[3]!.tier).toBe(2);
   });
   it("a tier of 1.5 that an older `sink add` stored sends as 1, a tier events can carry", () => {
     const [s] = buildSinks([{ name: "o", url: "stdout", tier: 1.5 as 1 }]);

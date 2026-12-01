@@ -30,7 +30,7 @@ export const GROUPS: readonly { title: string; rows: readonly (readonly [string,
   {
     title: "Where events go",
     rows: [
-      ["sink add <url>", "Send events to a receiver, a file or stdout"],
+      ["sink add <url>", "Send events to a receiver, OTLP, a file or stdout"],
       ["sink list|remove|test", "The sinks, one taken away, a test event to one"],
       ["secrets [move <store>]", "Where this computer's keys are kept"],
       ["backfill", "Queue the last 30 days of sessions"],

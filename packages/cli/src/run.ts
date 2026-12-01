@@ -29,8 +29,10 @@ import {
   filterEvent,
   gitFacts,
   isInjected,
+  isOtlpUrl,
   machineName,
   makeEvent,
+  OtlpSink,
   Outbox,
   type OutboxRef,
   processAlive,
@@ -376,6 +378,7 @@ export function buildSinks(sinks: SinkConfig[], o: { locked?: (name: string) => 
     if (s.url === "stdout") out.push(new StdoutSink(s.name, tier, !!s.pii));
     else if (s.url.startsWith("file:"))
       out.push(new FileSink(s.name, s.url.slice(5).replace(/^~(?=\/|$)/, os.homedir()), tier, !!s.pii));
+    else if (isOtlpUrl(s.url)) out.push(new OtlpSink(s, tier, { scopeVersion: VERSION }));
     else if (/^https?:\/\//.test(s.url)) out.push(new HttpSink(s, tier));
   }
   return out;
@@ -1110,7 +1113,10 @@ function noteSent(state: string, at: number): void {
  *  (a thinned tool event) count too; reading them is the pass's job. */
 function waitingForReceiver(state: string, sinkConfigs: SinkConfig[], outbox: Outbox, now: number): boolean {
   const receivers = sinkConfigs.filter(
-    (s) => !s.paused && /^https?:\/\//.test(s.url) && !((readBackoff(state, s.name)?.until ?? 0) > now),
+    (s) =>
+      !s.paused &&
+      (/^https?:\/\//.test(s.url) || isOtlpUrl(s.url)) &&
+      !((readBackoff(state, s.name)?.until ?? 0) > now),
   );
   if (!receivers.length) return false;
   const refs = outbox.sessions();
@@ -1339,7 +1345,7 @@ export async function flush(
     // refusal: the cursor stays, and the halves that went through are sent again
     // next time (the receiver counts them as duplicates).
     const deliver = async (events: Event[]): Promise<DeliveryResult> => {
-      if (sink instanceof HttpSink) noteSent(state, clock.now());
+      if (sink instanceof HttpSink || sink instanceof OtlpSink) noteSent(state, clock.now());
       const res = await sink.send(events);
       if (res.ok || res.action !== "split") return res;
       if (events.length === 1) {

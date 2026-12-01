@@ -39,6 +39,7 @@ import {
   machineName,
   makeEvent,
   Outbox,
+  parseOtlpUrl,
   readConfig,
   type Session,
   type SinkConfig,
@@ -176,6 +177,12 @@ let ui: Ui = PLAIN;
 const flag = (name: string): string | undefined => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
+};
+const flags = (name: string): string[] => {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++)
+    if (args[i] === name && args[i + 1] !== undefined) out.push(args[++i] as string);
+  return out;
 };
 const has = (name: string): boolean => args.includes(name);
 const distDir = path.dirname(fileURLToPath(import.meta.url));
@@ -439,7 +446,7 @@ function setupConfig(): Config {
 }
 
 async function install(): Promise<void> {
-  if (strayWord(["--machine", "--backfill", "--sink", "--tier", "--name", "--token", "--secret"])) return;
+  if (strayWord(["--machine", "--backfill", "--sink", "--tier", "--name", "--token", "--secret", "--header"])) return;
   const cfg = setupConfig();
   if (viaNpx(distDir)) return rerunGlobally(args, out, { allowDowngrade: has("--allow-downgrade") });
   assertSetupVersion(has("--allow-downgrade"));
@@ -893,11 +900,26 @@ async function sink(): Promise<void> {
   out(`usage: sessionpipe ${usageTable([])["sink add"]} | list | remove <name> | test <name>`);
 }
 
+function parseHeaders(raw: string[]): Record<string, string> | string {
+  const out: Record<string, string> = {};
+  for (const h of raw) {
+    const m = /^([A-Za-z0-9-]+)\s*[:=]\s*([^\r\n]*)$/.exec(h);
+    if (!m) return `--header takes Name: Value (got ${JSON.stringify(h)})`;
+    out[(m[1] as string).toLowerCase()] = m[2] as string;
+  }
+  return out;
+}
+
 async function sinkAdd(url: string, cfg: Config): Promise<void> {
   // Before the receiver is asked anything: its answer could not be saved.
   assertConfigWritable();
   const tier = Math.max(0, Math.min(3, Number(flag("--tier") ?? 0))) as Tier;
-  const name = flag("--name") ?? (url === "stdout" ? "stdout" : url.startsWith("file:") ? "file" : new URL(url).host);
+  const otlp = url.startsWith("otlp:") || url.startsWith("otlp+") ? parseOtlpUrl(url) : null;
+  if ((url.startsWith("otlp:") || url.startsWith("otlp+")) && !otlp)
+    throw new Error(`invalid OTLP URL ${JSON.stringify(url)} (use otlp:https://…, otlp+https://… or otlp+http://…)`);
+  const name =
+    flag("--name") ??
+    (url === "stdout" ? "stdout" : url.startsWith("file:") ? "file" : otlp ? otlp.host : new URL(url).host);
   // Control is not a property of a sink: it is set up per machine, with keys enrolled
   // at this terminal (spec/CONTROL.md §2, `sessionpipe control pair`). A sink never
   // carries `control: true`.
@@ -909,13 +931,22 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
     process.exitCode = 2;
     return;
   }
+  const rawHeaders = flags("--header");
+  const parsedHeaders = rawHeaders.length ? parseHeaders(rawHeaders) : null;
+  if (typeof parsedHeaders === "string") {
+    out(`  ! ${parsedHeaders}: nothing was changed`);
+    process.exitCode = 2;
+    return;
+  }
   const s: SinkConfig = { name, url, tier, pii: has("--pii") };
   // Changing a sink's tier keeps the key it has (pairing may have handed it over, and
-  // it may live in a keychain): only --token / --secret replace one. Its --tools stays
-  // too, unless given again.
+  // it may live in a keychain): only --token / --secret replace one. Its --tools and
+  // --header stay too, unless given again.
   const prev = cfg.sinks.find((x) => x.name === name && x.url === url);
   const keptTools = tools ?? prev?.tools;
   if (keptTools) s.tools = keptTools;
+  const keptHeaders = parsedHeaders ?? prev?.headers;
+  if (keptHeaders) s.headers = keptHeaders;
   const token = flag("--token");
   const secret = flag("--secret");
   if (prev?.token_in && !token && !secret) s.token_in = prev.token_in;
@@ -932,6 +963,10 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
   writeConfig(cfg);
   out(`  ✓ sink ${name}: ${url} at tier ${Math.min(tier, s.max_tier ?? 3)}${s.pii ? ", pii" : ""}`);
   out(`    tier ${tier} sends: ${TIER_TEXT[Math.min(tier, s.max_tier ?? 3) as Tier]}`);
+  if (otlp)
+    out(
+      `    otlp: ${otlp.signal === "both" ? `${otlp.tracesUrl} + ${otlp.logsUrl}` : otlp.url}${s.headers ? ` (headers: ${Object.keys(s.headers).join(", ")})` : ""}`,
+    );
   if (Math.min(tier, s.max_tier ?? 3) >= 1) out(`    tool events: ${TOOLS_TEXT[toolsMode(s)]}`);
 }
 /** Read the receiver's well-known file onto the sink: its tier cap and endpoints. */
