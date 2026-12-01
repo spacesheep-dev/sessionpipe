@@ -1,0 +1,228 @@
+// Claude Code account pool management operations (RFC 0001 §3, step 3).
+syntax = "proto3";
+
+package sessionpipe.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/struct.proto";
+import "sessionpipe/v1/options.proto";
+
+// Manage the local Claude Code account pool and quota routing.
+service PoolService {
+  // Show the account pool in priority order and the quota room each account has left.
+  rpc Status(PoolServiceStatusRequest) returns (PoolServiceStatusResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_MCP;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "pool";
+    option (sessionpipe.v1.cli_usage) = "pool [--json] (the account pool: the accounts in order and the room each has left)";
+    option (sessionpipe.v1.cli_group) = "Several Claude accounts";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.mcp_read_only) = true;
+    option (sessionpipe.v1.mcp_idempotent) = true;
+  }
+
+  // Point every Claude Code on this machine at the pool and install the daemon service if missing.
+  rpc On(PoolServiceOnRequest) returns (PoolServiceOnResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "pool on";
+    option (sessionpipe.v1.cli_usage) = "pool on (point every Claude Code on this machine at the pool; installs the daemon's service if missing)";
+    option (sessionpipe.v1.cli_group) = "Several Claude accounts";
+  }
+
+  // Remove pool routing from Claude Code settings while keeping configured accounts intact.
+  rpc Off(PoolServiceOffRequest) returns (PoolServiceOffResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "pool off";
+    option (sessionpipe.v1.cli_usage) = "pool off (remove exactly what `pool on` wrote; the accounts stay)";
+    option (sessionpipe.v1.cli_group) = "Several Claude accounts";
+  }
+
+  // Add an account to the pool by importing local logins or completing a browser login.
+  rpc Add(PoolServiceAddRequest) returns (PoolServiceAddResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "pool add";
+    option (sessionpipe.v1.cli_usage) = "pool add --import | --login [--code -]";
+    option (sessionpipe.v1.cli_group) = "Several Claude accounts";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+  }
+
+  // Remove an account from the pool by id or email.
+  rpc Remove(PoolServiceRemoveRequest) returns (PoolServiceRemoveResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "pool remove";
+    option (sessionpipe.v1.cli_usage) = "pool remove <id|email>";
+    option (sessionpipe.v1.cli_group) = "Several Claude accounts";
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
+
+  // Enable a disabled pool account so requests can route to it.
+  rpc Enable(EnableRequest) returns (EnableResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "pool enable";
+    option (sessionpipe.v1.cli_usage) = "pool enable <id|email>";
+    option (sessionpipe.v1.cli_group) = "Several Claude accounts";
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
+
+  // Disable a pool account without removing its credentials.
+  rpc Disable(DisableRequest) returns (DisableResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "pool disable";
+    option (sessionpipe.v1.cli_usage) = "pool disable <id|email>";
+    option (sessionpipe.v1.cli_group) = "Several Claude accounts";
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
+
+  // Set the complete priority order for accounts in the pool.
+  rpc Order(OrderRequest) returns (OrderResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "pool order";
+    option (sessionpipe.v1.cli_usage) = "pool order <id|email>… (the complete order)";
+    option (sessionpipe.v1.cli_group) = "Several Claude accounts";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+  }
+
+  // Read fresh quota usage from the vendor for one or all pool accounts now.
+  rpc Refresh(RefreshRequest) returns (RefreshResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "pool refresh";
+    option (sessionpipe.v1.cli_usage) = "pool refresh [<id|email>] (read usage from the vendor now)";
+    option (sessionpipe.v1.cli_group) = "Several Claude accounts";
+  }
+}
+
+// Arguments for `sessionpipe pool`.
+message PoolServiceStatusRequest {
+  // Output structured JSON instead of terminal prose.
+  bool json = 1;
+}
+
+// Result of `sessionpipe pool`.
+message PoolServiceStatusResponse {
+  // Structured pool status snapshot.
+  google.protobuf.Struct status = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe pool on`.
+message PoolServiceOnRequest {}
+
+// Result of `sessionpipe pool on`.
+message PoolServiceOnResponse {
+  // Outcome summary from the pool engine.
+  string detail = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe pool off`.
+message PoolServiceOffRequest {}
+
+// Result of `sessionpipe pool off`.
+message PoolServiceOffResponse {
+  // Outcome summary from the pool engine.
+  string detail = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe pool add`.
+message PoolServiceAddRequest {
+  // Import existing local Claude Code logins.
+  bool import_logins = 1 [(sessionpipe.v1.flag) = "--import"];
+  // Start an interactive OAuth login flow.
+  bool login = 2;
+  // Authorization code pasted from the login callback.
+  string code = 3 [(sessionpipe.v1.secret) = true];
+}
+
+// Result of `sessionpipe pool add`.
+message PoolServiceAddResponse {
+  // Outcome summary from the pool engine.
+  string detail = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe pool remove`.
+message PoolServiceRemoveRequest {
+  // Account id or email address to remove.
+  string account = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe pool remove`.
+message PoolServiceRemoveResponse {
+  // Outcome summary from the pool engine.
+  string detail = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe pool enable`.
+message EnableRequest {
+  // Account id or email address to enable.
+  string account = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe pool enable`.
+message EnableResponse {
+  // Outcome summary from the pool engine.
+  string detail = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe pool disable`.
+message DisableRequest {
+  // Account id or email address to disable.
+  string account = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe pool disable`.
+message DisableResponse {
+  // Outcome summary from the pool engine.
+  string detail = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe pool order`.
+message OrderRequest {
+  // Complete ordered list of account ids or emails.
+  repeated string order = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe pool order`.
+message OrderResponse {
+  // Outcome summary from the pool engine.
+  string detail = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe pool refresh`.
+message RefreshRequest {
+  // Optional account id or email to refresh (all accounts when omitted).
+  string account = 1 [(sessionpipe.v1.positional) = true];
+}
+
+// Result of `sessionpipe pool refresh`.
+message RefreshResponse {
+  // Outcome summary from the pool engine.
+  string detail = 1 [(google.api.field_behavior) = REQUIRED];
+}

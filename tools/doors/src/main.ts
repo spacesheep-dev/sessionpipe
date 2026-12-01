@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// One source per fact: schemas/v1/*.json and packages/core/gen/*.ts are GENERATED from
-// proto/sessionpipe/v1/*.proto. `npm run schemas` rewrites them; `--check` exits 1 when a committed
-// file differs from what the proto says (CI runs that), and so does `buf lint`.
+// One source per fact: schemas/v1/*.json, packages/core/gen/*.ts, and shared/doors.json are
+// GENERATED from proto/sessionpipe/v1/*.proto. `npm run schemas` rewrites them; `--check` exits 1
+// when a committed file differs from what the proto says (CI runs that), and so does `buf lint`.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { build, lint } from "./buf.js";
+import { docFiles } from "./docs.js";
+import { doorsJsonFile, doorsModuleFile } from "./doors.js";
 import { schemaFiles } from "./jsonschema.js";
+import { localSchemasFile } from "./local.js";
 import { Descriptors } from "./read.js";
 import { registryFile } from "./registry.js";
 import { schemasModuleFile } from "./schemasmodule.js";
@@ -21,11 +24,16 @@ export interface RunOptions {
 }
 
 const SCHEMAS_DIR = "schemas/v1";
-/** The generated modules under packages/core/gen, and what writes each. */
+/** The generated modules and tables outside schemas/v1, and what writes each. */
 const MODULES: Record<string, (d: Descriptors) => string> = {
-  "packages/core/gen/v1.ts": typesFile,
+  "packages/core/gen/v1.ts": (d) => typesFile(d),
+  "packages/core/gen/config.ts": (d) => typesFile(d, ["config"]),
+  "packages/core/gen/local.ts": (d) => typesFile(d, ["local"]),
+  "packages/core/gen/local-schemas.ts": localSchemasFile,
   "packages/core/gen/registry.ts": registryFile,
   "packages/core/gen/schemas.ts": schemasModuleFile,
+  "packages/core/gen/doors.ts": doorsModuleFile,
+  "shared/doors.json": doorsJsonFile,
 };
 
 /** Throws when `rel`, or a folder on the way to it from the root, is a symbolic link. The
@@ -48,7 +56,7 @@ export function run(o: RunOptions): number {
   const error = o.error ?? console.error;
   lint({ root: o.root });
   const d = new Descriptors(build({ root: o.root }));
-  const generated: Record<string, string> = { ...schemaFiles(d) };
+  const generated: Record<string, string> = { ...schemaFiles(d), ...docFiles(d) };
   for (const [rel, write] of Object.entries(MODULES)) generated[rel] = write(d);
 
   const schemasDir = path.join(o.root, SCHEMAS_DIR);
@@ -60,6 +68,8 @@ export function run(o: RunOptions): number {
       existing[`${SCHEMAS_DIR}/${f}`] = readFileSync(path.join(schemasDir, f), "utf8");
     }
   for (const rel of Object.keys(MODULES))
+    if (existsSync(path.join(o.root, rel))) existing[rel] = readFileSync(path.join(o.root, rel), "utf8");
+  for (const rel of Object.keys(docFiles(d)))
     if (existsSync(path.join(o.root, rel))) existing[rel] = readFileSync(path.join(o.root, rel), "utf8");
 
   let drift = 0;
@@ -86,8 +96,8 @@ export function run(o: RunOptions): number {
   }
   log(
     o.check
-      ? `schemas/v1 and packages/core/gen in sync with proto/ (${n} files)`
-      : `wrote ${n} file(s) from proto/ into schemas/v1/ and packages/core/gen/`,
+      ? `schemas/v1, packages/core/gen and shared/doors.json in sync with proto/ (${n} files)`
+      : `wrote ${n} file(s) from proto/ into schemas/v1/, packages/core/gen/ and shared/doors.json`,
   );
   return 0;
 }

@@ -16,29 +16,81 @@ enum HarnessName {
   // No harness.
   HARNESS_NAME_UNSPECIFIED = 0;
   // Claude Code.
-  HARNESS_NAME_CLAUDE_CODE = 1 [(sessionpipe.v1.word) = "claude-code"];
+  HARNESS_NAME_CLAUDE_CODE = 1 [
+    (sessionpipe.v1.word) = "claude-code",
+    (sessionpipe.v1.harness_label) = "Claude Code",
+    (sessionpipe.v1.harness_config) = "~/.claude/settings.json",
+    (sessionpipe.v1.harness_hook_kind) = "hooks + jsonl"
+  ];
   // Codex CLI and Codex Desktop.
-  HARNESS_NAME_CODEX = 2;
+  HARNESS_NAME_CODEX = 2 [
+    (sessionpipe.v1.harness_label) = "Codex",
+    (sessionpipe.v1.harness_config) = "~/.codex/hooks.json",
+    (sessionpipe.v1.harness_hook_kind) = "hooks + jsonl"
+  ];
   // Gemini CLI.
-  HARNESS_NAME_GEMINI_CLI = 3 [(sessionpipe.v1.word) = "gemini-cli"];
+  HARNESS_NAME_GEMINI_CLI = 3 [
+    (sessionpipe.v1.word) = "gemini-cli",
+    (sessionpipe.v1.harness_label) = "Gemini CLI",
+    (sessionpipe.v1.harness_config) = "~/.gemini/settings.json",
+    (sessionpipe.v1.harness_hook_kind) = "hooks + json"
+  ];
   // Antigravity.
-  HARNESS_NAME_ANTIGRAVITY = 4;
+  HARNESS_NAME_ANTIGRAVITY = 4 [
+    (sessionpipe.v1.harness_label) = "Antigravity",
+    (sessionpipe.v1.harness_config) = "~/.gemini/antigravity/hooks.json",
+    (sessionpipe.v1.harness_hook_kind) = "hooks + sqlite"
+  ];
   // Devin CLI.
-  HARNESS_NAME_DEVIN = 5;
+  HARNESS_NAME_DEVIN = 5 [
+    (sessionpipe.v1.harness_label) = "Devin CLI",
+    (sessionpipe.v1.harness_config) = "~/.config/devin/hooks.json",
+    (sessionpipe.v1.harness_hook_kind) = "hooks + sqlite"
+  ];
   // Cursor.
-  HARNESS_NAME_CURSOR = 6;
+  HARNESS_NAME_CURSOR = 6 [
+    (sessionpipe.v1.harness_label) = "Cursor",
+    (sessionpipe.v1.harness_config) = "~/.cursor/hooks.json",
+    (sessionpipe.v1.harness_hook_kind) = "planned"
+  ];
   // Copilot CLI.
-  HARNESS_NAME_COPILOT_CLI = 7 [(sessionpipe.v1.word) = "copilot-cli"];
+  HARNESS_NAME_COPILOT_CLI = 7 [
+    (sessionpipe.v1.word) = "copilot-cli",
+    (sessionpipe.v1.harness_label) = "Copilot CLI",
+    (sessionpipe.v1.harness_config) = "~/.copilot/hooks.json",
+    (sessionpipe.v1.harness_hook_kind) = "planned"
+  ];
   // Droid.
-  HARNESS_NAME_DROID = 8;
+  HARNESS_NAME_DROID = 8 [
+    (sessionpipe.v1.harness_label) = "Droid",
+    (sessionpipe.v1.harness_config) = "~/.factory/settings.json",
+    (sessionpipe.v1.harness_hook_kind) = "planned"
+  ];
   // Kiro.
-  HARNESS_NAME_KIRO = 9;
+  HARNESS_NAME_KIRO = 9 [
+    (sessionpipe.v1.harness_label) = "Kiro",
+    (sessionpipe.v1.harness_config) = "~/.kiro/hooks.json",
+    (sessionpipe.v1.harness_hook_kind) = "planned"
+  ];
   // OpenCode.
-  HARNESS_NAME_OPENCODE = 10;
+  HARNESS_NAME_OPENCODE = 10 [
+    (sessionpipe.v1.harness_label) = "OpenCode",
+    (sessionpipe.v1.harness_config) = "~/.config/opencode/plugins",
+    (sessionpipe.v1.harness_hook_kind) = "planned"
+  ];
   // Grok Build.
-  HARNESS_NAME_GROK_BUILD = 11 [(sessionpipe.v1.word) = "grok-build"];
+  HARNESS_NAME_GROK_BUILD = 11 [
+    (sessionpipe.v1.word) = "grok-build",
+    (sessionpipe.v1.harness_label) = "Grok Build",
+    (sessionpipe.v1.harness_config) = "~/.grok/settings.json",
+    (sessionpipe.v1.harness_hook_kind) = "hooks + jsonl"
+  ];
   // Autopilot (Directionally Local).
-  HARNESS_NAME_AUTOPILOT = 12;
+  HARNESS_NAME_AUTOPILOT = 12 [
+    (sessionpipe.v1.harness_label) = "Autopilot",
+    (sessionpipe.v1.harness_config) = "~/.autopilot/hooks.json",
+    (sessionpipe.v1.harness_hook_kind) = "hooks"
+  ];
 }
 
 // The harness that produced an event.

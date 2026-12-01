@@ -355,7 +355,7 @@ export async function controlMain(
 }
 
 /** The harnesses set up on this machine, whose hooks an update re-arms. */
-export function enabledHarnesses(harnesses: Record<string, { enabled?: boolean }>): string[] {
+export function enabledHarnesses(harnesses: Record<string, { enabled?: boolean | undefined }>): string[] {
   return Object.entries(harnesses)
     .filter(([, h]) => h?.enabled !== false)
     .map(([n]) => n)

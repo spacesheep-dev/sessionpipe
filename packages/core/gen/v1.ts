@@ -2,6 +2,15 @@
 // GENERATED from proto/sessionpipe/v1/*.proto by tools/doors; do not edit. `npm run schemas` rewrites it.
 // The wire's shapes as TypeScript: snake_case keys, numbers for every integer, enums as their words.
 
+/** Which doors expose an operation defined in a service proto (RFC 0001 §3–§4). */
+export type Door = "cli" | "mcp" | "socket";
+
+/**
+ * Stable refusal words returned by door handlers and mapped per door (CLI exit code,
+ * MCP `isError`, socket refusal code).
+ */
+export type ErrorCode = "invalid_argument" | "not_found" | "refused" | "daemon_offline" | "unavailable" | "permission_denied" | "internal";
+
 /**
  * The harnesses in the registry (spec/ADAPTERS.md). A name outside it is allowed on the wire
  * (`Harness.name` is a pattern), so a harness can report before it is listed here.

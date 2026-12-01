@@ -124,6 +124,7 @@ import {
   routePrompt,
   stillRecent,
 } from "./route.js";
+import { encodeLocalReply } from "./socket-door.js";
 import {
   type Ack,
   AckOutbox,
@@ -1336,7 +1337,7 @@ export class ControlDaemon {
 
   private reply(s: net.Socket, r: LocalReply): void {
     try {
-      s.end(`${JSON.stringify(r)}\n`);
+      s.end(encodeLocalReply(r));
     } catch {}
   }
 

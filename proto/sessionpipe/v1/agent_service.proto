@@ -1,0 +1,199 @@
+// Agent-to-agent delegation (`ask`), session message waiting (`wait`), and channel bridge
+// operations (RFC 0001 §3, step 3).
+syntax = "proto3";
+
+package sessionpipe.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/struct.proto";
+import "sessionpipe/v1/options.proto";
+
+// Delegate tasks to another local coding agent or wait for incoming session messages.
+service AgentService {
+  // Hand a task to another coding agent on this machine and return its answer.
+  rpc Ask(AskRequest) returns (AskResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_MCP;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "ask";
+    option (sessionpipe.v1.cli_usage) = "ask <agent|harness:id> \"<task>\" [--cwd DIR] [--permission read|safe] [--model M] [--json] [--quiet] (or: ask on|off|status|setup)";
+    option (sessionpipe.v1.cli_group) = "Agents asking agents";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_REFUSED;
+    option (sessionpipe.v1.errors) = ERROR_CODE_DAEMON_OFFLINE;
+    option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
+  }
+
+  // Allow local coding sessions to ask another agent on this machine.
+  rpc AskOn(AskOnRequest) returns (AskOnResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "ask on";
+    option (sessionpipe.v1.cli_usage) = "ask on [--no-service] [--yes] (sessions here may ask another agent; the daemon runs even with no receiver; the person's command, --yes from inside a session)";
+    option (sessionpipe.v1.cli_group) = "Agents asking agents";
+    option (sessionpipe.v1.errors) = ERROR_CODE_REFUSED;
+  }
+
+  // Disallow local coding sessions from asking another agent on this machine.
+  rpc AskOff(AskOffRequest) returns (AskOffResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "ask off";
+    option (sessionpipe.v1.cli_usage) = "ask off (no session here may ask another agent)";
+    option (sessionpipe.v1.cli_group) = "Agents asking agents";
+  }
+
+  // Show whether agent-to-agent `ask` is enabled, which agents are reachable, and allowed folders.
+  rpc AskStatus(AskStatusRequest) returns (AskStatusResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_MCP;
+    option (sessionpipe.v1.cli_name) = "ask status";
+    option (sessionpipe.v1.cli_usage) = "ask status (on or off, the daemon, the agents it can ask, the folders they may run in)";
+    option (sessionpipe.v1.cli_group) = "Agents asking agents";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.mcp_read_only) = true;
+    option (sessionpipe.v1.mcp_idempotent) = true;
+  }
+
+  // Write or remove agent instructions for `sessionpipe ask` in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md.
+  rpc AskSetup(AskSetupRequest) returns (AskSetupResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "ask setup";
+    option (sessionpipe.v1.cli_usage) = "ask setup [--remove] (write the section into ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md, or take it out)";
+    option (sessionpipe.v1.cli_group) = "Agents asking agents";
+  }
+
+  // Block until a remote message arrives for this session, then print it to stdout.
+  rpc Wait(WaitRequest) returns (WaitResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "wait";
+    option (sessionpipe.v1.cli_usage) = "wait [--session <harness>:<id>]";
+    option (sessionpipe.v1.cli_group) = "Agents asking agents";
+    option (sessionpipe.v1.errors) = ERROR_CODE_DAEMON_OFFLINE;
+  }
+
+  // Run the Claude Code channel bridge (`--channels`) pushing incoming messages into a live session.
+  rpc Channel(ChannelRequest) returns (ChannelResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_SOCKET;
+    option (sessionpipe.v1.daemon) = true;
+    option (sessionpipe.v1.cli_name) = "channel";
+    option (sessionpipe.v1.cli_usage) = "channel [--session claude-code:<id>] [--name N] (Claude Code runs it as a channel, with --channels)";
+    option (sessionpipe.v1.cli_group) = "Agents asking agents";
+    option (sessionpipe.v1.errors) = ERROR_CODE_DAEMON_OFFLINE;
+  }
+}
+
+// Arguments for `sessionpipe ask`.
+message AskRequest {
+  // Target harness name (`codex`, `claude-code`, ...) or existing session ref (`<harness>:<id>`).
+  string target = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true,
+    (buf.validate.field).string.min_len = 1
+  ];
+  // Task prompt to send to the target agent (1 to 20,000 characters).
+  string task = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 20000
+    }
+  ];
+  // Absolute working directory for the delegated task (defaults to caller's cwd).
+  string cwd = 3;
+  // Permission ceiling narrower than the machine's mode (`read` or `safe`).
+  string permission = 4;
+  // Optional model identifier to pass to the target harness.
+  string model = 5;
+  // Output structured JSON instead of plain answer text.
+  bool json = 6;
+  // Suppress progress lines on stderr.
+  bool quiet = 7;
+}
+
+// Result of `sessionpipe ask`.
+message AskResponse {
+  // Unique ask identifier assigned by the daemon.
+  string ask_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // Session reference (`<harness>:<id>`) that answered the task.
+  string session = 2 [(google.api.field_behavior) = REQUIRED];
+  // Final answer text returned by the target agent.
+  string text = 3 [(google.api.field_behavior) = REQUIRED];
+  // Total elapsed duration in milliseconds.
+  int64 ms = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe ask on`.
+message AskOnRequest {
+  // Skip installing the background daemon service.
+  bool no_service = 1;
+  // Confirm enabling `ask` when invoked from inside a harness session.
+  bool yes = 2;
+}
+
+// Result of `sessionpipe ask on`.
+message AskOnResponse {
+  // Always true after enabling agent-to-agent asks.
+  bool enabled = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe ask off`.
+message AskOffRequest {}
+
+// Result of `sessionpipe ask off`.
+message AskOffResponse {
+  // Always false after disabling agent-to-agent asks.
+  bool enabled = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe ask status`.
+message AskStatusRequest {}
+
+// Result of `sessionpipe ask status`.
+message AskStatusResponse {
+  // Structured ask status report (enabled, daemon reachability, agents, folders).
+  google.protobuf.Struct status = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe ask setup`.
+message AskSetupRequest {
+  // Remove the sessionpipe ask section instead of writing it.
+  bool remove = 1;
+}
+
+// Result of `sessionpipe ask setup`.
+message AskSetupResponse {
+  // Paths updated by `ask setup`.
+  repeated string files = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe wait`.
+message WaitRequest {
+  // Explicit `<harness>:<id>` session reference (auto-detected when omitted).
+  string session = 1;
+}
+
+// Result of `sessionpipe wait`.
+message WaitResponse {
+  // Delivered message text, if one arrived.
+  string text = 1;
+}
+
+// Arguments for `sessionpipe channel`.
+message ChannelRequest {
+  // Explicit `claude-code:<id>` session reference.
+  string session = 1;
+  // Channel name registered with Claude Code.
+  string name = 2;
+}
+
+// Result of `sessionpipe channel`.
+message ChannelResponse {
+  // Whether the channel bridge exited cleanly.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}

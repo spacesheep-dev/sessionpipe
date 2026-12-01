@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // report.ts and usage.ts: how doctor's page and the help are laid out.
 import { describe, expect, it } from "vitest";
-import { helpFor, usageTable } from "../src/help.js";
+import { helpFor, usageTable } from "../src/doors/table.js";
 import { brief, group, inOrder, page, verdict } from "../src/report.js";
 import { cols, makeUi, PLAIN, plain } from "../src/style.js";
 import { GROUPS, overview, usage } from "../src/usage.js";

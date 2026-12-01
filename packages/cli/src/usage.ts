@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // What `--help` prints: the page of every command, in groups a person can scan, and one
-// command's usage folded to the terminal. The usage lines themselves are help.ts's.
-import { helpFor, usageTable } from "./help.js";
+// command's usage folded to the terminal. The usage lines themselves come from the proto
+// via doors/table.ts (shared/doors.json).
+import { helpFor, usageTable } from "./doors/table.js";
 import { cols, fold, heading, pad, table, tint, type Ui } from "./style.js";
 
 /** Every command in a few groups, each with what it is for in a line that fits 80
@@ -67,6 +68,7 @@ export const GROUPS: readonly { title: string; rows: readonly (readonly [string,
       ["ask on|off|status|setup", "Allow it or not, see it, tell the agents of it"],
       ["wait", "A session runs this to take messages"],
       ["channel", "Claude Code runs this as a channel"],
+      ["mcp", "Serve sessionpipe tools over stdio (MCP)"],
     ],
   },
   {

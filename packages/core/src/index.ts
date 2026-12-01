@@ -8,9 +8,15 @@ export {
   assertConfigWritable,
   type Config,
   DEFAULT_CONFIG,
+  type HarnessConfig,
   machineName,
   readConfig,
   type SinkConfig,
+  type TokenStore,
+  type ToolEventMode,
+  type UpdateApplied,
+  type UpdateFailure,
+  type UpdateRecord,
   writeConfig,
 } from "./config.js";
 export { type EventContext, makeEvent } from "./events.js";

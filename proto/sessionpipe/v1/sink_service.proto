@@ -1,0 +1,189 @@
+// Sink destination and local secret storage management operations (RFC 0001 §3, step 3).
+syntax = "proto3";
+
+package sessionpipe.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "sessionpipe/v1/config.proto";
+import "sessionpipe/v1/options.proto";
+
+// Manage event sinks configured on this machine.
+service SinkService {
+  // Add an HTTP receiver, file, or stdout sink to config.json.
+  rpc Add(AddRequest) returns (AddResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "sink add";
+    option (sessionpipe.v1.cli_usage) = "sink add <url|file:PATH|stdout> [--tier 0-3] [--token T] [--secret S] [--pii] [--tools all|main|beat] [--name N]";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
+  }
+
+  // List every configured event sink and its privacy tier.
+  rpc List(ListRequest) returns (ListResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.doors) = DOOR_MCP;
+    option (sessionpipe.v1.cli_name) = "sink list";
+    option (sessionpipe.v1.cli_usage) = "sink list";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.mcp_read_only) = true;
+    option (sessionpipe.v1.mcp_idempotent) = true;
+  }
+
+  // Remove a named sink from config.json and delete its stored credentials.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "sink remove";
+    option (sessionpipe.v1.cli_usage) = "sink remove <name>";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
+
+  // Send one test heartbeat event to a named sink and report whether it succeeded.
+  rpc Test(TestRequest) returns (TestResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "sink test";
+    option (sessionpipe.v1.cli_usage) = "sink test <name>";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+    option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
+  }
+}
+
+// Inspect or migrate where sink credentials are stored on this machine.
+service SecretsService {
+  // Show which secret store currently holds each sink's credentials.
+  rpc Status(SecretsServiceStatusRequest) returns (SecretsServiceStatusResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "secrets";
+    option (sessionpipe.v1.cli_usage) = "secrets [move keychain|secret-service|file]";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+  }
+
+  // Move stored sink tokens and signing secrets to keychain, secret-service, or config.json.
+  rpc Move(MoveRequest) returns (MoveResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "secrets move";
+    option (sessionpipe.v1.cli_usage) = "secrets move keychain|secret-service|file";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
+  }
+}
+
+// Arguments for `sessionpipe sink add`.
+message AddRequest {
+  // Destination URL (`https://...`, `file:PATH`, or `stdout`).
+  string url = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+  // Maximum privacy tier for this sink (0 to 3).
+  int32 tier = 2 [(buf.validate.field).int32 = {
+    in: [0, 1, 2, 3]
+  }];
+  // Bearer token for an HTTP receiver.
+  string token = 3 [(sessionpipe.v1.secret) = true];
+  // Standard Webhooks signing secret (`whsec_...`).
+  string secret = 4 [(sessionpipe.v1.secret) = true];
+  // Enable PII redaction for this sink.
+  bool pii = 5;
+  // Tool event cadence (`all`, `main`, or `beat`).
+  string tools = 6;
+  // Explicit sink name.
+  string name = 7;
+}
+
+// Result of `sessionpipe sink add`.
+message AddResponse {
+  // Name of the added sink.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe sink list`.
+message ListRequest {
+  // Output structured JSON instead of terminal prose.
+  bool json = 1;
+}
+
+// One sanitized sink summary returned by `sink list` (tokens and secrets stripped).
+message SinkSummary {
+  // Sink name.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  // Destination URL.
+  string url = 2 [(google.api.field_behavior) = REQUIRED];
+  // Effective privacy tier (0 to 3).
+  int32 tier = 3 [(google.api.field_behavior) = REQUIRED];
+  // Whether PII redaction is enabled.
+  bool pii = 4;
+  // External secret store holding credentials, if any.
+  TokenStore token_in = 5;
+  // Configured tool event cadence override, if any.
+  ToolEventMode tools = 6;
+  // Pause reason when delivery is paused.
+  string paused = 7;
+}
+
+// Result of `sessionpipe sink list`.
+message ListResponse {
+  // Configured sinks on this machine, with secrets redacted.
+  repeated SinkSummary sinks = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe sink remove`.
+message RemoveRequest {
+  // Name of the sink to remove.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe sink remove`.
+message RemoveResponse {
+  // Whether the named sink was removed.
+  bool removed = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe sink test`.
+message TestRequest {
+  // Name of the sink to test.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe sink test`.
+message TestResponse {
+  // Whether the test heartbeat was accepted.
+  bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe secrets`.
+message SecretsServiceStatusRequest {}
+
+// Result of `sessionpipe secrets`.
+message SecretsServiceStatusResponse {
+  // Current secret storage backend name.
+  string store = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe secrets move`.
+message MoveRequest {
+  // Destination secret store (`keychain`, `secret-service`, or `file`).
+  string store = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe secrets move`.
+message MoveResponse {
+  // Number of credentials moved to the target store.
+  int32 moved = 1 [(google.api.field_behavior) = REQUIRED];
+}

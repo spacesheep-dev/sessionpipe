@@ -3,52 +3,28 @@
 // their tier and token, per-harness switches, the update check, remote titles.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type {
+  Config,
+  HarnessConfig,
+  SinkConfig,
+  TokenStore,
+  ToolEventMode,
+  UpdateApplied,
+  UpdateFailure,
+  UpdateRecord,
+} from "../gen/config.js";
 import { configFile, tilde } from "./paths.js";
-import type { Tier } from "./types.js";
 
-export interface SinkConfig {
-  name: string;
-  /** https://…, file:PATH, stdout, otlp:URL */
-  url: string;
-  tier: Tier;
-  pii?: boolean;
-  /** @deprecated Never set: control is per machine (spec/CONTROL.md §2). Kept so an
-   *  older config still reads. */
-  control?: boolean;
-  token?: string;
-  /** whsec_… for Standard Webhooks signatures. */
-  secret?: string;
-  /** The token (and secret) live in this store instead of in this file; the client
-   *  reads them from it when it sends. */
-  token_in?: "keychain" | "secret-service";
-  /** Learned from the receiver's well-known file (`sink add`, `connect`; read again by a
-   *  worker once a day): its tier cap, and the tool events it asked for. */
-  max_tier?: Tier;
-  receiver_tools?: "all" | "main" | "beat";
-  well_known_at?: string;
-  /** When a worker last tried to read it again, whether or not the read went through. */
-  well_known_checked_at?: string;
-  paused?: string;
-  /** Which tool events this sink is sent (issue #208): `all`; `main`, a subagent's at
-   *  most one per session per minute; `beat`, every tool event at most one per session
-   *  per minute. Unset: what the receiver's well-known file asked for (`receiver_tools`),
-   *  else `all`, so no receiver's view changes unless it asked. The outbox keeps every
-   *  event either way. */
-  tools?: "all" | "main" | "beat";
-}
-
-export interface Config {
-  machine?: string;
-  sinks: SinkConfig[];
-  /** `status_line`: Claude Code's status line is ours (install --status-line). */
-  harnesses: Record<string, { enabled?: boolean; created?: string[]; status_line?: boolean }>;
-  update_check?: boolean;
-  keep_days?: number;
-  /** Ask a harness's own service for a session's name (an adapter's `remoteFacts`):
-   *  claude.ai's, for Claude Code. Off unless the person turns it on (`sessionpipe
-   *  titles on`): it means reading the harness's sign-in token on this machine. */
-  remote_titles?: boolean;
-}
+export type {
+  Config,
+  HarnessConfig,
+  SinkConfig,
+  TokenStore,
+  ToolEventMode,
+  UpdateApplied,
+  UpdateFailure,
+  UpdateRecord,
+};
 
 export const DEFAULT_CONFIG: Config = { sinks: [], harnesses: {}, update_check: true, keep_days: 30 };
 

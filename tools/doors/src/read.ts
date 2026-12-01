@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Reading the descriptors: the registry, our options and protovalidate's rules as plain data, and
 // the few derivations every generator shares (a field's key on the wire, an enum's words, the
-// tier of each event type). Nothing here knows about JSON Schema or TypeScript.
+// tier of each event type, harness metadata, and source comments). Nothing here knows about
+// JSON Schema or TypeScript.
 import {
   createFileRegistry,
   type DescEnum,
   type DescEnumValue,
   type DescExtension,
   type DescField,
+  type DescFile,
   type DescMessage,
+  type DescMethod,
   type FileRegistry,
   fromBinary,
   getExtension,
@@ -71,6 +74,9 @@ const EXTENSIONS = {
   format: "sessionpipe.v1.format",
   nullable: "sessionpipe.v1.nullable",
   defaultJson: "sessionpipe.v1.default_json",
+  secret: "sessionpipe.v1.secret",
+  positional: "sessionpipe.v1.positional",
+  flag: "sessionpipe.v1.flag",
   open: "sessionpipe.v1.open",
   strict: "sessionpipe.v1.strict",
   either: "sessionpipe.v1.either",
@@ -78,6 +84,21 @@ const EXTENSIONS = {
   atTier: "sessionpipe.v1.at_tier",
   unfiltered: "sessionpipe.v1.unfiltered",
   word: "sessionpipe.v1.word",
+  harnessLabel: "sessionpipe.v1.harness_label",
+  harnessConfig: "sessionpipe.v1.harness_config",
+  harnessHookKind: "sessionpipe.v1.harness_hook_kind",
+  doors: "sessionpipe.v1.doors",
+  daemon: "sessionpipe.v1.daemon",
+  cliName: "sessionpipe.v1.cli_name",
+  cliUsage: "sessionpipe.v1.cli_usage",
+  cliGroup: "sessionpipe.v1.cli_group",
+  replaces: "sessionpipe.v1.replaces",
+  internal: "sessionpipe.v1.internal",
+  supportsJson: "sessionpipe.v1.supports_json",
+  errors: "sessionpipe.v1.errors",
+  mcpReadOnly: "sessionpipe.v1.mcp_read_only",
+  mcpDestructive: "sessionpipe.v1.mcp_destructive",
+  mcpIdempotent: "sessionpipe.v1.mcp_idempotent",
 } as const;
 
 /** A dynamic message (no generated class) as plain data: set fields only, bigints as numbers. */
@@ -149,6 +170,15 @@ export class Descriptors {
   defaultJson(f: DescField): string | undefined {
     return this.get<string>(f.proto.options, "defaultJson");
   }
+  secret(f: DescField): boolean {
+    return this.get<boolean>(f.proto.options, "secret") ?? false;
+  }
+  positional(f: DescField): boolean {
+    return this.get<boolean>(f.proto.options, "positional") ?? false;
+  }
+  flag(f: DescField): string | undefined {
+    return this.get<string>(f.proto.options, "flag");
+  }
   open(m: DescMessage): boolean {
     return this.get<boolean>(m.proto.options, "open") ?? false;
   }
@@ -170,6 +200,72 @@ export class Descriptors {
   word(v: DescEnumValue): string | undefined {
     return this.get<string>(v.proto.options, "word");
   }
+  harnessLabel(v: DescEnumValue): string | undefined {
+    return this.get<string>(v.proto.options, "harnessLabel");
+  }
+  harnessConfig(v: DescEnumValue): string | undefined {
+    return this.get<string>(v.proto.options, "harnessConfig");
+  }
+  harnessHookKind(v: DescEnumValue): string | undefined {
+    return this.get<string>(v.proto.options, "harnessHookKind");
+  }
+  doors(m: DescMethod): number[] {
+    return this.get<number[]>(m.proto.options, "doors") ?? [];
+  }
+  daemon(m: DescMethod): boolean {
+    return this.get<boolean>(m.proto.options, "daemon") ?? false;
+  }
+  cliName(m: DescMethod): string | undefined {
+    return this.get<string>(m.proto.options, "cliName");
+  }
+  cliUsage(m: DescMethod): string | undefined {
+    return this.get<string>(m.proto.options, "cliUsage");
+  }
+  cliGroup(m: DescMethod): string | undefined {
+    return this.get<string>(m.proto.options, "cliGroup");
+  }
+  replaces(m: DescMethod): string[] {
+    return this.get<string[]>(m.proto.options, "replaces") ?? [];
+  }
+  internal(m: DescMethod): boolean {
+    return this.get<boolean>(m.proto.options, "internal") ?? false;
+  }
+  supportsJson(m: DescMethod): boolean {
+    return this.get<boolean>(m.proto.options, "supportsJson") ?? false;
+  }
+  errors(m: DescMethod): number[] {
+    return this.get<number[]>(m.proto.options, "errors") ?? [];
+  }
+  mcpReadOnly(m: DescMethod): boolean {
+    return this.get<boolean>(m.proto.options, "mcpReadOnly") ?? false;
+  }
+  mcpDestructive(m: DescMethod): boolean {
+    return this.get<boolean>(m.proto.options, "mcpDestructive") ?? false;
+  }
+  mcpIdempotent(m: DescMethod): boolean {
+    return this.get<boolean>(m.proto.options, "mcpIdempotent") ?? false;
+  }
+}
+
+/** The leading comment on each message, enum, field, enum value, service or method, by source path. */
+export function fileComments(file: DescFile): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const loc of file.proto.sourceCodeInfo!.location) {
+    const c = loc.leadingComments.trim();
+    if (c) out.set(loc.path.join("."), c);
+  }
+  return out;
+}
+
+/** First sentence of a proto comment, cleaned to one line. */
+export function firstSentence(comment: string): string {
+  const oneLine = comment
+    .split("\n")
+    .map((l) => l.replace(/^ ?/, "").trim())
+    .filter(Boolean)
+    .join(" ");
+  const end = oneLine.indexOf(". ");
+  return end >= 0 ? oneLine.slice(0, end + 1) : oneLine;
 }
 
 /** What a field holds, whatever its cardinality: a message, an enum or a scalar. */
@@ -207,6 +303,45 @@ const snake = (s: string): string => s.replace(/(?<!^)(?=[A-Z])/g, "_").toUpperC
 export function enumWords(desc: DescEnum, d: Descriptors): string[] {
   const prefix = `${snake(desc.name)}_`;
   return desc.values.filter((v) => v.number !== 0).map((v) => d.word(v) ?? v.name.replace(prefix, "").toLowerCase());
+}
+
+/** One enum value's wire word by its numeric value. */
+export function enumWordByNumber(desc: DescEnum, d: Descriptors, num: number): string {
+  const prefix = `${snake(desc.name)}_`;
+  const v = desc.values.find((x) => x.number === num);
+  if (!v || v.number === 0) throw new Error(`${desc.name}: no wire word for enum value ${num}`);
+  return d.word(v) ?? v.name.replace(prefix, "").toLowerCase();
+}
+
+/** Metadata for one harness from the `HarnessName` enum in events.proto. */
+export interface HarnessInfo {
+  name: string;
+  label: string;
+  config: string;
+  hook_kind: string;
+  description: string;
+}
+
+/** Every registered harness with its display metadata from `HarnessName` in events.proto. */
+export function harnessInfos(d: Descriptors): HarnessInfo[] {
+  const e = d.registry.getEnum("sessionpipe.v1.HarnessName")!;
+  const notes = fileComments(e.file);
+  const enumIdx = e.file.enums.indexOf(e);
+  const prefix = `${snake(e.name)}_`;
+  const out: HarnessInfo[] = [];
+  e.values.forEach((v, j) => {
+    if (v.number === 0) return;
+    const name = d.word(v) ?? v.name.replace(prefix, "").toLowerCase();
+    const description = firstSentence(notes.get(`5.${enumIdx}.2.${j}`) ?? "");
+    out.push({
+      name,
+      label: d.harnessLabel(v) ?? name,
+      config: d.harnessConfig(v) ?? "",
+      hook_kind: d.harnessHookKind(v) ?? "",
+      description,
+    });
+  });
+  return out;
 }
 
 /** One event type as the sender's filter needs it: its lowest tier, and which of its data keys arrive

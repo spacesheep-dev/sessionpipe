@@ -8,9 +8,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { build, lint } from "../src/buf.js";
+import { adaptersTableDoc, protocolEventsDoc } from "../src/docs.js";
+import { buildDoors } from "../src/doors.js";
 import { messageSchema, schemaFiles } from "../src/jsonschema.js";
 import { run } from "../src/main.js";
-import { Descriptors, eventTypes, kindOf, typeTiers } from "../src/read.js";
+import { Descriptors, enumWordByNumber, eventTypes, firstSentence, kindOf, typeTiers } from "../src/read.js";
 import { registryFile } from "../src/registry.js";
 import { typesFile } from "../src/types.js";
 
@@ -143,9 +145,11 @@ describe("the schemas command", () => {
     const error: string[] = [];
     const io = { log: (s: string) => log.push(s), error: (s: string) => error.push(s) };
     expect(run({ root: fake, check: true, ...io })).toBe(1);
-    expect(error.filter((l) => l.endsWith(": missing"))).toHaveLength(19);
+    expect(error.filter((l) => l.endsWith(": missing"))).toHaveLength(28);
     expect(run({ root: fake, check: false, ...io })).toBe(0);
     expect(existsSync(path.join(fake, "packages/core/gen/v1.ts"))).toBe(true);
+    expect(existsSync(path.join(fake, "shared/doors.json"))).toBe(true);
+    expect(existsSync(path.join(fake, "website/src/generated/cli-commands.md"))).toBe(true);
     expect(readFileSync(path.join(fake, "schemas/v1/event.json"), "utf8")).toBe(
       readFileSync(path.join(root, "schemas/v1/event.json"), "utf8"),
     );
@@ -164,7 +168,7 @@ describe("the schemas command", () => {
     expect(run({ root: fake, check: false, ...io })).toBe(0);
     expect(existsSync(path.join(fake, "schemas/v1/extra.json"))).toBe(false);
     expect(run({ root: fake, check: true, ...io })).toBe(0);
-    expect(log.at(-1)).toMatch(/in sync with proto\/ \(19 files\)/);
+    expect(log.at(-1)).toMatch(/in sync with proto\/ \(28 files\)/);
     // Six runs of the generator over a copied tree: about five seconds on a Windows
     // runner, where the default 5 s limit failed it twice in one day (2026-11-11).
   }, 30_000);
@@ -218,5 +222,35 @@ describe("the schemas command", () => {
   it("schemaFiles names every file under schemas/v1", () => {
     const d = new Descriptors(build({ root }));
     expect(Object.keys(schemaFiles(d))).toHaveLength(16);
+  });
+});
+
+describe("doors and generated docs", () => {
+  it("extracts first sentences, refuses invalid enum numbers, and checks required CLI options", () => {
+    expect(firstSentence("First sentence. Second sentence.")).toBe("First sentence.");
+    expect(firstSentence("Single sentence")).toBe("Single sentence");
+
+    const d = compile(
+      "enum HarnessName { HARNESS_NAME_UNSPECIFIED = 0; HARNESS_NAME_TINY = 1; }\n" +
+        "message Empty { option (sessionpipe.v1.tier) = 0; }\n" +
+        "message EventData { Empty empty = 1; }\n" +
+        "message PingRequest { string bare = 1; }\n" +
+        "message PingResponse {}\n" +
+        'service TinyService { rpc Ping(PingRequest) returns (PingResponse) { option (sessionpipe.v1.cli_name) = "ping"; option (sessionpipe.v1.cli_usage) = "ping"; } }',
+    );
+    const doorEnum = d.registry.getEnum("sessionpipe.v1.Door")!;
+    expect(() => enumWordByNumber(doorEnum, d, 0)).toThrow(/no wire word/);
+    expect(() => enumWordByNumber(doorEnum, d, 99)).toThrow(/no wire word/);
+
+    const table = buildDoors(d, ["test"]);
+    expect(table.doors[0]?.doors).toEqual(["cli"]);
+    expect(table.doors[0]?.input_schema).toMatchObject({ properties: { bare: { type: "string" } } });
+    expect(protocolEventsDoc(d)).toContain("| `empty` | 0 | _none_ |");
+    expect(adaptersTableDoc(d)).toContain("| `tiny` | tiny |  |  |  |");
+
+    const missing = compile(
+      "message ARequest {}\nmessage AResponse {}\nservice BadService { rpc A(ARequest) returns (AResponse); }",
+    );
+    expect(() => buildDoors(missing, ["test"])).toThrow(/cli_name and cli_usage options are required/);
   });
 });

@@ -1,0 +1,531 @@
+// The daemon's local socket protocol (spec/CONTROL.md §8, §13; RFC 0001 §4, step 4):
+// line-delimited JSON exchanged over the per-user Unix socket or Windows named pipe between
+// hooks, waiters, the worker, the CLI, the GUI, and the background control daemon.
+syntax = "proto3";
+
+package sessionpipe.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/struct.proto";
+import "sessionpipe/v1/options.proto";
+
+// Pool actions accepted on the local socket (`sessionpipe pool ...`).
+enum PoolOp {
+  // Unspecified pool operation.
+  POOL_OP_UNSPECIFIED = 0;
+  // Read current pool status.
+  POOL_OP_STATUS = 1;
+  // Enable pool routing for Claude Code on this machine.
+  POOL_OP_ON = 2;
+  // Disable pool routing for Claude Code on this machine.
+  POOL_OP_OFF = 3;
+  // Enable one pool account.
+  POOL_OP_ENABLE = 4;
+  // Disable one pool account.
+  POOL_OP_DISABLE = 5;
+  // Remove one pool account.
+  POOL_OP_REMOVE = 6;
+  // Reorder pool accounts.
+  POOL_OP_ORDER = 7;
+  // Refresh quota usage from the vendor.
+  POOL_OP_REFRESH = 8;
+  // Begin OAuth browser login for a new pool account.
+  POOL_OP_LOGIN_BEGIN = 9 [(sessionpipe.v1.word) = "login.begin"];
+  // Complete OAuth login with an authorization code.
+  POOL_OP_LOGIN_COMPLETE = 10 [(sessionpipe.v1.word) = "login.complete"];
+  // Import existing local Claude Code logins into the pool.
+  POOL_OP_IMPORT = 11;
+}
+
+// Permission ceiling an `ask` caller may request (narrower than machine mode, never wider).
+enum LocalAskPermission {
+  // Unspecified permission ceiling.
+  LOCAL_ASK_PERMISSION_UNSPECIFIED = 0;
+  // Read-only access.
+  LOCAL_ASK_PERMISSION_READ = 1;
+  // Safe / prompting mode.
+  LOCAL_ASK_PERMISSION_SAFE = 2;
+}
+
+// Decision returned to a parked PermissionRequest hook.
+enum LocalDecisionBehavior {
+  // Unspecified decision behavior.
+  LOCAL_DECISION_BEHAVIOR_UNSPECIFIED = 0;
+  // Allow the requested tool call.
+  LOCAL_DECISION_BEHAVIOR_ALLOW = 1;
+  // Deny the requested tool call.
+  LOCAL_DECISION_BEHAVIOR_DENY = 2;
+}
+
+// Outcome of a pool operation on the local socket.
+enum LocalPoolOutcome {
+  // Unspecified pool outcome.
+  LOCAL_POOL_OUTCOME_UNSPECIFIED = 0;
+  // Action succeeded.
+  LOCAL_POOL_OUTCOME_DELIVERED = 1;
+  // Action was refused by policy or validation.
+  LOCAL_POOL_OUTCOME_REFUSED = 2;
+  // Action failed during execution.
+  LOCAL_POOL_OUTCOME_FAILED = 3;
+  // Action is unsupported on this machine.
+  LOCAL_POOL_OUTCOME_UNSUPPORTED = 4;
+}
+
+// Service manager supervising the running control daemon.
+enum LocalCopyVia {
+  // No service manager; the daemon supervises its own restart.
+  LOCAL_COPY_VIA_UNSPECIFIED = 0;
+  // macOS launchd user agent.
+  LOCAL_COPY_VIA_LAUNCHD = 1;
+  // Linux systemd user unit.
+  LOCAL_COPY_VIA_SYSTEMD = 2;
+  // Parent supervisor process started by `control run`.
+  LOCAL_COPY_VIA_SUPERVISOR = 3;
+}
+
+// A waiter parks on the local socket until a message arrives for its session.
+message LocalWaitRequest {
+  // Discriminator (`wait`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "wait"
+  ];
+  // Session reference (`<harness>:<id>`).
+  string session = 2 [(google.api.field_behavior) = REQUIRED];
+  // Waiter process id, if reported.
+  int32 pid = 3;
+  // True when invoked by `sessionpipe channel`.
+  bool channel = 4;
+}
+
+// A Stop hook asks the daemon for a queued message to deliver at the turn boundary.
+message LocalStopRequest {
+  // Discriminator (`stop`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "stop"
+  ];
+  // Session reference (`<harness>:<id>`).
+  string session = 2 [(google.api.field_behavior) = REQUIRED];
+  // Whether the stop hook is currently active.
+  bool active = 3 [(google.api.field_behavior) = REQUIRED];
+  // Permission mode reported by the hook payload.
+  string mode = 4;
+}
+
+// A UserPromptSubmit hook asks for unread notes left by forked copies of this session.
+message LocalNotesRequest {
+  // Discriminator (`notes`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "notes"
+  ];
+  // Session reference (`<harness>:<id>`).
+  string session = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// A PermissionRequest hook parks until a verified answer or closing event arrives.
+message LocalPermissionRequest {
+  // Discriminator (`permission`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "permission"
+  ];
+  // Session reference (`<harness>:<id>`).
+  string session = 2 [(google.api.field_behavior) = REQUIRED];
+  // Unique attention id for the pending permission prompt.
+  string attention = 3 [(google.api.field_behavior) = REQUIRED];
+  // Tool name requesting permission.
+  string tool = 4;
+  // Thread or subagent identifier (`""` for the main thread).
+  string agent = 5;
+  // Epoch milliseconds when the hook fired.
+  int64 at = 6;
+}
+
+// A worker reports a hook event to update turn state, mode, and attention closure.
+message LocalEventRequest {
+  // Discriminator (`event`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "event"
+  ];
+  // Session reference (`<harness>:<id>`).
+  string session = 2 [(google.api.field_behavior) = REQUIRED];
+  // Harness event name (for example, `UserPromptSubmit`, `Stop`, `PostToolUse`).
+  string event = 3 [(google.api.field_behavior) = REQUIRED];
+  // Transcript path reported by the hook, if any.
+  string transcript = 4;
+  // Working directory reported by the hook, if any.
+  string cwd = 5;
+  // Permission mode reported by the hook payload.
+  string mode = 6;
+  // Thread or subagent identifier (`""` for the main thread).
+  string agent = 7;
+  // Tool call identifier (`tool_use_id`), if any.
+  string call = 8;
+  // Epoch milliseconds when the hook fired.
+  int64 at = 9;
+  // Count of background subagents still running at Stop.
+  int32 background = 10;
+}
+
+// Request current daemon status (`sessionpipe control status`).
+message LocalStatusRequest {
+  // Discriminator (`status`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "status"
+  ];
+}
+
+// Request the daemon to restart onto a newly installed copy once idle (`sessionpipe update`).
+message LocalRestartRequest {
+  // Discriminator (`restart`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "restart"
+  ];
+}
+
+// Pause daemon intake if nothing is currently held (`sessionpipe update` before replacing service).
+message LocalQuiesceRequest {
+  // Discriminator (`quiesce`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "quiesce"
+  ];
+}
+
+// Ask the daemon what accounts and binary copy it sees from its own service environment.
+message LocalHealthRequest {
+  // Discriminator (`health`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "health"
+  ];
+}
+
+// Forward a pool operation to the running daemon (`sessionpipe pool ...`).
+message LocalPoolRequest {
+  // Discriminator (`pool`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "pool"
+  ];
+  // Pool action to execute.
+  PoolOp action = 2 [(google.api.field_behavior) = REQUIRED];
+  // Target account id or email, when the action takes one.
+  string account = 3;
+  // Complete account order list for `order`.
+  repeated string order = 4;
+  // Authorization code for `login.complete`.
+  string code = 5 [(sessionpipe.v1.secret) = true];
+}
+
+// Ask another local coding agent to perform a task (`sessionpipe ask`, spec/CONTROL.md §13).
+message LocalAskRequest {
+  // Discriminator (`ask`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "ask"
+  ];
+  // Asking session reference (`<harness>:<id>`), when known.
+  string from = 2;
+  // Target harness name to ask.
+  string harness = 3 [(google.api.field_behavior) = REQUIRED];
+  // Existing `<harness>:<id>` to continue instead of starting a fresh session.
+  string session = 4;
+  // Task prompt text (1 to 20,000 characters).
+  string text = 5 [(google.api.field_behavior) = REQUIRED];
+  // Absolute working directory for the delegated task.
+  string cwd = 6 [(google.api.field_behavior) = REQUIRED];
+  // Ancestor session chain, outermost first (from `SESSIONPIPE_ASK_CHAIN`).
+  repeated string chain = 7 [(google.api.field_behavior) = REQUIRED];
+  // Optional permission ceiling narrower than the machine's mode.
+  LocalAskPermission permission = 8;
+  // Optional model identifier to pass to the target harness.
+  string model = 9;
+  // Caller process id, if reported.
+  int32 pid = 10;
+}
+
+// Union of every request line accepted on the daemon's local socket.
+message LocalRequest {
+  option (sessionpipe.v1.either) = true;
+  // Waiter park request.
+  LocalWaitRequest wait = 1;
+  // Stop hook turn-delivery request.
+  LocalStopRequest stop = 2;
+  // UserPromptSubmit copy-notes request.
+  LocalNotesRequest notes = 3;
+  // PermissionRequest park request.
+  LocalPermissionRequest permission = 4;
+  // Worker hook event report.
+  LocalEventRequest event = 5;
+  // Daemon status query.
+  LocalStatusRequest status = 6;
+  // Restart-when-idle request.
+  LocalRestartRequest restart = 7;
+  // Quiesce intake request.
+  LocalQuiesceRequest quiesce = 8;
+  // Daemon health probe.
+  LocalHealthRequest health = 9;
+  // Account pool operation.
+  LocalPoolRequest pool = 10;
+  // Agent-to-agent ask request.
+  LocalAskRequest ask = 11;
+}
+
+// Signed-in status of one Claude Code account as seen from the daemon's environment.
+message LocalAccountHealth {
+  // Account config directory path.
+  string dir = 1 [(google.api.field_behavior) = REQUIRED];
+  // True when signed in, false when signed out, null when unknown.
+  bool signed_in = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.nullable) = true
+  ];
+}
+
+// Binary path and restart supervisor reported by the running daemon.
+message LocalCopyInfo {
+  // Real path to the running daemon's `cli.js`.
+  string cli = 1 [(google.api.field_behavior) = REQUIRED];
+  // Service manager that restarts this process on exit, or null when self-supervised.
+  LocalCopyVia via = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.nullable) = true
+  ];
+}
+
+// Health snapshot returned by the daemon on `op: "health"`.
+message LocalHealth {
+  // Sign-in status for every Claude Code config directory the daemon sees.
+  repeated LocalAccountHealth accounts = 1 [(google.api.field_behavior) = REQUIRED];
+  // Running binary path and supervisor details.
+  LocalCopyInfo copy = 2;
+}
+
+// Delivered message handed to a waiting `sessionpipe wait` or `sessionpipe channel`.
+message LocalMessageReply {
+  // Discriminator (`message`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "message"
+  ];
+  // Prompt text delivered to the waiter.
+  string text = 2 [(google.api.field_behavior) = REQUIRED];
+  // Control command id.
+  string id = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Stop hook reply instructing Claude Code to block stopping and process the queued prompt.
+message LocalBlockReply {
+  // Discriminator (`block`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "block"
+  ];
+  // Queued prompt text returned as the stop-block reason.
+  string reason = 2 [(google.api.field_behavior) = REQUIRED];
+  // Control command id.
+  string id = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Permission decision returned to a parked PermissionRequest hook.
+message LocalDecisionReply {
+  // Discriminator (`decision`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "decision"
+  ];
+  // Whether to allow or deny the tool call.
+  LocalDecisionBehavior behavior = 2 [(google.api.field_behavior) = REQUIRED];
+  // Optional denial reason message.
+  string message = 3;
+  // Control command id.
+  string id = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Empty reply meaning nothing is queued or intake could not be paused.
+message LocalNoneReply {
+  // Discriminator (`none`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "none"
+  ];
+}
+
+// Unread notes from forked copies returned to a UserPromptSubmit hook.
+message LocalNotesReply {
+  // Discriminator (`notes`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "notes"
+  ];
+  // Formatted summary of copy exchanges since the session was last told.
+  string text = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Reply informing a parked waiter that a newer waiter replaced it for the same session.
+message LocalReplacedReply {
+  // Discriminator (`replaced`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "replaced"
+  ];
+}
+
+// Generic acknowledgement reply (`event`, `restart`, `quiesce`).
+message LocalOkReply {
+  // Discriminator (`ok`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "ok"
+  ];
+}
+
+// Live daemon status reply (`op: "status"`).
+message LocalStatusReply {
+  // Discriminator (`status`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "status"
+  ];
+  // Opaque status payload returned by the daemon.
+  google.protobuf.Value status = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Daemon health reply (`op: "health"`).
+message LocalHealthReply {
+  // Discriminator (`health`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "health"
+  ];
+  // Health snapshot reported by the daemon.
+  LocalHealth health = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Pool operation reply (`op: "pool"`).
+message LocalPoolReply {
+  // Discriminator (`pool`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "pool"
+  ];
+  // Outcome of the pool action.
+  LocalPoolOutcome outcome = 2 [(google.api.field_behavior) = REQUIRED];
+  // Machine-readable refusal code, when refused.
+  string code = 3;
+  // Human-readable summary line or login URL.
+  string detail = 4 [(google.api.field_behavior) = REQUIRED];
+  // Optional pool status snapshot.
+  google.protobuf.Value status = 5;
+  // Optional import summary for `import`.
+  google.protobuf.Value imported = 6;
+}
+
+// First reply on an `ask` stream confirming the delegated run started.
+message LocalAskedReply {
+  // Discriminator (`asked`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "asked"
+  ];
+  // Unique identifier for this ask exchange.
+  string ask_id = 2 [(google.api.field_behavior) = REQUIRED];
+  // Target session reference once known.
+  string session = 3;
+}
+
+// Streaming progress update on an `ask` connection.
+message LocalProgressReply {
+  // Discriminator (`progress`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "progress"
+  ];
+  // Cumulative answer text produced so far.
+  string text = 2 [(google.api.field_behavior) = REQUIRED];
+  // Monotonically rising sequence number.
+  int32 seq = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Final successful answer closing an `ask` connection.
+message LocalAnswerReply {
+  // Discriminator (`answer`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "answer"
+  ];
+  // Unique identifier for this ask exchange.
+  string ask_id = 2 [(google.api.field_behavior) = REQUIRED];
+  // Session reference that answered the task.
+  string session = 3 [(google.api.field_behavior) = REQUIRED];
+  // Final answer text.
+  string text = 4 [(google.api.field_behavior) = REQUIRED];
+  // Elapsed wall-clock duration in milliseconds.
+  int64 ms = 5 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Final refusal closing an `ask` connection.
+message LocalRefusedReply {
+  // Discriminator (`refused`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "refused"
+  ];
+  // Refusal code (`ask_off`, `harness`, `folder`, `depth`, `loop`, `start_limit`, `bad_fields`).
+  string code = 2 [(google.api.field_behavior) = REQUIRED];
+  // Plain-language explanation of the refusal.
+  string detail = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Final failure closing an `ask` connection.
+message LocalFailedReply {
+  // Discriminator (`failed`).
+  string op = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.const = "failed"
+  ];
+  // Error detail explaining why the run failed.
+  string detail = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Union of every reply line sent by the daemon on its local socket.
+message LocalReply {
+  option (sessionpipe.v1.either) = true;
+  // Delivered waiter message.
+  LocalMessageReply message = 1;
+  // Stop hook block reply.
+  LocalBlockReply block = 2;
+  // Permission decision reply.
+  LocalDecisionReply decision = 3;
+  // Empty reply.
+  LocalNoneReply none = 4;
+  // Copy notes reply.
+  LocalNotesReply notes = 5;
+  // Replaced waiter reply.
+  LocalReplacedReply replaced = 6;
+  // Generic acknowledgement.
+  LocalOkReply ok = 7;
+  // Daemon status payload.
+  LocalStatusReply status = 8;
+  // Daemon health snapshot.
+  LocalHealthReply health = 9;
+  // Pool operation outcome.
+  LocalPoolReply pool = 10;
+  // Ask started notice.
+  LocalAskedReply asked = 11;
+  // Ask streaming progress.
+  LocalProgressReply progress = 12;
+  // Ask final answer.
+  LocalAnswerReply answer = 13;
+  // Ask refusal.
+  LocalRefusedReply refused = 14;
+  // Ask failure.
+  LocalFailedReply failed = 15;
+}

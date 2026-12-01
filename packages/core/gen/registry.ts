@@ -63,3 +63,99 @@ export const SESSION_KEYS = ["id", "seq", "machine", "cwd", "repo", "branch", "m
 
 /** The harnesses in the registry (spec/ADAPTERS.md), in the definition's order. */
 export const HARNESS_NAMES = ["claude-code", "codex", "gemini-cli", "antigravity", "devin", "cursor", "copilot-cli", "droid", "kiro", "opencode", "grok-build", "autopilot"] as const;
+
+/** Harness metadata derived from HarnessName in proto/sessionpipe/v1/events.proto. */
+export interface HarnessMeta {
+  readonly name: string;
+  readonly label: string;
+  readonly config: string;
+  readonly hook_kind: string;
+  readonly description: string;
+}
+
+export const HARNESS_INFO: readonly HarnessMeta[] = [
+  {
+    "name": "claude-code",
+    "label": "Claude Code",
+    "config": "~/.claude/settings.json",
+    "hook_kind": "hooks + jsonl",
+    "description": "Claude Code."
+  },
+  {
+    "name": "codex",
+    "label": "Codex",
+    "config": "~/.codex/hooks.json",
+    "hook_kind": "hooks + jsonl",
+    "description": "Codex CLI and Codex Desktop."
+  },
+  {
+    "name": "gemini-cli",
+    "label": "Gemini CLI",
+    "config": "~/.gemini/settings.json",
+    "hook_kind": "hooks + json",
+    "description": "Gemini CLI."
+  },
+  {
+    "name": "antigravity",
+    "label": "Antigravity",
+    "config": "~/.gemini/antigravity/hooks.json",
+    "hook_kind": "hooks + sqlite",
+    "description": "Antigravity."
+  },
+  {
+    "name": "devin",
+    "label": "Devin CLI",
+    "config": "~/.config/devin/hooks.json",
+    "hook_kind": "hooks + sqlite",
+    "description": "Devin CLI."
+  },
+  {
+    "name": "cursor",
+    "label": "Cursor",
+    "config": "~/.cursor/hooks.json",
+    "hook_kind": "planned",
+    "description": "Cursor."
+  },
+  {
+    "name": "copilot-cli",
+    "label": "Copilot CLI",
+    "config": "~/.copilot/hooks.json",
+    "hook_kind": "planned",
+    "description": "Copilot CLI."
+  },
+  {
+    "name": "droid",
+    "label": "Droid",
+    "config": "~/.factory/settings.json",
+    "hook_kind": "planned",
+    "description": "Droid."
+  },
+  {
+    "name": "kiro",
+    "label": "Kiro",
+    "config": "~/.kiro/hooks.json",
+    "hook_kind": "planned",
+    "description": "Kiro."
+  },
+  {
+    "name": "opencode",
+    "label": "OpenCode",
+    "config": "~/.config/opencode/plugins",
+    "hook_kind": "planned",
+    "description": "OpenCode."
+  },
+  {
+    "name": "grok-build",
+    "label": "Grok Build",
+    "config": "~/.grok/settings.json",
+    "hook_kind": "hooks + jsonl",
+    "description": "Grok Build."
+  },
+  {
+    "name": "autopilot",
+    "label": "Autopilot",
+    "config": "~/.autopilot/hooks.json",
+    "hook_kind": "hooks",
+    "description": "Autopilot (Directionally Local)."
+  }
+];

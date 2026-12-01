@@ -9,9 +9,9 @@ import type { PoolOp } from "./local.js";
 
 export interface PoolRequest {
   action: PoolOp;
-  account?: string;
-  order?: string[];
-  code?: string;
+  account?: string | undefined;
+  order?: string[] | undefined;
+  code?: string | undefined;
 }
 
 /** What `pool add --import` did, without the credentials the façade also returns:
