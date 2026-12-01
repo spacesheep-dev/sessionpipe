@@ -203,6 +203,9 @@ describe("which kinds go where", () => {
     expect(kindPath("permission.answer", "devin")).toHaveProperty("unsupported");
     expect(kindPath("permission.answer", "grok-build")).toHaveProperty("unsupported");
     expect(kindPath("permission.answer", "autopilot")).toHaveProperty("unsupported");
+    expect(kindPath("permission.answer", "cursor")).toHaveProperty("unsupported");
+    expect(kindPath("permission.answer", "copilot-cli")).toHaveProperty("unsupported");
+    expect(kindPath("permission.answer", "opencode")).toHaveProperty("unsupported");
   });
 });
 

@@ -764,6 +764,9 @@ const AWAY_FROM_HOME: Record<string, string | null> = {
   devin: "XDG_CONFIG_HOME",
   "grok-build": "GROK_HOME",
   autopilot: "XDG_CONFIG_HOME",
+  cursor: "CURSOR_CONFIG_DIR",
+  "copilot-cli": "COPILOT_HOME",
+  opencode: "XDG_CONFIG_HOME",
 };
 /** Harnesses this process would read out of the real home although SESSIONPIPE_CONFIG
  *  or SESSIONPIPE_STATE say "not this machine". Setting those is how a test or an agent

@@ -32,6 +32,9 @@ const watched = [
   path.join(under(real.XDG_CONFIG_HOME, ".config"), "devin", "config.json"),
   path.join(under(real.GROK_HOME, ".grok"), "hooks", "sessionpipe.json"),
   path.join(under(real.XDG_CONFIG_HOME, ".config"), "autopilot", "settings.json"),
+  path.join(under(real.CURSOR_CONFIG_DIR, ".cursor"), "hooks.json"),
+  path.join(under(real.COPILOT_HOME, ".copilot"), "hooks", "sessionpipe.json"),
+  path.join(under(real.OPENCODE_CONFIG_DIR, ".config", "opencode"), "plugins", "sessionpipe.js"),
 ];
 const stamp = (file: string): string => {
   const s = statSync(file, { throwIfNoEntry: false });
@@ -52,6 +55,11 @@ Object.assign(process.env, {
   CODEX_HOME: path.join(home, ".codex"),
   GEMINI_CLI_HOME: path.join(home, ".gemini"),
   GROK_HOME: path.join(home, ".grok"),
+  CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
+  CURSOR_DATA_DIR: path.join(home, ".cursor"),
+  COPILOT_HOME: path.join(home, ".copilot"),
+  OPENCODE_CONFIG_DIR: path.join(home, ".config", "opencode"),
+  OPENCODE_DATA: path.join(home, ".local", "share", "opencode"),
   SESSIONPIPE_CONFIG: path.join(home, ".config", "sessionpipe", "config.json"),
   SESSIONPIPE_STATE: path.join(home, ".local", "state", "sessionpipe"),
   SESSIONPIPE_DATA: path.join(home, ".local", "share", "sessionpipe"),

@@ -1,0 +1,37 @@
+{
+  "harness": "opencode",
+  "event": "permission.asked",
+  "note": "Not a live recording: payload derived from OpenCode plugin docs (opencode.ai/docs/build/plugins/server) and anomalyco/opencode @opencode/schema (session-event.ts, permission.ts, session-status-event.ts); a real recording replaces it",
+  "input": {
+    "argv": [
+      "opencode",
+      "permission.asked"
+    ],
+    "stdin": "{\"id\":\"evt_03\",\"type\":\"permission.asked\",\"created\":1796150402000,\"directory\":\"/Users/dev/projects/app\",\"data\":{\"id\":\"per_01\",\"sessionID\":\"ses-01JK4ABCD0001\",\"action\":\"bash\",\"resources\":[\"npm publish\"],\"message\":\"Allow running npm publish?\"}}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": [
+    {
+      "id": "*",
+      "time": "*",
+      "tier": "*",
+      "type": "attention.needed",
+      "harness": {
+        "name": "opencode",
+        "event": "permission.asked"
+      },
+      "session": {
+        "id": "ses-01JK4ABCD0001",
+        "cwd": "/Users/dev/projects/app",
+        "seq": "*"
+      },
+      "data": {
+        "attention_id": "per_01",
+        "kind": "permission",
+        "tool": "bash",
+        "message": "Allow running npm publish?"
+      }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "harness": "opencode",
+  "event": "session.created",
+  "note": "Not a live recording: payload derived from OpenCode plugin docs (opencode.ai/docs/build/plugins/server) and anomalyco/opencode @opencode/schema (session-event.ts, permission.ts, session-status-event.ts); a real recording replaces it",
+  "input": {
+    "argv": [
+      "opencode",
+      "session.created"
+    ],
+    "stdin": "{\"id\":\"evt_01\",\"type\":\"session.created\",\"created\":1796150400000,\"directory\":\"/Users/dev/projects/app\",\"data\":{\"sessionID\":\"ses-01JK4ABCD0001\",\"projectID\":\"prj_1\",\"location\":{\"directory\":\"/Users/dev/projects/app\"},\"slug\":\"fix-tests\",\"title\":\"Fix tests\",\"model\":{\"providerID\":\"anthropic\",\"id\":\"claude-sonnet-5-5\"},\"version\":\"2.0.0\"}}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": [
+    {
+      "id": "*",
+      "time": "*",
+      "tier": "*",
+      "type": "session.started",
+      "harness": {
+        "name": "opencode",
+        "event": "session.created"
+      },
+      "session": {
+        "id": "ses-01JK4ABCD0001",
+        "cwd": "/Users/dev/projects/app",
+        "model": "claude-sonnet-5-5",
+        "title": "Fix tests",
+        "title_source": "harness",
+        "seq": "*"
+      },
+      "data": {
+        "source": "startup"
+      }
+    }
+  ]
+}

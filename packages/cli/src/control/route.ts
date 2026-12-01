@@ -256,7 +256,13 @@ export function kindPath(
               ? { unsupported: "Grok Build has no permission answer channel" }
               : harness === "autopilot"
                 ? { unsupported: "Autopilot has no permission answer channel yet" }
-                : "permission";
+                : harness === "cursor"
+                  ? { unsupported: "Cursor has no permission answer channel yet" }
+                  : harness === "copilot-cli"
+                    ? { unsupported: "Copilot CLI has no permission answer channel yet" }
+                    : harness === "opencode"
+                      ? { unsupported: "OpenCode has no permission answer channel yet" }
+                      : "permission";
     case "cancel":
       return "cancel";
     case "start":

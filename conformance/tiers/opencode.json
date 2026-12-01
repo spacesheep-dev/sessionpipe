@@ -1,0 +1,2797 @@
+{
+  "recorded_from": "sessionpipe-core 0.19.1",
+  "cases": {
+    "message-updated-user.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "message.updated"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-v1"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "message.updated"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-v1",
+          "prompt_chars": 9
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "message.updated"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-v1",
+          "prompt_chars": 9
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "message.updated"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-v1",
+          "prompt_chars": 9
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "message.updated"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-v1"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "message.updated"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-v1",
+          "prompt_chars": 9
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "message.updated"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-v1",
+          "prompt_chars": 9
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "message.updated"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-v1",
+          "prompt_chars": 9
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "permission-asked.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "attention.needed",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.asked"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "kind": "permission"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "attention.needed",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.asked"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "kind": "permission",
+          "tool": "bash",
+          "message": "Allow running npm publish?"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "attention.needed",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.asked"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "kind": "permission",
+          "tool": "bash",
+          "message": "Allow running npm publish?"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "attention.needed",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.asked"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "kind": "permission",
+          "tool": "bash",
+          "message": "Allow running npm publish?"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "attention.needed",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.asked"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "kind": "permission"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "attention.needed",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.asked"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "kind": "permission",
+          "tool": "bash",
+          "message": "Allow running npm publish?"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "attention.needed",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.asked"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "kind": "permission",
+          "tool": "bash",
+          "message": "Allow running npm publish?"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "attention.needed",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.asked"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "kind": "permission",
+          "tool": "bash",
+          "message": "Allow running npm publish?"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "permission-replied.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "attention.cleared",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.replied"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "how": "answered"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "attention.cleared",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.replied"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "how": "answered"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "attention.cleared",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.replied"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "how": "answered"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "attention.cleared",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.replied"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "how": "answered"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "attention.cleared",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.replied"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "how": "answered"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "attention.cleared",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.replied"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "how": "answered"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "attention.cleared",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.replied"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "how": "answered"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "attention.cleared",
+        "harness": {
+          "name": "opencode",
+          "event": "permission.replied"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "per_01",
+          "how": "answered"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-compaction-started.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "context.compacted",
+        "harness": {
+          "name": "opencode",
+          "event": "session.compaction.started"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "context.compacted",
+        "harness": {
+          "name": "opencode",
+          "event": "session.compaction.started"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "context.compacted",
+        "harness": {
+          "name": "opencode",
+          "event": "session.compaction.started"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "context.compacted",
+        "harness": {
+          "name": "opencode",
+          "event": "session.compaction.started"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "context.compacted",
+        "harness": {
+          "name": "opencode",
+          "event": "session.compaction.started"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "context.compacted",
+        "harness": {
+          "name": "opencode",
+          "event": "session.compaction.started"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-created-fork.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "parent_id": "ses-parent-1"
+        },
+        "data": {
+          "source": "fork"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "parent_id": "ses-parent-1"
+        },
+        "data": {
+          "source": "fork"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "parent_id": "ses-parent-1"
+        },
+        "data": {
+          "source": "fork"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "parent_id": "ses-parent-1"
+        },
+        "data": {
+          "source": "fork"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "parent_id": "ses-parent-1"
+        },
+        "data": {
+          "source": "fork"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "parent_id": "ses-parent-1"
+        },
+        "data": {
+          "source": "fork"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "parent_id": "ses-parent-1"
+        },
+        "data": {
+          "source": "fork"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "parent_id": "ses-parent-1"
+        },
+        "data": {
+          "source": "fork"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-created.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-sonnet-5-5",
+          "title": "Fix tests",
+          "title_source": "harness"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-sonnet-5-5",
+          "title": "Fix tests",
+          "title_source": "harness"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-sonnet-5-5",
+          "title": "Fix tests",
+          "title_source": "harness"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-sonnet-5-5",
+          "title": "Fix tests",
+          "title_source": "harness"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-sonnet-5-5",
+          "title": "Fix tests",
+          "title_source": "harness"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-sonnet-5-5",
+          "title": "Fix tests",
+          "title_source": "harness"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-sonnet-5-5",
+          "title": "Fix tests",
+          "title_source": "harness"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.created"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-sonnet-5-5",
+          "title": "Fix tests",
+          "title_source": "harness"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-deleted.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.deleted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.deleted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.deleted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.deleted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.deleted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.deleted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.deleted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.deleted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-execution-failed.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.failed"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.failed"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "provider.rate-limit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.failed"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "provider.rate-limit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.failed"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "provider.rate-limit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.failed"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.failed"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "provider.rate-limit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.failed"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "provider.rate-limit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.failed"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "provider.rate-limit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-execution-interrupted.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.interrupted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.interrupted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.interrupted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.interrupted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.interrupted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.interrupted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.interrupted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.interrupted"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-execution-succeeded.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.succeeded"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.succeeded"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.succeeded"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.succeeded"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.succeeded"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.succeeded"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.succeeded"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "session.execution.succeeded"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-prompt.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.prompt"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-01"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.prompt"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-01",
+          "prompt_chars": 26
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.prompt"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-01",
+          "prompt_chars": 26
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.prompt"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-01",
+          "prompt_chars": 26
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.prompt"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-01"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.prompt"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-01",
+          "prompt_chars": 26
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.prompt"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-01",
+          "prompt_chars": 26
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.started",
+        "harness": {
+          "name": "opencode",
+          "event": "session.prompt"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "turn_id": "msg-01",
+          "prompt_chars": 26
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "tool-execute-after-error.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-02",
+          "ok": false,
+          "error": "Exit code 1"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-02",
+          "ok": false,
+          "error": "Exit code 1"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-02",
+          "ok": false,
+          "error": "Exit code 1",
+          "input": {
+            "command": "false"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-02",
+          "ok": false,
+          "error": "Exit code 1"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-02",
+          "ok": false,
+          "error": "Exit code 1"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-02",
+          "ok": false,
+          "error": "Exit code 1",
+          "input": {
+            "command": "false"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "tool-execute-after.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01",
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01",
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01",
+          "ok": true,
+          "input": {
+            "command": "npm test"
+          },
+          "output": "ok"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01",
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01",
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.after"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01",
+          "ok": true,
+          "input": {
+            "command": "npm test"
+          },
+          "output": "ok"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "tool-execute-before.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.started",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.before"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.started",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.before"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.started",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.before"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01",
+          "input": {
+            "command": "npm test"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.started",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.before"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.started",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.before"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.started",
+        "harness": {
+          "name": "opencode",
+          "event": "tool.execute.before"
+        },
+        "session": {
+          "id": "ses-01JK4ABCD0001",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "call_id": "call-01",
+          "input": {
+            "command": "npm test"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    }
+  }
+}

@@ -518,9 +518,14 @@ describe.runIf(process.platform !== "win32")("control: the Stop hook asks the da
       );
       // Autopilot running it (its imported Claude Code hooks, once switched on): it says so in `client`.
       await run(["claude-code", "Stop"], claude({ client: "autopilot" }));
+      // Cursor running it (imported ~/.claude/settings.json): it stamps `cursor_version` + `conversation_id`.
+      await run(
+        ["claude-code", "Stop"],
+        claude({ cursor_version: "2026.11.22", conversation_id: "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d" }),
+      );
       expect(d.asked).toEqual([]);
       expect(out).toEqual([]);
-      expect(jobs()).toHaveLength(7);
+      expect(jobs()).toHaveLength(8);
       // One of the two keys alone is not Grok's payload: the wait is asked.
       await run(["claude-code", "Stop"], claude({ hookEventName: "stop" }));
       expect(d.asked).toHaveLength(1);

@@ -589,3 +589,88 @@ export function readAntigravity(lines: string[], from: number): TranscriptRead {
   }
   return pairTurns(msgs, endOf(lines));
 }
+
+const USER_QUERY = /^<user_query>\s*([\s\S]*?)\s*<\/user_query>$/;
+
+/** Cursor agent transcript JSONL (`~/.cursor/projects/<slug>/agent-transcripts/<id>/<id>.jsonl`):
+ *  `{role:"user"|"assistant", message:{content:[{type:"text",text},…]}}`, optional leading
+ *  `{type:"metadata",…}` and terminal `{type:"turn_ended", status:"success"|"error"|"aborted"}`. */
+export function readCursor(lines: string[], from: number): TranscriptRead {
+  const msgs: Msg[] = [];
+  let ended = false;
+  let asked = false;
+  for (let i = from; i < lines.length; i++) {
+    const j = lines[i] ? parse(lines[i] as string) : null;
+    if (!j) continue;
+    if (j.type === "turn_ended") {
+      ended = true;
+      const cut = j.status === "aborted" ? "interrupt" : j.status === "error" ? "failed" : null;
+      if (cut && asked) msgs.push({ role: cut, text: "", at: 0, line: i });
+      asked = false;
+      continue;
+    }
+    if (j.role !== "user" && j.role !== "assistant") continue;
+    const c = (j.message as { content?: unknown } | undefined)?.content;
+    const raw = textParts(c, ["text"]).trim();
+    if (!raw) continue;
+    const at = Date.parse(String(j.timestamp ?? "")) || Date.now();
+    if (j.role === "user") {
+      const unwrapped = (USER_QUERY.exec(raw)?.[1] ?? raw).trim();
+      const text = deliveredWords(unwrapped).text;
+      if (!text || isInjected(text)) continue;
+      msgs.push({ role: "user", text, at, line: i });
+      ended = false;
+      asked = true;
+    } else {
+      msgs.push({ role: "assistant", text: raw, at, line: i });
+      ended = false;
+    }
+  }
+  const out = pairTurns(msgs, endOf(lines));
+  if (ended) out.ended = true;
+  return out;
+}
+
+/** GitHub Copilot CLI session log (`~/.copilot/session-state/<id>/events.jsonl` or legacy
+ *  `<id>.jsonl`): `{id, timestamp, type, data}` envelopes with `user.message`,
+ *  `assistant.message`, `session.task_complete` and `session.abort`. */
+export function readCopilot(lines: string[], from: number): TranscriptRead {
+  const msgs: Msg[] = [];
+  let ended = false;
+  let asked = false;
+  for (let i = from; i < lines.length; i++) {
+    const j = lines[i] ? parse(lines[i] as string) : null;
+    if (!j) continue;
+    const type = j.type;
+    if (type === "session.task_complete") {
+      ended = true;
+      asked = false;
+      continue;
+    }
+    if (type === "session.abort") {
+      ended = true;
+      if (asked) msgs.push({ role: "interrupt", text: "", at: 0, line: i });
+      asked = false;
+      continue;
+    }
+    if (type !== "user.message" && type !== "assistant.message") continue;
+    const data = j.data && typeof j.data === "object" ? (j.data as { content?: unknown; text?: unknown }) : undefined;
+    const raw = data ? (data.content ?? data.text) : undefined;
+    const text = (typeof raw === "string" ? raw : textParts(raw, ["text"])).trim();
+    if (!text) continue;
+    const at = Date.parse(String(j.timestamp ?? "")) || Date.now();
+    if (type === "user.message") {
+      const said = deliveredWords(text).text;
+      if (!said || isInjected(said)) continue;
+      msgs.push({ role: "user", text: said, at, line: i });
+      ended = false;
+      asked = true;
+    } else {
+      msgs.push({ role: "assistant", text, at, line: i });
+      ended = false;
+    }
+  }
+  const out = pairTurns(msgs, endOf(lines));
+  if (ended) out.ended = true;
+  return out;
+}

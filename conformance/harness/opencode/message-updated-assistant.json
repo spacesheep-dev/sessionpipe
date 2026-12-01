@@ -1,0 +1,15 @@
+{
+  "harness": "opencode",
+  "event": "message.updated",
+  "note": "Not a live recording: payload derived from OpenCode plugin docs (opencode.ai/docs/build/plugins/server) and anomalyco/opencode @opencode/schema (session-event.ts, permission.ts, session-status-event.ts); a real recording replaces it",
+  "input": {
+    "argv": [
+      "opencode",
+      "message.updated"
+    ],
+    "stdin": "{\"type\":\"message.updated\",\"directory\":\"/Users/dev/projects/app\",\"properties\":{\"sessionID\":\"ses-01JK4ABCD0001\",\"messageID\":\"msg-v1a\",\"message\":{\"id\":\"msg-v1a\",\"role\":\"assistant\",\"content\":\"Done\"}}}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": []
+}

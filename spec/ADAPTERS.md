@@ -233,11 +233,34 @@ pending a real payload: `PreCompact` (a `/compact` in the interactive UI) *(reco
 
 ## Cursor (`cursor`) — M7
 
-`~/.cursor/hooks.json` `{"version":1,"hooks":{…}}`. `sessionStart` · `beforeSubmitPrompt` → `turn.started` · `preToolUse`/`postToolUse`/`postToolUseFailure` · `afterFileEdit` → `files.changed` · `subagent*` · `preCompact` · `stop` → `turn.ended` · `sessionEnd`. Ids: `conversation_id`, `generation_id`, `workspace_roots[]`, `transcript_path \| null`. Observer hooks print nothing (invalid JSON blocks permission hooks); `stop` may return `followup_message` (control prompt). *(recording pending)*
+| | |
+|---|---|
+| Config | `~/.cursor/hooks.json` (`$CURSOR_CONFIG_DIR/hooks.json` when set), with required top-level `"version": 1` and a flat array of `{command, timeout}` per event (timeouts in **seconds**). Cursor validates every event key against its hook step list, so only documented agent lifecycle events are written. |
+| Mapping | `sessionStart` → `session.started` (`startup`) · `beforeSubmitPrompt` → `turn.started` (`turn_id` ← `generation_id`, `prompt_chars`) · `preToolUse` → `tool.started` · `postToolUse` → `tool.ended` (`ok: true`, `ms` ← `duration`, `output` ← `tool_output`) · `postToolUseFailure` → `tool.ended` (`ok: false`, `ms` ← `duration`, `error` ← `error_message` / `failure_type`) · `afterFileEdit` → `files.changed` (`paths` ← `[file_path]`) · `subagentStart` / `subagentStop` → `subagent.*` (`agent_id` ← `subagent_id` / `tool_call_id`, `agent_type` ← `subagent_type`) · `preCompact` → `context.compacted` (`trigger`) · `stop` → `turn.ended` (`completed` → `stop`, `aborted` → `interrupt`, `error` → `error`) · `sessionEnd` → `session.ended` (`completed`/`user_close`/`window_close` → `exit`, others → `other`). |
+| Ids in stdin | `conversation_id`, `session_id`, `generation_id`, `model`, `model_id`, `model_params` (`{id: "effort", value}` → `session.effort`), `hook_event_name`, `cursor_version`, `workspace_roots[]`, `cwd`, `transcript_path \| null`, `tool_name`, `tool_input`, `tool_output`, `tool_use_id`, `duration`, `error_message`, `failure_type`, `file_path`, `subagent_id`, `subagent_type`, `tool_call_id`, `prompt`, `status`, `trigger`, `reason`. |
+| Env | `CURSOR_CONFIG_DIR`, `CURSOR_DATA_DIR`, `CURSOR_PROJECT_DIR`, `CURSOR_TRANSCRIPT_PATH`. |
+| stdout | **Nothing**, for every event. Exit 0 with empty stdout is fail-open on every hook (default `failClosed: false`), while invalid JSON blocks permission hooks (`preToolUse`, `subagentStart`). |
+| Transcript (tier 2) | `transcript_path` (`~/.cursor/projects/<workspace-slug>/agent-transcripts/<conversation_id>/<conversation_id>.jsonl`): `{role: "user" \| "assistant", message: {content}}` lines, optional `{type: "metadata"}` header and `{type: "turn_ended", status}` footer; `<user_query>` wrappers stripped. |
+| Facts & Backfill | Version ← `cursor_version`. Title ← first user message (`first-ask`, 80 chars) and times from the transcript file's timestamps. Backfill scans `<dataDir>/projects/*/agent-transcripts/*/*.jsonl`, newest 500. |
+| Quirks | Cursor also imports `~/.claude/settings.json` hooks by default and invokes them with `cursor_version`, `conversation_id`, `workspace_roots`, `session_id` and `transcript_path`: sessionpipe's `claude-code` entry tells Cursor payloads by `cursor_version` + `conversation_id` (`isCursorPayload`) and stays out. |
+| Control | Through ACP: `cursor-agent acp` (*Agents driven through ACP*, below). `permission.answer` is refused (`unsupported`). |
+
+Fixtures: derived from the official Cursor Hooks Reference and `cursor-agent` `2026.11.22-e9042b2` *(live recording pending: local CLI is not signed in)*.
 
 ## Copilot CLI (`copilot-cli`) — M7
 
-`~/.copilot/hooks/sessionpipe.json` `{"version":1,"hooks":{…}}`. `sessionStart` · `userPromptSubmitted` · `preToolUse`/`postToolUse`/`postToolUseFailure` · `permissionRequest`, `notification` → `attention` · `agentStop` → `turn.ended` · `subagent*` · `preCompact` · `sessionEnd`. camelCase payload: `sessionId`, `timestamp`, `cwd`, `transcriptPath` on `agentStop`/`preCompact`. Timeouts fail open; `type: "http"` exists. *(recording pending)*
+| | |
+|---|---|
+| Config | A hooks file of sessionpipe's own: `~/.copilot/hooks/sessionpipe.json` (`$COPILOT_HOME/hooks/sessionpipe.json` when set), with top-level `"version": 1` and flat `{type: "command", command, timeoutSec: 5}` entries (timeouts in **seconds**). Copilot CLI merges every `*.json` in that folder, so no other tool's file is touched. `notification` carries `matcher: "permission_prompt\|elicitation_dialog\|agent_idle"`. Setting `"disableAllHooks": true` in that file is reported as **`inactive`** by `status`. |
+| Mapping | `sessionStart` → `session.started` (`startup` / `new` → `startup`, `resume` → `resume`) · `userPromptSubmitted` → `turn.started` (`prompt_chars`) · `preToolUse` → `tool.started` · `postToolUse` → `tool.ended` (`ok` ← `toolResult.resultType !== "failure"`, `output` ← `toolResult.textResultForLlm`) · `postToolUseFailure` → `tool.ended` (`ok: false`, `error`) · `permissionRequest` → `attention.needed` permission (`attention_id` hashed from session, tool and args) · `notification` (`permission_prompt` → permission, `elicitation_dialog` → elicitation, `agent_idle` → idle; others ignored) → `attention.needed` · `agentStop` → `turn.ended` stop · `subagentStart` / `subagentStop` → `subagent.*` (`agent_id` ← `agentId` / `agentName`, `agent_type` ← `agentType` / `agentName`) · `preCompact` → `context.compacted` (`trigger`) · `errorOccurred` (only when `recoverable: false`) → `turn.ended` error (`error` ← `error.name` / `errorContext`) · `sessionEnd` → `session.ended` (`complete` / `user_exit` → `exit`, `clear` → `clear`, others → `other`). |
+| Ids in stdin | camelCase (`sessionId`, `timestamp`, `cwd`, `toolName`, `toolArgs`, `toolResult`, `transcriptPath`, `agentId`, `agentType`, `agentName`, `error`, `errorContext`, `recoverable`, `notification_type`, `message`, `trigger`, `source`, `reason`); VS Code / snake_case twins are also accepted. |
+| Env | `COPILOT_HOME` (where `hooks/` and `session-state/` live). |
+| stdout | **Nothing**, for every event. Exit 0 with empty stdout falls through to default handling on every hook, including `preToolUse` and `permissionRequest`. |
+| Transcript (tier 2) | `transcriptPath` (`~/.copilot/session-state/<sessionId>/events.jsonl`, or legacy `<sessionId>.jsonl`): `{id, timestamp, type, data}` envelopes (`user.message`, `assistant.message`, `session.task_complete`, `session.abort`). |
+| Facts & Backfill | From `events.jsonl`: `cwd` and `model` from `session.start` / latest `session.model_change`, `title` from the first `user.message` (`first-ask`, 80 chars), `started_at` / `last_at` from line timestamps. Backfill scans `$COPILOT_HOME/session-state/` (both `<id>/events.jsonl` and legacy `<id>.jsonl`), newest 500. |
+| Control | Through ACP: `copilot --acp` (*Agents driven through ACP*, below). `permission.answer` is refused (`unsupported`). |
+
+Fixtures: derived from the official GitHub Copilot hooks reference (`docs.github.com/en/copilot/reference/hooks-reference`) *(live recording pending: Copilot CLI is not installed on the recording machine)*.
 
 ## Droid (`droid`) — M7
 
@@ -249,7 +272,17 @@ pending a real payload: `PreCompact` (a `/compact` in the interactive UI) *(reco
 
 ## OpenCode (`opencode`) — M7
 
-No shell hook: a plugin file `~/.config/opencode/plugins/sessionpipe.ts` POSTs bus events to the local worker over a Unix socket / named pipe. `session.created` → `session.started` · `message.updated` (user) → `turn.started` · `tool.execute.before/after` · `permission.asked` → `attention` · `session.idle` → `turn.ended` · `session.deleted` → `session.ended`. Ids: `sessionID`, `directory`. Immediate `prompt` and `cancel` exist through the server API (M6). *(recording pending)*
+| | |
+|---|---|
+| Config | No shell-hook JSON: `sessionpipe install` writes a self-contained ESM plugin module to `~/.config/opencode/plugins/sessionpipe.js` (`$OPENCODE_CONFIG_DIR` or `$XDG_CONFIG_HOME/opencode/plugins/` when set). OpenCode auto-discovers `.js` and `.ts` files in that directory. Because `@opencode/plugin`'s `Plugin.define` is the identity function, the plugin needs zero external dependencies and exports both OpenCode V2 (`id: "sessionpipe"`, `setup(ctx)`) and V1 (`server(ctx)`) entrypoints from one file, forwarding each event to `hook.js opencode <event>` over stdin. A file at that path without sessionpipe's header marker is never overwritten or removed. |
+| Mapping | `session.created` → `session.started` (`parentID` → `fork`, else `startup`) · `session.prompt` (V2) / `message.updated` with `role: "user"` (V1) → `turn.started` (`turn_id`, `prompt_chars`) · `tool.execute.before` / `tool.execute.after` → `tool.*` (`status: "error"` or `error` → `!ok`) · `permission.asked` → `attention.needed` permission · `permission.replied` → `attention.cleared` (`reject` → `cancelled`, else `answered`) · `session.execution.succeeded` (V2) / `session.idle` (V1) → `turn.ended` stop · `session.execution.interrupted` → `turn.ended` interrupt · `session.execution.failed` (V2) / `session.error` (V1) → `turn.ended` error · `session.compaction.started` (V2) / `session.compacted` (V1) → `context.compacted` · `session.deleted` → `session.ended` exit. |
+| Ids in stdin | V2 event envelopes (`{type, data: {sessionID, ...}, directory}`), V1 bus envelopes (`{type, properties: {...}, directory}`), and flat hook payloads (`sessionID`, `messageID`, `callID`, `tool`, `input`, `output`, `error`, `id`, `requestID`, `reply`, `action`, `parentID`, `title`, `model`, `version`). |
+| Env | `OPENCODE_CONFIG_DIR`, `OPENCODE_DATA`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `LOCALAPPDATA`. |
+| Transcript (tier 2) | One SQLite database for every session: `~/.local/share/opencode/opencode.db` (`$OPENCODE_DATA` / `$XDG_DATA_HOME/opencode/opencode.db`; `%LOCALAPPDATA%\opencode\opencode.db` on Windows), read **read-only** through `readers/sqlite.ts`, addressed as `<database>#<sessionID>`. Reads `session_message` (`type: "user" \| "assistant"`, ordered by monotonic `seq` cursor) joined with `session_part` (`type: "text"`). |
+| Facts & Backfill | Reads `session_v2` (`directory`, `title`, `parent_id`, `version`, `model`, `time_created`, `time_updated`). Backfill queries unarchived `session_v2` rows active since the cutoff, newest 500. |
+| Control | Through ACP: `opencode acp` (*Agents driven through ACP*, below). `permission.answer` is refused (`unsupported`). |
+
+Fixtures: derived from the official OpenCode plugin docs (`opencode.ai/docs/plugins`, `opencode.ai/docs/build/plugins/server`) and `anomalyco/opencode` `@opencode/schema` (`session-event.ts`, `permission.ts`, `session-status-event.ts`) *(live recording pending: OpenCode is not installed on the recording machine)*.
 
 ## Agents driven through ACP (control only)
 

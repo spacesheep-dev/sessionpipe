@@ -72,7 +72,8 @@ describe("the launcher comes with every harness's reading (PROTOCOL.md §3)", ()
         env: { ...fx.input.env, SESSIONPIPE_LAUNCHED_BY: launcher },
         cwd: fx.input.cwd ?? "/",
       });
-      expect(r?.session.launched_by, path.relative(root, f)).toBe(launcher);
+      // A subagent (parent_id set) takes its lineage from its parent, never launched_by (PROTOCOL.md §3).
+      expect(r?.session.launched_by, path.relative(root, f)).toBe(r?.session.parent_id ? undefined : launcher);
       checked++;
     }
     expect(checked).toBeGreaterThan(0);
