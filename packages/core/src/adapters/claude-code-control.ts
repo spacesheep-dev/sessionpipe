@@ -651,6 +651,7 @@ const realOf = (p: string): string => {
   try {
     return realpathSync(p);
   } catch {
+    /* v8 ignore next -- the file was just read; gone since, keep its path */
     return p;
   }
 };
@@ -658,6 +659,7 @@ const linkedFolder = (dir: string, name: string): boolean => {
   try {
     return lstatSync(path.join(dir, name)).isSymbolicLink();
   } catch {
+    /* v8 ignore next -- the folder was just read through; gone since, treat as unlinked */
     return false;
   }
 };
@@ -834,7 +836,7 @@ export function liveRecords(session: string, dirs: string | readonly string[], p
       if (seen === undefined) {
         at.set(real, out.length);
         out.push(row);
-      } else if (prefer !== undefined && dir === prefer) out[seen] = row;
+      } else if (prefer !== undefined && path.resolve(dir) === path.resolve(prefer)) out[seen] = row;
     }
   }
   return out;
