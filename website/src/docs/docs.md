@@ -98,6 +98,18 @@ stays where it is, and the command says which.
 
 ### Watch and check
 
+{{usage top}}
+
+A zero-account, local live terminal dashboard of every coding-agent session on this computer across
+Claude Code, Codex, Gemini CLI, Antigravity, Devin, Grok Build and Autopilot. Shows running, idle,
+ended and highlighted permission-waiting sessions, project folder, model, elapsed time, tool
+activity, token and cost counters when present, and a live event ticker or expandable session detail
+view. Navigate with `↑`/`↓` or `j`/`k`, `Enter` or `d` to toggle detail, `f` or `Tab` to filter by
+harness, `s` to change sort order, `a` to hide or show ended sessions, `?` for shortcuts, and `q` to
+quit. Reads directly from the local outbox, live harness registries and (when running) the local
+control daemon, with no sink or server required. `--once` prints one snapshot and exits (the default
+when stdout is not a TTY); `--json` prints the structured snapshot.
+
 {{usage tail}}
 
 Follows the local outbox, one event per line, filtered to a tier (1 unless you say): exactly
