@@ -22,6 +22,7 @@ export const GROUPS: readonly { title: string; rows: readonly (readonly [string,
   {
     title: "Check",
     rows: [
+      ["top", "Live dashboard of coding agents on this computer"],
       ["doctor", "Is this computer fine, and what to fix"],
       ["status", "The same in a few lines"],
       ["tail", "Watch events as they happen, on this computer"],
@@ -75,7 +76,7 @@ export const GROUPS: readonly { title: string; rows: readonly (readonly [string,
     title: "Everywhere",
     rows: [
       ["-h, --help", "A command's usage, without running it"],
-      ["--json", "For a program: status, doctor, pool, tail, ask"],
+      ["--json", "JSON output: top, status, doctor, pool, tail, ask"],
       ["--no-color", "No colour; NO_COLOR and FORCE_COLOR work too"],
       ["--version", "The installed version"],
     ],

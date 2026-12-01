@@ -144,6 +144,7 @@ import {
   tint,
   type Ui,
 } from "./style.js";
+import { processTopRuntime, topMain } from "./top/run.js";
 import {
   execCapture,
   globalPrefix,
@@ -179,6 +180,7 @@ let say: (s?: string) => void = print;
 let state = "";
 /** How this run's output looks: a terminal's colour and width, or a pipe's whole lines. */
 let ui: Ui = PLAIN;
+let ioColumns: number | undefined;
 const flag = (name: string): string | undefined => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
@@ -239,6 +241,7 @@ export async function main(argv: string[], io: Io = processIo()): Promise<void> 
   typed = argv;
   args = argv.filter((a) => a !== "--no-color");
   ui = makeUi({ isTTY: io.tty, columns: io.columns, noColor });
+  ioColumns = io.columns;
   const people = forPeople(args, ui.tty);
   if (!people) ui = PLAIN;
   // The one way a line reaches a person: whatever a command put in it, nothing a
@@ -343,6 +346,12 @@ async function command(cmd: string): Promise<void> {
       return status();
     case "doctor":
       return await doctor();
+    case "top":
+      return topMain(
+        args,
+        ui,
+        processTopRuntime({ state, version: VERSION, say, out, tty: ui.tty, columns: ioColumns }),
+      );
     case "tail":
       return tail();
     case "backfill":
