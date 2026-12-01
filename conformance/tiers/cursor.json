@@ -1,0 +1,2644 @@
+{
+  "recorded_from": "sessionpipe-core 0.19.1",
+  "cases": {
+    "after-file-edit.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "files.changed",
+        "harness": {
+          "name": "cursor",
+          "event": "afterFileEdit"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "paths": [
+            "/Users/dev/projects/app/src/index.ts"
+          ]
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "files.changed",
+        "harness": {
+          "name": "cursor",
+          "event": "afterFileEdit"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "paths": [
+            "/Users/dev/projects/app/src/index.ts"
+          ]
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "files.changed",
+        "harness": {
+          "name": "cursor",
+          "event": "afterFileEdit"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "paths": [
+            "/Users/dev/projects/app/src/index.ts"
+          ]
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "files.changed",
+        "harness": {
+          "name": "cursor",
+          "event": "afterFileEdit"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "paths": [
+            "/Users/dev/projects/app/src/index.ts"
+          ]
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "files.changed",
+        "harness": {
+          "name": "cursor",
+          "event": "afterFileEdit"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "paths": [
+            "/Users/dev/projects/app/src/index.ts"
+          ]
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "files.changed",
+        "harness": {
+          "name": "cursor",
+          "event": "afterFileEdit"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "paths": [
+            "/Users/dev/projects/app/src/index.ts"
+          ]
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "before-submit-prompt.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.started",
+        "harness": {
+          "name": "cursor",
+          "event": "beforeSubmitPrompt"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.started",
+        "harness": {
+          "name": "cursor",
+          "event": "beforeSubmitPrompt"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "prompt_chars": 25
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.started",
+        "harness": {
+          "name": "cursor",
+          "event": "beforeSubmitPrompt"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "prompt_chars": 25
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.started",
+        "harness": {
+          "name": "cursor",
+          "event": "beforeSubmitPrompt"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "prompt_chars": 25
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.started",
+        "harness": {
+          "name": "cursor",
+          "event": "beforeSubmitPrompt"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.started",
+        "harness": {
+          "name": "cursor",
+          "event": "beforeSubmitPrompt"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "prompt_chars": 25
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.started",
+        "harness": {
+          "name": "cursor",
+          "event": "beforeSubmitPrompt"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "prompt_chars": 25
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.started",
+        "harness": {
+          "name": "cursor",
+          "event": "beforeSubmitPrompt"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "prompt_chars": 25
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "post-tool-use-failure.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_02cursor",
+          "turn_id": "gen-20261201-001",
+          "ms": 30000,
+          "ok": false,
+          "error": "Command timed out after 30s"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_02cursor",
+          "turn_id": "gen-20261201-001",
+          "ms": 30000,
+          "ok": false,
+          "error": "Command timed out after 30s"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_02cursor",
+          "turn_id": "gen-20261201-001",
+          "ms": 30000,
+          "ok": false,
+          "error": "Command timed out after 30s",
+          "input": {
+            "command": "npm test"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_02cursor",
+          "turn_id": "gen-[phone]",
+          "ms": 30000,
+          "ok": false,
+          "error": "Command timed out after 30s"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_02cursor",
+          "turn_id": "gen-[phone]",
+          "ms": 30000,
+          "ok": false,
+          "error": "Command timed out after 30s"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_02cursor",
+          "turn_id": "gen-[phone]",
+          "ms": 30000,
+          "ok": false,
+          "error": "Command timed out after 30s",
+          "input": {
+            "command": "npm test"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "post-tool-use.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-20261201-001",
+          "ms": 412,
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-20261201-001",
+          "ms": 412,
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-20261201-001",
+          "ms": 412,
+          "ok": true,
+          "input": {
+            "command": "npm test"
+          },
+          "output": "{\"exitCode\":0,\"stdout\":\"ok\"}"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-[phone]",
+          "ms": 412,
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-[phone]",
+          "ms": 412,
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-[phone]",
+          "ms": 412,
+          "ok": true,
+          "input": {
+            "command": "npm test"
+          },
+          "output": "{\"exitCode\":0,\"stdout\":\"ok\"}"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "pre-compact.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "context.compacted",
+        "harness": {
+          "name": "cursor",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "context.compacted",
+        "harness": {
+          "name": "cursor",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "context.compacted",
+        "harness": {
+          "name": "cursor",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "context.compacted",
+        "harness": {
+          "name": "cursor",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "context.compacted",
+        "harness": {
+          "name": "cursor",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "context.compacted",
+        "harness": {
+          "name": "cursor",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "pre-tool-use.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.started",
+        "harness": {
+          "name": "cursor",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-20261201-001"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.started",
+        "harness": {
+          "name": "cursor",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-20261201-001"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.started",
+        "harness": {
+          "name": "cursor",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-20261201-001",
+          "input": {
+            "command": "npm test",
+            "working_directory": "/Users/dev/projects/app"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.started",
+        "harness": {
+          "name": "cursor",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-[phone]"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.started",
+        "harness": {
+          "name": "cursor",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-[phone]"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.started",
+        "harness": {
+          "name": "cursor",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "tool": "Shell",
+          "call_id": "toolu_01cursor",
+          "turn_id": "gen-[phone]",
+          "input": {
+            "command": "npm test",
+            "working_directory": "/Users/dev/projects/app"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-end.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-start.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "cursor",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "stop-aborted.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "interrupt"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "stop-error.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "stop.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-20261201-001",
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "stop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "turn_id": "gen-[phone]",
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "subagent-start.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "subagent.started",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "subagent.started",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "subagent.started",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "subagent.started",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "subagent.started",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "subagent.started",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "subagent-stop.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "cursor",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app",
+          "model": "claude-opus-4-7",
+          "effort": "high"
+        },
+        "data": {
+          "agent_id": "sub-01",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    }
+  }
+}

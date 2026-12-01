@@ -1,0 +1,37 @@
+{
+  "harness": "cursor",
+  "event": "stop",
+  "note": "Not a live recording: payload derived from Cursor Hooks Reference (cursor.com/docs/hooks) and cursor-agent 2026.11.22-e9042b2 executeHookForStep; a real recording replaces it",
+  "input": {
+    "argv": [
+      "cursor",
+      "stop"
+    ],
+    "stdin": "{\"conversation_id\":\"c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d\",\"session_id\":\"c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d\",\"generation_id\":\"gen-20261201-001\",\"model\":\"claude-opus-4-7-thinking-high\",\"model_id\":\"claude-opus-4-7\",\"model_params\":[{\"id\":\"thinking\",\"value\":\"true\"},{\"id\":\"effort\",\"value\":\"high\"}],\"hook_event_name\":\"stop\",\"cursor_version\":\"2026.11.22-e9042b2\",\"workspace_roots\":[\"/Users/dev/projects/app\"],\"user_email\":null,\"transcript_path\":\"/Users/dev/.cursor/projects/Users-dev-projects-app/agent-transcripts/c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d/c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d.jsonl\",\"status\":\"completed\",\"loop_count\":0}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": [
+    {
+      "id": "*",
+      "time": "*",
+      "tier": "*",
+      "type": "turn.ended",
+      "harness": {
+        "name": "cursor",
+        "event": "stop"
+      },
+      "session": {
+        "id": "c7d4e2a1-8f30-4b9c-9a12-5e6f7a8b9c0d",
+        "cwd": "/Users/dev/projects/app",
+        "model": "claude-opus-4-7",
+        "effort": "high",
+        "seq": "*"
+      },
+      "data": {
+        "turn_id": "gen-20261201-001",
+        "reason": "stop"
+      }
+    }
+  ]
+}

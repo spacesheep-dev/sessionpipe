@@ -31,6 +31,7 @@ import {
   uninstallClaudeShaped,
   writeBack,
 } from "./claude-shaped.js";
+import { isCursorPayload } from "./cursor.js";
 import { isGrokPayload } from "./grok-build.js";
 import type {
   Adapter,
@@ -532,9 +533,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  *  Grok Build's has both — it writes Claude Code's keys for the hooks it imports — so it
  *  is told by its own keys instead (`isGrokPayload`). So is Autopilot's, which carries Claude
  *  Code's keys and a transcript path too, and imports Claude Code's hooks (switched off until
- *  the person turns them on): it names itself in `client` (`isAutopilotPayload`). */
+ *  the person turns them on): it names itself in `client` (`isAutopilotPayload`). Cursor
+ *  imports `~/.claude/settings.json` hooks too and stamps every payload with
+ *  `cursor_version` and `conversation_id` (`isCursorPayload`). */
 export function notClaudeCode(id: string, s: Record<string, unknown>): boolean {
-  return (typeof s.transcript_path !== "string" && !UUID.test(id)) || isGrokPayload(s) || isAutopilotPayload(s);
+  return (
+    (typeof s.transcript_path !== "string" && !UUID.test(id)) ||
+    isGrokPayload(s) ||
+    isAutopilotPayload(s) ||
+    isCursorPayload(s)
+  );
 }
 function pickSource(v: unknown): string {
   return typeof v === "string" && ["startup", "resume", "clear", "compact", "fork"].includes(v) ? v : "unknown";

@@ -1,0 +1,35 @@
+{
+  "harness": "opencode",
+  "event": "session.prompt",
+  "note": "Not a live recording: payload derived from OpenCode plugin docs (opencode.ai/docs/build/plugins/server) and anomalyco/opencode @opencode/schema (session-event.ts, permission.ts, session-status-event.ts); a real recording replaces it",
+  "input": {
+    "argv": [
+      "opencode",
+      "session.prompt"
+    ],
+    "stdin": "{\"sessionID\":\"ses-01JK4ABCD0001\",\"messageID\":\"msg-01\",\"prompt\":\"Refactor the parser module\",\"directory\":\"/Users/dev/projects/app\"}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": [
+    {
+      "id": "*",
+      "time": "*",
+      "tier": "*",
+      "type": "turn.started",
+      "harness": {
+        "name": "opencode",
+        "event": "session.prompt"
+      },
+      "session": {
+        "id": "ses-01JK4ABCD0001",
+        "cwd": "/Users/dev/projects/app",
+        "seq": "*"
+      },
+      "data": {
+        "turn_id": "msg-01",
+        "prompt_chars": 26
+      }
+    }
+  ]
+}

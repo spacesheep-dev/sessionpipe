@@ -110,7 +110,8 @@ export async function hookMain(argv: string[], env: NodeJS.ProcessEnv, io: HookI
     }
     // Tool events are the bulk of what a harness fires. When no sink takes tier ≥ 1
     // they are only a "still working" signal: one heartbeat a minute per session.
-    const TOOL = /^(PreToolUse|PostToolUse|PostToolUseFailure|BeforeTool|AfterTool|PostInvocation)$/;
+    const TOOL =
+      /^(PreToolUse|PostToolUse|PostToolUseFailure|BeforeTool|AfterTool|PostInvocation|preToolUse|postToolUse|postToolUseFailure|afterFileEdit|tool\.execute\.(?:before|after))$/;
     if (TOOL.test(event) && !anySinkAbove(0)) {
       const id = sessionIdOf(stdin);
       if (!id || !beatDue(id)) return finish(false);
@@ -149,12 +150,23 @@ export async function hookMain(argv: string[], env: NodeJS.ProcessEnv, io: HookI
         "CLAUDE_CONFIG_DIR",
         "CLAUDE_PROJECT_DIR",
         "CODEX_HOME",
+        // Where Copilot CLI keeps its hooks and session state.
+        "COPILOT_HOME",
+        // Where Cursor keeps its config, transcripts and workspace root.
+        "CURSOR_CONFIG_DIR",
+        "CURSOR_DATA_DIR",
+        "CURSOR_PROJECT_DIR",
+        "CURSOR_TRANSCRIPT_PATH",
         // Devin's payload names no folder at all; this is the only thing that does.
         "DEVIN_PROJECT_DIR",
         "GEMINI_CLI_HOME",
         // Where Grok Build keeps its hooks and its sessions; the folder when a payload names none.
         "GROK_HOME",
         "GROK_WORKSPACE_ROOT",
+        // Where OpenCode keeps its plugins and SQLite session store.
+        "LOCALAPPDATA",
+        "OPENCODE_CONFIG_DIR",
+        "OPENCODE_DATA",
         // The session the control daemon ran this one for (PROTOCOL.md §3 delegated_by).
         "SESSIONPIPE_ASKED_BY",
         "SESSIONPIPE_CONTROL_JOB",
@@ -262,6 +274,8 @@ export async function hookMain(argv: string[], env: NodeJS.ProcessEnv, io: HookI
     if (typeof s.hookEventName === "string" && typeof s.workspaceRoot === "string") return null;
     // Autopilot's payload has both too, and names itself in `client` (core's isAutopilotPayload).
     if (s.client === "autopilot") return null;
+    // Cursor imports ~/.claude/settings.json hooks and stamps `cursor_version` + `conversation_id` (core's isCursorPayload).
+    if (typeof s.cursor_version === "string" && typeof s.conversation_id === "string") return null;
     const session = `claude-code:${id}`;
     // The session's own permission mode, in its own words. Every Claude Code hook
     // payload carries it, and it is the only place a mode the person chose at the
@@ -348,7 +362,7 @@ export async function hookMain(argv: string[], env: NodeJS.ProcessEnv, io: HookI
     }
   }
   function sessionIdOf(stdin: string): string {
-    const m = /"(?:session_id|sessionId|conversationId)"\s*:\s*"([^"]{1,128})"/.exec(stdin);
+    const m = /"(?:session_id|sessionId|sessionID|conversationId|conversation_id)"\s*:\s*"([^"]{1,128})"/.exec(stdin);
     return m?.[1] ?? "";
   }
   /** The status line's `rate_limits` as one short line (`5h 23% · week 41%`), and as

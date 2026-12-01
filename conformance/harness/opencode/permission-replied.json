@@ -1,0 +1,35 @@
+{
+  "harness": "opencode",
+  "event": "permission.replied",
+  "note": "Not a live recording: payload derived from OpenCode plugin docs (opencode.ai/docs/build/plugins/server) and anomalyco/opencode @opencode/schema (session-event.ts, permission.ts, session-status-event.ts); a real recording replaces it",
+  "input": {
+    "argv": [
+      "opencode",
+      "permission.replied"
+    ],
+    "stdin": "{\"id\":\"evt_04\",\"type\":\"permission.replied\",\"created\":1796150403000,\"directory\":\"/Users/dev/projects/app\",\"data\":{\"sessionID\":\"ses-01JK4ABCD0001\",\"requestID\":\"per_01\",\"reply\":\"once\"}}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": [
+    {
+      "id": "*",
+      "time": "*",
+      "tier": "*",
+      "type": "attention.cleared",
+      "harness": {
+        "name": "opencode",
+        "event": "permission.replied"
+      },
+      "session": {
+        "id": "ses-01JK4ABCD0001",
+        "cwd": "/Users/dev/projects/app",
+        "seq": "*"
+      },
+      "data": {
+        "attention_id": "per_01",
+        "how": "answered"
+      }
+    }
+  ]
+}

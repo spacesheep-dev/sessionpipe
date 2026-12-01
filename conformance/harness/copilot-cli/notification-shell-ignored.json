@@ -1,0 +1,15 @@
+{
+  "harness": "copilot-cli",
+  "event": "notification",
+  "note": "Not a live recording: payload derived from GitHub Copilot hooks reference (docs.github.com/en/copilot/reference/hooks-reference); a real recording replaces it",
+  "input": {
+    "argv": [
+      "copilot-cli",
+      "notification"
+    ],
+    "stdin": "{\"sessionId\":\"9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e\",\"timestamp\":1796150400000,\"cwd\":\"/Users/dev/projects/app\",\"hook_event_name\":\"Notification\",\"notification_type\":\"shell_completed\",\"message\":\"Done\"}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": []
+}

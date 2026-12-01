@@ -9,12 +9,26 @@ import { claudeCode } from "./claude-code.js";
 import { findClaude } from "./claude-code-control.js";
 import { codex } from "./codex.js";
 import { findCodex } from "./codex-control.js";
+import { copilotCli } from "./copilot-cli.js";
+import { cursor } from "./cursor.js";
 import { devin } from "./devin.js";
 import { geminiCli } from "./gemini-cli.js";
 import { grokBuild } from "./grok-build.js";
+import { opencode } from "./opencode.js";
 import type { Adapter } from "./types.js";
 
-export const ADAPTERS: readonly Adapter[] = [claudeCode, codex, geminiCli, antigravity, devin, grokBuild, autopilot];
+export const ADAPTERS: readonly Adapter[] = [
+  claudeCode,
+  codex,
+  geminiCli,
+  antigravity,
+  devin,
+  grokBuild,
+  autopilot,
+  cursor,
+  copilotCli,
+  opencode,
+];
 export const adapterByName = (name: string): Adapter | undefined => ADAPTERS.find((a) => a.name === name);
 export * as acpControl from "./acp-control.js";
 export { AG_STALE_PRETOOL, antigravityAnswer } from "./antigravity.js";
@@ -24,6 +38,8 @@ export { claudeAccountDirs, claudeAccounts, claudeDirs, notClaudeCode } from "./
 export * as claudeControl from "./claude-code-control.js";
 export { codexAccounts } from "./codex.js";
 export * as codexControl from "./codex-control.js";
+export { COPILOT_EVENTS, copilotHome } from "./copilot-cli.js";
+export { CURSOR_EVENTS, cursorConfigDir, cursorDataDir, isCursorPayload } from "./cursor.js";
 export { DEVIN_EVENTS, devinConfigDir, devinDataDir, readDevinChain } from "./devin.js";
 export { GROK_EVENTS, grokHome, isGrokPayload } from "./grok-build.js";
 export {
@@ -38,6 +54,14 @@ export {
   type RunResult,
   runHeadless,
 } from "./headless.js";
+export {
+  OPENCODE_EVENTS,
+  OPENCODE_MARKER,
+  opencodeConfigDir,
+  opencodeDataDir,
+  readOpenCodeSession,
+  renderOpenCodePlugin,
+} from "./opencode.js";
 
 /** How many harnesses a pairing request or a hello lists at most (control-pair.json,
  *  control-hello.json). */
@@ -68,4 +92,4 @@ export type {
   TranscriptRead,
   Turn,
 } from "./types.js";
-export { antigravity, autopilot, claudeCode, codex, devin, geminiCli, grokBuild };
+export { antigravity, autopilot, claudeCode, codex, copilotCli, cursor, devin, geminiCli, grokBuild, opencode };

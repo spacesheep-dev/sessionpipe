@@ -1,0 +1,2651 @@
+{
+  "recorded_from": "sessionpipe-core 0.19.1",
+  "cases": {
+    "agent-stop.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "agentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "agentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "agentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "agentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "agentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "agentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "agentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "agentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "stop"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "error-occurred-fatal.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "errorOccurred"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "errorOccurred"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "RateLimitError"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "errorOccurred"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "RateLimitError"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "errorOccurred"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "RateLimitError"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "errorOccurred"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "errorOccurred"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "RateLimitError"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "errorOccurred"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "RateLimitError"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "errorOccurred"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "error",
+          "error": "RateLimitError"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "notification-permission.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "notification"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "*",
+          "kind": "permission"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "notification"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "*",
+          "kind": "permission",
+          "message": "Approve shell command"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "notification"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "*",
+          "kind": "permission",
+          "message": "Approve shell command"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "notification"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "*",
+          "kind": "permission",
+          "message": "Approve shell command"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "notification"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "*",
+          "kind": "permission"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "notification"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "*",
+          "kind": "permission",
+          "message": "Approve shell command"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "notification"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "*",
+          "kind": "permission",
+          "message": "Approve shell command"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "notification"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "*",
+          "kind": "permission",
+          "message": "Approve shell command"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "permission-request.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "permissionRequest"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "perm-4fe86615eee37a53",
+          "kind": "permission"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "permissionRequest"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "perm-4fe86615eee37a53",
+          "kind": "permission",
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "permissionRequest"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "perm-4fe86615eee37a53",
+          "kind": "permission",
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "permissionRequest"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "perm-4fe86615eee37a53",
+          "kind": "permission",
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "permissionRequest"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "perm-4fe86615eee37a53",
+          "kind": "permission"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "permissionRequest"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "perm-4fe86615eee37a53",
+          "kind": "permission",
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "permissionRequest"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "perm-4fe86615eee37a53",
+          "kind": "permission",
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "attention.needed",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "permissionRequest"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "attention_id": "perm-4fe86615eee37a53",
+          "kind": "permission",
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "post-tool-use-failure.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": false,
+          "error": "Command exited with code 1"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": false,
+          "error": "Command exited with code 1"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": false,
+          "error": "Command exited with code 1",
+          "input": {
+            "command": "false"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": false,
+          "error": "Command exited with code 1"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": false,
+          "error": "Command exited with code 1"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUseFailure"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": false,
+          "error": "Command exited with code 1",
+          "input": {
+            "command": "false"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "post-tool-use.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": true,
+          "input": {
+            "command": "npm test"
+          },
+          "output": "All tests passed"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": true
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "postToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "ok": true,
+          "input": {
+            "command": "npm test"
+          },
+          "output": "All tests passed"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "pre-compact.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "context.compacted",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "context.compacted",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "context.compacted",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "context.compacted",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "context.compacted",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "context.compacted",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preCompact"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "trigger": "auto"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "pre-tool-use.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "input": {
+            "command": "npm test"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "tool.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "tool.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "tool.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "preToolUse"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "tool": "bash",
+          "input": {
+            "command": "npm test"
+          }
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-end.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionEnd"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "reason": "exit"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-start-resume.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "resume"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "resume"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "resume"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "resume"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "resume"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "resume"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "resume"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "resume"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "session-start.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "session.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "sessionStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "source": "startup"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "subagent-start.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "subagent.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "explore",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "subagent.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "explore",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "subagent.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "explore",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "subagent.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "explore",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "subagent.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "explore",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "subagent.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStart"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "explore",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "subagent-stop.json#0": {
+      "0": null,
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "sub-1",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "sub-1",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "sub-1",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": null,
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "sub-1",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "sub-1",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "subagent.ended",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "subagentStop"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "agent_id": "sub-1",
+          "agent_type": "explore"
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    },
+    "user-prompt-submitted.json#0": {
+      "0": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "userPromptSubmitted"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {},
+        "privacy": {
+          "rulesets": [],
+          "pii": false
+        }
+      },
+      "1": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "userPromptSubmitted"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "prompt_chars": 24
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "2": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "userPromptSubmitted"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "prompt_chars": 24
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "3": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "userPromptSubmitted"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "prompt_chars": 24
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1"
+          ],
+          "pii": false
+        }
+      },
+      "0+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 0,
+        "type": "turn.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "userPromptSubmitted"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {},
+        "privacy": {
+          "rulesets": [
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "1+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 1,
+        "type": "turn.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "userPromptSubmitted"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "prompt_chars": 24
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "2+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 2,
+        "type": "turn.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "userPromptSubmitted"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "prompt_chars": 24
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      },
+      "3+pii": {
+        "protocol": 1,
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "time": "2026-09-28T00:00:00.000Z",
+        "tier": 3,
+        "type": "turn.started",
+        "harness": {
+          "name": "copilot-cli",
+          "event": "userPromptSubmitted"
+        },
+        "session": {
+          "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+          "seq": 0,
+          "cwd": "/Users/dev/projects/app"
+        },
+        "data": {
+          "prompt_chars": 24
+        },
+        "privacy": {
+          "rulesets": [
+            "secrets@1",
+            "pii@1"
+          ],
+          "pii": true
+        }
+      }
+    }
+  }
+}

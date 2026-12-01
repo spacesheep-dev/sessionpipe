@@ -1,0 +1,34 @@
+{
+  "harness": "copilot-cli",
+  "event": "preCompact",
+  "note": "Not a live recording: payload derived from GitHub Copilot hooks reference (docs.github.com/en/copilot/reference/hooks-reference); a real recording replaces it",
+  "input": {
+    "argv": [
+      "copilot-cli",
+      "preCompact"
+    ],
+    "stdin": "{\"sessionId\":\"9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e\",\"timestamp\":1796150400000,\"cwd\":\"/Users/dev/projects/app\",\"transcriptPath\":\"/Users/dev/.copilot/session-state/9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e/events.jsonl\",\"trigger\":\"auto\",\"customInstructions\":\"\"}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": [
+    {
+      "id": "*",
+      "time": "*",
+      "tier": "*",
+      "type": "context.compacted",
+      "harness": {
+        "name": "copilot-cli",
+        "event": "preCompact"
+      },
+      "session": {
+        "id": "9b2f4e10-3a7c-4d8e-b512-6f0a1b2c3d4e",
+        "cwd": "/Users/dev/projects/app",
+        "seq": "*"
+      },
+      "data": {
+        "trigger": "auto"
+      }
+    }
+  ]
+}

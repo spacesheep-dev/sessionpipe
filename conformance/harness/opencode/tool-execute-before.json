@@ -1,0 +1,38 @@
+{
+  "harness": "opencode",
+  "event": "tool.execute.before",
+  "note": "Not a live recording: payload derived from OpenCode plugin docs (opencode.ai/docs/build/plugins/server) and anomalyco/opencode @opencode/schema (session-event.ts, permission.ts, session-status-event.ts); a real recording replaces it",
+  "input": {
+    "argv": [
+      "opencode",
+      "tool.execute.before"
+    ],
+    "stdin": "{\"sessionID\":\"ses-01JK4ABCD0001\",\"callID\":\"call-01\",\"tool\":\"bash\",\"input\":{\"command\":\"npm test\"},\"directory\":\"/Users/dev/projects/app\"}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": [
+    {
+      "id": "*",
+      "time": "*",
+      "tier": "*",
+      "type": "tool.started",
+      "harness": {
+        "name": "opencode",
+        "event": "tool.execute.before"
+      },
+      "session": {
+        "id": "ses-01JK4ABCD0001",
+        "cwd": "/Users/dev/projects/app",
+        "seq": "*"
+      },
+      "data": {
+        "tool": "bash",
+        "call_id": "call-01",
+        "input": {
+          "command": "npm test"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "harness": "opencode",
+  "event": "session.deleted",
+  "note": "Not a live recording: payload derived from OpenCode plugin docs (opencode.ai/docs/build/plugins/server) and anomalyco/opencode @opencode/schema (session-event.ts, permission.ts, session-status-event.ts); a real recording replaces it",
+  "input": {
+    "argv": [
+      "opencode",
+      "session.deleted"
+    ],
+    "stdin": "{\"id\":\"evt_09\",\"type\":\"session.deleted\",\"created\":1796150408000,\"directory\":\"/Users/dev/projects/app\",\"data\":{\"sessionID\":\"ses-01JK4ABCD0001\"}}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": [
+    {
+      "id": "*",
+      "time": "*",
+      "tier": "*",
+      "type": "session.ended",
+      "harness": {
+        "name": "opencode",
+        "event": "session.deleted"
+      },
+      "session": {
+        "id": "ses-01JK4ABCD0001",
+        "cwd": "/Users/dev/projects/app",
+        "seq": "*"
+      },
+      "data": {
+        "reason": "exit"
+      }
+    }
+  ]
+}

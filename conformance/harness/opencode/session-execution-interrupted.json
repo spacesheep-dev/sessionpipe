@@ -1,0 +1,34 @@
+{
+  "harness": "opencode",
+  "event": "session.execution.interrupted",
+  "note": "Not a live recording: payload derived from OpenCode plugin docs (opencode.ai/docs/build/plugins/server) and anomalyco/opencode @opencode/schema (session-event.ts, permission.ts, session-status-event.ts); a real recording replaces it",
+  "input": {
+    "argv": [
+      "opencode",
+      "session.execution.interrupted"
+    ],
+    "stdin": "{\"id\":\"evt_06\",\"type\":\"session.execution.interrupted\",\"created\":1796150405000,\"directory\":\"/Users/dev/projects/app\",\"data\":{\"sessionID\":\"ses-01JK4ABCD0001\",\"reason\":\"user\"}}",
+    "env": {},
+    "cwd": "/Users/dev/projects/app"
+  },
+  "expect": [
+    {
+      "id": "*",
+      "time": "*",
+      "tier": "*",
+      "type": "turn.ended",
+      "harness": {
+        "name": "opencode",
+        "event": "session.execution.interrupted"
+      },
+      "session": {
+        "id": "ses-01JK4ABCD0001",
+        "cwd": "/Users/dev/projects/app",
+        "seq": "*"
+      },
+      "data": {
+        "reason": "interrupt"
+      }
+    }
+  ]
+}
