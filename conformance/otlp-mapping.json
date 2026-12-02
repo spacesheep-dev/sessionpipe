@@ -1,0 +1,112 @@
+{
+  "spec": "OTLP.md §4–§5",
+  "rule": "Filtered sessionpipe events map deterministically to OTLP/HTTP JSON traces and logs using GenAI (gen_ai.*) and sessionpipe.* semantic conventions, with fixed64 timestamps and safe integers as decimal strings and limits.observed used_percent as doubleValue.",
+  "ids": {
+    "harness": "claude-code",
+    "session_id": "8c132906-8c3f-4814-870a-afc3d05e1d2e",
+    "short_id": "58ab6602",
+    "trace_id": "fc891039a27db5314fd19ba5530f250b",
+    "session_span_id": "d51841bca9857d18",
+    "turn_id": "turn_1",
+    "turn_span_id": "4095168d771ba919",
+    "call_id": "toolu_01",
+    "tool_span_id": "a3f25c31896f1916"
+  },
+  "cases": [
+    {
+      "name": "session.started produces root span with no parentSpanId",
+      "event": {
+        "protocol": 1,
+        "id": "01K6ABCXYZ0123456789ABCDE0",
+        "type": "session.started",
+        "time": "2026-09-28T01:03:00.000Z",
+        "tier": 1,
+        "harness": { "name": "claude-code", "version": "2.1.290", "event": "SessionStart" },
+        "session": {
+          "id": "8c132906-8c3f-4814-870a-afc3d05e1d2e",
+          "seq": 0,
+          "machine": "dev-box",
+          "repo": "github.com/org/repo",
+          "branch": "main",
+          "model": "claude-sonnet-4-6"
+        },
+        "privacy": { "rulesets": ["secrets@1"], "pii": false },
+        "data": { "source": "startup" }
+      },
+      "expect": {
+        "traceId": "fc891039a27db5314fd19ba5530f250b",
+        "spanId": "d51841bca9857d18",
+        "parentSpanId": null,
+        "spanName": "session.started claude-code",
+        "spanKind": 1,
+        "severityNumber": 9,
+        "severityText": "INFO",
+        "eventName": "sessionpipe.session.started",
+        "timeUnixNano": "1790557380000000000"
+      }
+    },
+    {
+      "name": "tool.ended parents to turn span and computes startTimeUnixNano = time - ms",
+      "event": {
+        "protocol": 1,
+        "id": "01K6ABCXYZ0123456789ABCDEF",
+        "type": "tool.ended",
+        "time": "2026-09-28T01:03:11.204Z",
+        "tier": 1,
+        "harness": { "name": "claude-code", "version": "2.1.290", "event": "PostToolUse" },
+        "session": {
+          "id": "8c132906-8c3f-4814-870a-afc3d05e1d2e",
+          "seq": 412,
+          "machine": "dev-box",
+          "model": "claude-sonnet-4-6"
+        },
+        "privacy": { "rulesets": ["secrets@1"], "pii": false },
+        "data": { "tool": "Bash", "call_id": "toolu_01", "turn_id": "turn_1", "ms": 1830, "ok": true }
+      },
+      "expect": {
+        "traceId": "fc891039a27db5314fd19ba5530f250b",
+        "spanId": "a3f25c31896f1916",
+        "parentSpanId": "4095168d771ba919",
+        "spanName": "execute_tool Bash",
+        "spanKind": 1,
+        "startTimeUnixNano": "1790557389374000000",
+        "endTimeUnixNano": "1790557391204000000",
+        "severityNumber": 9,
+        "severityText": "INFO",
+        "eventName": "sessionpipe.tool.ended",
+        "attributes": {
+          "gen_ai.operation.name": { "stringValue": "execute_tool" },
+          "gen_ai.tool.name": { "stringValue": "Bash" },
+          "gen_ai.tool.call.id": { "stringValue": "toolu_01" },
+          "sessionpipe.session.short_id": { "stringValue": "58ab6602" },
+          "sessionpipe.session.seq": { "intValue": "412" },
+          "sessionpipe.tool.ok": { "boolValue": true }
+        }
+      }
+    },
+    {
+      "name": "limits.observed encodes integral used_percent as doubleValue",
+      "event": {
+        "protocol": 1,
+        "id": "01K6ABCXYZ0123456789ABCDE2",
+        "type": "limits.observed",
+        "time": "2026-09-28T01:03:12.000Z",
+        "tier": 1,
+        "harness": { "name": "claude-code" },
+        "session": { "id": "8c132906-8c3f-4814-870a-afc3d05e1d2e", "seq": 413 },
+        "privacy": { "rulesets": ["secrets@1"], "pii": false },
+        "data": { "windows": [{ "id": "five_hour", "used_percent": 50, "window_minutes": 300 }] }
+      },
+      "expect": {
+        "traceId": "fc891039a27db5314fd19ba5530f250b",
+        "severityNumber": 9,
+        "severityText": "INFO",
+        "eventName": "sessionpipe.limits.observed",
+        "attributes": {
+          "sessionpipe.limits.window.five_hour.used_percent": { "doubleValue": 50 },
+          "sessionpipe.limits.window.five_hour.window_minutes": { "intValue": "300" }
+        }
+      }
+    }
+  ]
+}

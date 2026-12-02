@@ -54,10 +54,13 @@ every event either way. A receiver also gets at most one request a second from t
 everything that piled up meanwhile in it.
 
 ```sh
-# Local OpenTelemetry Collector / Jaeger / Grafana LGTM (both /v1/traces and /v1/logs)
+# Local OpenTelemetry Collector / Grafana LGTM (both /v1/traces and /v1/logs)
 sessionpipe sink add otlp:http://localhost:4318 --tier 1 --name otel
 
-# Grafana Cloud OTLP
+# Local Jaeger (traces only — point directly at /v1/traces)
+sessionpipe sink add otlp:http://localhost:4318/v1/traces --tier 1 --name jaeger
+
+# Grafana Cloud OTLP (move headers to your OS keychain with `sessionpipe secrets move keychain`)
 sessionpipe sink add otlp:https://otlp-gateway-prod-us-east-0.grafana.net/otlp \
   --tier 1 --header "Authorization: Basic <base64-instance-id:api-token>" --name grafana
 

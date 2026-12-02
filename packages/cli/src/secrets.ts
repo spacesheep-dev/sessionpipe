@@ -33,7 +33,7 @@ export const defaultRunner: Runner = (cmd, args, input) => {
 /** A sink's item. The machine has one config, so a sink's name is enough — except
  *  where SESSIONPIPE_CONFIG points at another (a second profile, a test): then the
  *  item names that config too, so two configs' sinks of one name never share a key. */
-export const sinkAccount = (name: string, what: "token" | "secret" = "token"): string => {
+export const sinkAccount = (name: string, what: "token" | "secret" | "headers" = "token"): string => {
   const scope = process.env.SESSIONPIPE_CONFIG
     ? `@${createHash("sha256").update(configFile()).digest("hex").slice(0, 8)}`
     : "";
@@ -131,20 +131,58 @@ export function keysFileNote(
   return `at 0600 — no unlocked keychain in this session${env.SSH_CONNECTION ? " (an ssh shell)" : ""}`;
 }
 
-/** The sink with its token and secret filled in from its store: each item the store
- *  holds, since a sink has a token, a Webhooks secret, or both (`sink add --secret`
- *  with no `--token` signs and sends no bearer). Null when the store can't be read
- *  from this process right now (a keychain locked in an ssh session): the caller
- *  leaves the events in the outbox rather than sending them unsigned. One item and not
- *  the other is not that: the store has just answered a read from this process, so it
- *  is readable right now, and the item it didn't give is one it doesn't hold. A locked
- *  store fails both reads. */
+/** Lowercase header names configured on a sink (whether in config.json or in a secret store). */
+export function sinkHeaderNames(s: SinkConfig): string[] {
+  if (s.header_names?.length) return s.header_names;
+  return s.headers ? Object.keys(s.headers) : [];
+}
+
+/** Whether a sink carries any credential (bearer token, webhook secret, or OTLP headers). */
+export const sinkHasSecrets = (s: SinkConfig): boolean =>
+  Boolean(s.token_in || s.token || s.secret || sinkHeaderNames(s).length);
+
+/** Base64url-encode a headers map so values with spaces (e.g. `Basic …`) pass KC_SAFE cleanly. */
+const encodeHeaders = (headers: Record<string, string>): string =>
+  Buffer.from(JSON.stringify(headers), "utf8").toString("base64url");
+
+function decodeHeaders(raw: string): Record<string, string> | null {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v !== "string") return null;
+      out[k] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The sink with its token, secret, and OTLP headers filled in from its store: each item
+ *  the store holds, since a sink has a token, a Webhooks secret, OTLP headers, or any
+ *  combination. Null when the store can't be read from this process right now (a keychain
+ *  locked in an ssh session), or when `header_names` is set and the headers item cannot be
+ *  read: the caller leaves the events in the outbox rather than sending them unauthenticated. */
 export function sinkWithSecrets(s: SinkConfig, run: Runner = defaultRunner): SinkConfig | null {
   if (!s.token_in) return s;
   const token = secretGet(s.token_in, sinkAccount(s.name), run);
   const secret = secretGet(s.token_in, sinkAccount(s.name, "secret"), run);
-  if (!token && !secret) return null;
-  return { ...s, ...(token ? { token } : {}), ...(secret ? { secret } : {}) };
+  let headers: Record<string, string> | undefined;
+  if (s.header_names?.length) {
+    const raw = secretGet(s.token_in, sinkAccount(s.name, "headers"), run);
+    const decoded = raw ? decodeHeaders(raw) : null;
+    if (!decoded) return null;
+    headers = decoded;
+  }
+  if (!token && !secret && !headers) return null;
+  return {
+    ...s,
+    ...(token ? { token } : {}),
+    ...(secret ? { secret } : {}),
+    ...(headers ? { headers } : {}),
+  };
 }
 
 /** Store a sink's secrets in `to` (or back in the file) and save the config. */
@@ -164,25 +202,34 @@ export function moveSinkSecrets(
       kept.push(s.name);
       continue;
     }
-    if (!full.token && !full.secret) continue;
+    const hasHeaders = Boolean(full.headers && Object.keys(full.headers).length);
+    if (!full.token && !full.secret && !hasHeaders) continue;
     if (to === "file") {
-      // From a store, so with a token, a secret or both (sinkWithSecrets is null with
-      // neither); a sink already in the file never gets here.
+      // From a store, so with a token, a secret, headers, or any combination; a sink
+      // already in the file never gets here.
       if (full.token) s.token = full.token;
       if (full.secret) s.secret = full.secret;
+      if (hasHeaders) s.headers = full.headers as Record<string, string>;
+      delete s.header_names;
       delete s.token_in;
     } else {
+      const headerKeys = hasHeaders ? Object.keys(full.headers as Record<string, string>) : [];
+      const encHeaders = hasHeaders ? encodeHeaders(full.headers as Record<string, string>) : null;
       const ok =
         (!full.token || secretSet(to, sinkAccount(s.name), full.token, run)) &&
-        (!full.secret || secretSet(to, sinkAccount(s.name, "secret"), full.secret, run));
+        (!full.secret || secretSet(to, sinkAccount(s.name, "secret"), full.secret, run)) &&
+        (!encHeaders || secretSet(to, sinkAccount(s.name, "headers"), encHeaders, run));
       if (!ok) {
         secretDel(to, sinkAccount(s.name), run);
         secretDel(to, sinkAccount(s.name, "secret"), run);
+        secretDel(to, sinkAccount(s.name, "headers"), run);
         kept.push(s.name);
         continue;
       }
       delete s.token;
       delete s.secret;
+      delete s.headers;
+      if (headerKeys.length) s.header_names = headerKeys;
       s.token_in = to;
     }
     moved.push(s.name);
@@ -192,6 +239,7 @@ export function moveSinkSecrets(
       else writeConfig(cfg);
       secretDel(from, sinkAccount(s.name), run);
       secretDel(from, sinkAccount(s.name, "secret"), run);
+      secretDel(from, sinkAccount(s.name, "headers"), run);
     }
   }
   if (o.file) writeConfig(cfg, o.file);
@@ -204,4 +252,5 @@ export function dropSinkSecrets(s: SinkConfig, run: Runner = defaultRunner): voi
   if (!s.token_in) return;
   secretDel(s.token_in, sinkAccount(s.name), run);
   secretDel(s.token_in, sinkAccount(s.name, "secret"), run);
+  secretDel(s.token_in, sinkAccount(s.name, "headers"), run);
 }

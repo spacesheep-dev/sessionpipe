@@ -13,6 +13,7 @@ import {
   Outbox,
   readConfig,
   ulid,
+  writeConfig,
 } from "@sessionpipe/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.js";
@@ -56,11 +57,12 @@ const prevEnv: Record<string, string | undefined> = {};
 
 beforeEach(() => {
   tmp = mkdtempSync(path.join(os.tmpdir(), "sp-otlp-cli-"));
-  for (const k of ["SESSIONPIPE_STATE", "SESSIONPIPE_CONFIG", "SESSIONPIPE_NO_UPDATE_CHECK"])
+  for (const k of ["SESSIONPIPE_STATE", "SESSIONPIPE_CONFIG", "SESSIONPIPE_NO_UPDATE_CHECK", "SESSIONPIPE_SECRETS"])
     prevEnv[k] = process.env[k];
   process.env.SESSIONPIPE_STATE = path.join(tmp, "state");
   process.env.SESSIONPIPE_CONFIG = path.join(tmp, "config.json");
   process.env.SESSIONPIPE_NO_UPDATE_CHECK = "1";
+  process.env.SESSIONPIPE_SECRETS = "file";
 });
 
 afterEach(() => {
@@ -80,7 +82,7 @@ async function runCli(...argv: string[]) {
   return { lines, text: lines.join("\n"), err, exit };
 }
 
-describe("OTLP sink CLI wiring (sink add | list | test | status | doctor | forget)", () => {
+describe("OTLP sink CLI wiring (sink add | list | test | secrets | status | doctor | forget)", () => {
   it("adds otlp: and otlp+ sinks with headers and token, tests them, and preserves headers on update", async () => {
     const col = await mockOtlp();
     try {
@@ -101,6 +103,8 @@ describe("OTLP sink CLI wiring (sink add | list | test | status | doctor | forge
       expect(added.text).toContain(`otlp: ${col.url}/v1/traces + ${col.url}/v1/logs`);
       expect(added.text).toContain("(headers: x-honeycomb-dataset, dd-api-key)");
       expect(added.text).not.toContain("dd_secret_999");
+      // Loopback http:// does not warn
+      expect(added.text).not.toContain("unencrypted http://");
 
       // Re-adding the same sink at a new tier preserves its headers & token
       await runCli("sink", "add", `otlp:${col.url}`, "--tier", "1");
@@ -113,16 +117,23 @@ describe("OTLP sink CLI wiring (sink add | list | test | status | doctor | forge
         headers: { "x-honeycomb-dataset": "agents", "dd-api-key": "dd_secret_999" },
       });
 
-      // Explicit signal URL with otlp+http://
-      const logsOnly = await runCli("sink", "add", `otlp+http://${col.host}/v1/logs`, "--name", "loki", "--tier", "0");
+      // Uppercase OTLP+HTTP:// explicit signal URL works too
+      const logsOnly = await runCli("sink", "add", `OTLP+HTTP://${col.host}/v1/logs`, "--name", "loki", "--tier", "0");
       expect(logsOnly.text).toContain(`otlp: ${col.url}/v1/logs`);
       expect(logsOnly.text).not.toContain("headers:");
 
-      // sink list shows both
+      // sink list shows both without secrets
       const list = await runCli("sink", "list");
       expect(list.text).toContain(`otlp:${col.url}`);
-      expect(list.text).toContain(`otlp+http://${col.host}/v1/logs`);
+      expect(list.text).toContain(`OTLP+HTTP://${col.host}/v1/logs`);
       expect(list.text).not.toContain("dd_secret_999");
+
+      // `sessionpipe secrets` recognizes header-only OTLP sinks as having keys
+      await runCli("sink", "add", `otlp:${col.url}`, "--name", "hdr-only", "--header", "dd-api-key: only_hdr_secret");
+      const secOut = await runCli("secrets");
+      expect(secOut.text).toContain("sink hdr-only");
+      expect(secOut.text).not.toContain("only_hdr_secret");
+      expect(secOut.text).not.toMatch(/hdr-only\s+no key/);
 
       // sink test exercises both /v1/logs and /v1/traces on the base OTLP sink
       const testRes = await runCli("sink", "test", col.host);
@@ -132,11 +143,23 @@ describe("OTLP sink CLI wiring (sink add | list | test | status | doctor | forge
       expect(col.hits[0]!.headers["x-honeycomb-dataset"]).toBe("agents");
       expect(col.hits[0]!.headers["dd-api-key"]).toBe("dd_secret_999");
 
-      // status and doctor --json report the OTLP sinks without leaking header values
+      // status --json and doctor --json report header names only (never values) and include header-only sink in keys
       const st = await runCli("status", "--json");
-      const stJson = JSON.parse(st.text) as { sinks: { name: string; url: string }[] };
-      expect(stJson.sinks.map((s) => s.name)).toEqual([col.host, "loki"]);
+      const stJson = JSON.parse(st.text) as { sinks: { name: string; url: string; headers?: string[] }[] };
+      expect(stJson.sinks.find((s) => s.name === col.host)?.headers).toEqual(["x-honeycomb-dataset", "dd-api-key"]);
+      expect(stJson.sinks.find((s) => s.name === "loki")?.headers).toBeUndefined();
       expect(st.text).not.toContain("dd_secret_999");
+      expect(st.text).not.toContain("only_hdr_secret");
+
+      const doc = await runCli("doctor", "--json");
+      const docJson = JSON.parse(doc.text) as {
+        sinks: { name: string; url: string; headers?: string[] }[];
+        keys: { what: string; where: string; readable: boolean }[];
+      };
+      expect(docJson.sinks.find((s) => s.name === col.host)?.headers).toEqual(["x-honeycomb-dataset", "dd-api-key"]);
+      expect(docJson.keys.some((k) => k.what === "sink hdr-only")).toBe(true);
+      expect(doc.text).not.toContain("dd_secret_999");
+      expect(doc.text).not.toContain("only_hdr_secret");
 
       // refreshWellKnown ignores OTLP sinks (no /.well-known/sessionpipe call)
       const fetchSpy = vi.fn();
@@ -155,20 +178,85 @@ describe("OTLP sink CLI wiring (sink add | list | test | status | doctor | forge
     }
   });
 
-  it("rejects malformed OTLP URLs and invalid --header values without changing config", async () => {
+  it("preserves token_in and header_names when re-adding an OTLP sink whose headers live in a keychain", async () => {
+    writeConfig({
+      sinks: [
+        {
+          name: "kc-otlp",
+          url: "otlp:https://otlp.example",
+          tier: 1,
+          token_in: "keychain",
+          header_names: ["x-honeycomb-team"],
+        },
+      ],
+      harnesses: {},
+    });
+    const res = await runCli("sink", "add", "otlp:https://otlp.example", "--name", "kc-otlp", "--tier", "2");
+    expect(res.text).toContain("(headers: x-honeycomb-team)");
+    expect(readConfig().sinks[0]).toMatchObject({
+      tier: 2,
+      token_in: "keychain",
+      header_names: ["x-honeycomb-team"],
+    });
+  });
+
+  it("rejects embedded URL credentials, malformed OTLP URLs, invalid/forbidden headers, and --header on non-OTLP sinks", async () => {
+    const creds = await runCli("sink", "add", "otlp:https://alice:super_secret_pw@otlp.example");
+    expect(creds.exit).toHaveBeenCalledWith(1);
+    expect(creds.err).toHaveBeenCalledWith(expect.stringContaining("must not contain embedded credentials"));
+    expect(creds.err).not.toHaveBeenCalledWith(expect.stringContaining("super_secret_pw"));
+
     const badUrl = await runCli("sink", "add", "otlp:not-a-url");
     expect(badUrl.exit).toHaveBeenCalledWith(1);
     expect(badUrl.err).toHaveBeenCalledWith(expect.stringContaining("invalid OTLP URL"));
 
-    const badPlus = await runCli("sink", "add", "otlp+ftp://bad.example");
+    const badPlus = await runCli("sink", "add", "OTLP+ftp://bad.example");
     expect(badPlus.exit).toHaveBeenCalledWith(1);
 
-    const badHdr = await runCli("sink", "add", "otlp:http://127.0.0.1:4318", "--header", "no-separator");
+    const nonOtlpHdr = await runCli("sink", "add", "stdout", "--header", "x-api-key: s");
+    expect(nonOtlpHdr.text).toContain("--header is only supported for OTLP sinks");
+    expect(process.exitCode).toBe(2);
+    process.exitCode = undefined;
+
+    const badHdr = await runCli("sink", "add", "otlp:http://127.0.0.1:4318", "--header", "secret_without_colon");
     expect(badHdr.text).toContain("--header takes Name: Value");
+    expect(badHdr.text).not.toContain("secret_without_colon");
+    expect(process.exitCode).toBe(2);
+    process.exitCode = undefined;
+
+    const forbiddenHdr = await runCli(
+      "sink",
+      "add",
+      "otlp:http://127.0.0.1:4318",
+      "--header",
+      "Content-Type: text/plain",
+    );
+    expect(forbiddenHdr.text).toContain("--header cannot override content-type");
     expect(process.exitCode).toBe(2);
     process.exitCode = undefined;
 
     expect(readConfig().sinks).toEqual([]);
+  });
+
+  it("warns on cleartext otlp:http:// to non-loopback hosts and redacts hand-edited URL credentials", async () => {
+    const remote = await runCli("sink", "add", "otlp:http://collector.example:4318", "--name", "remote", "--tier", "1");
+    expect(remote.text).toContain("warning: sending OTLP data over unencrypted http:// to collector.example:4318");
+
+    const doc = JSON.parse((await runCli("doctor", "--json")).text) as { warnings: string[] };
+    expect(doc.warnings.some((w) => w.includes("unencrypted http:// to collector.example:4318"))).toBe(true);
+
+    // Hand-edited config with embedded URL credentials is redacted in sink list, status --json, and doctor --json
+    writeConfig({
+      sinks: [{ name: "hand", url: "otlp:https://bob:leaked_pw@otlp.example", tier: 0 }],
+      harnesses: {},
+    });
+    const list = await runCli("sink", "list");
+    expect(list.text).toContain("otlp:https://otlp.example");
+    expect(list.text).not.toContain("leaked_pw");
+    const st2 = await runCli("status", "--json");
+    expect(st2.text).not.toContain("leaked_pw");
+    const doc2 = await runCli("doctor", "--json");
+    expect(doc2.text).not.toContain("leaked_pw");
   });
 });
 
@@ -216,12 +304,9 @@ describe("OTLP sink outbox drain, privacy filtering, pacing, and error recovery"
       expect(delivered).toEqual({ otel: 4 });
       expect(col.hits.map((h) => h.path).sort()).toEqual(["/v1/logs", "/v1/traces"]);
 
-      // Cursor moved to end of outbox file
       expect(new Cursors(state, "otel").read()["claude-code/sess-e2e"]).toBe(statSync(outbox.file(ref)).size);
-      // Pacing timestamp was recorded for OTLP sink
       expect(Number(readFileSync(path.join(state, "locks", "flush.sent"), "utf8"))).toBeGreaterThan(0);
 
-      // Privacy verified: tier 2 dropped tool input/output, secrets redacted, pii hashed machine & dropped account_id
       const wire = JSON.stringify(col.hits.map((h) => h.body));
       expect(wire).not.toContain("ghp_1234567890");
       expect(wire).not.toContain("acct_secret");
@@ -232,9 +317,8 @@ describe("OTLP sink outbox drain, privacy filtering, pacing, and error recovery"
       const logsBody = col.hits.find((h) => h.path === "/v1/logs")!.body as OtlpLogsRequest;
       const tracesBody = col.hits.find((h) => h.path === "/v1/traces")!.body as OtlpTracesRequest;
       expect(logsBody.resourceLogs[0]!.scopeLogs[0]!.logRecords).toHaveLength(4);
-      expect(tracesBody.resourceSpans[0]!.scopeSpans[0]!.spans).toHaveLength(3); // session.started, tool.ended, turn.ended
+      expect(tracesBody.resourceSpans[0]!.scopeSpans[0]!.spans).toHaveLength(3);
 
-      // Second drain sends nothing (cursor already at end)
       col.hits.length = 0;
       expect(await drain(state, sinks, outbox)).toEqual({ otel: 0 });
       expect(col.hits).toHaveLength(0);
@@ -259,7 +343,6 @@ describe("OTLP sink outbox drain, privacy filtering, pacing, and error recovery"
       expect(readBackoff(state, "otel")?.failures).toBe(1);
       expect(new Cursors(state, "otel").read()["claude-code/s-retry"]).toBeUndefined();
 
-      // Pacing check respects backoff: waitingForReceiver returns false while in backoff
       const clock = { now: () => Date.now(), sleep: vi.fn(async () => {}) };
       expect(await drain(state, sinks, outbox, undefined, { clock })).toEqual({ otel: 0 });
       expect(clock.sleep).not.toHaveBeenCalled();

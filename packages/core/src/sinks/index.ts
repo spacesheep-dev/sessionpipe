@@ -3,8 +3,13 @@
 export { FileSink } from "./file.js";
 export {
   eventSpanId,
+  FORBIDDEN_OTLP_HEADERS,
+  hasOtlpCredentials,
+  isLoopbackHost,
   isOtlpUrl,
   isoToUnixNano,
+  MAX_RESPONSE_BYTES,
+  MAX_RETRY_AFTER_MS,
   msToUnixNano,
   type OtlpAnyValue,
   type OtlpEndpoint,
@@ -20,7 +25,9 @@ export {
   type OtlpSpan,
   type OtlpSpanLink,
   type OtlpTracesRequest,
+  parseOtlpHeader,
   parseOtlpUrl,
+  redactUrlCredentials,
   sessionSpanId,
   sessionTraceId,
   toOtlpLogs,
