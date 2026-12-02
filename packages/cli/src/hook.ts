@@ -274,7 +274,8 @@ export async function hookMain(argv: string[], env: NodeJS.ProcessEnv, io: HookI
     if (typeof s.hookEventName === "string" && typeof s.workspaceRoot === "string") return null;
     // Autopilot's payload has both too, and names itself in `client` (core's isAutopilotPayload).
     if (s.client === "autopilot") return null;
-    // Cursor imports ~/.claude/settings.json hooks and stamps `cursor_version` + `conversation_id` (core's isCursorPayload).
+    // Grok Build Agents Window (formerly Cursor) imports ~/.claude/settings.json hooks and stamps
+    // `cursor_version` + `conversation_id` (core's isCursorPayload).
     if (typeof s.cursor_version === "string" && typeof s.conversation_id === "string") return null;
     const session = `claude-code:${id}`;
     // The session's own permission mode, in its own words. Every Claude Code hook

@@ -38,9 +38,9 @@ or a log. Only Claude Code has one (claude.ai, below).
 | `gemini-cli` | Gemini CLI (Google) | geminicli.com/docs/hooks/reference | yes | yes (AfterAgent) | M2 |
 | `antigravity` | Antigravity (Google) | antigravity.google/docs/hooks | **no** | no | M2 |
 | `devin` | Devin CLI (Cognition) | docs.devin.ai/cli/extensibility/hooks/overview | yes | yes (exit 2) | M2 |
-| `grok-build` | Grok Build (xAI) | the user guide the CLI installs (`~/.grok/docs/user-guide/10-hooks.md`) | yes | yes | M2 |
+| `grok-build` | Grok Build Terminal UI (xAI) | the user guide the CLI installs (`~/.grok/docs/user-guide/10-hooks.md`) | yes | yes | M2 |
 | `autopilot` | Autopilot (Directionally Local) | github.com/directionally-local/autopilot#hooks | yes | no | M2 |
-| `cursor` | Cursor | cursor.com/docs/hooks | yes | yes (`followup_message`) | M7 |
+| `cursor` | Grok Build Agents Window (formerly Cursor) | docs.grok.com/build/agents-window/hooks | yes | yes (`followup_message`) | M7 |
 | `copilot-cli` | GitHub Copilot CLI | docs.github.com/en/copilot/reference/hooks-reference | yes | yes | M7 |
 | `droid` | Droid (Factory) | docs.factory.ai/reference/hooks-reference | yes | yes | M7 |
 | `kiro` | Kiro (Amazon) | kiro.dev/docs/hooks | **no** | yes | M7 |
@@ -231,21 +231,23 @@ shell command that exited 1), `PostToolUseFailure` (not hooked; empty `expect`),
 `StopFailure` (`model_error` from a rejected request, `interrupted` from SIGINT mid-stream), `SessionEnd`. Still
 pending a real payload: `PreCompact` (a `/compact` in the interactive UI) *(recording pending)*.
 
-## Cursor (`cursor`) — M7
+## Grok Build Agents Window / formerly Cursor (`cursor`) — M7
+
+Cursor was rebranded into the Grok Build desktop app ("Agents Window") on 2026-11-30, while its Terminal UI remains on the `grok-build` adapter (`~/.grok/hooks/*.json`, PascalCase events). The Agents Window surface retains `~/.cursor/hooks.json`, `cursor_version`, `CURSOR_*` environment variables, and the `cursor` harness name in `proto/sessionpipe/v1/events.proto` (`HARNESS_NAME_CURSOR`) for wire compatibility.
 
 | | |
 |---|---|
-| Config | `~/.cursor/hooks.json` (`$CURSOR_CONFIG_DIR/hooks.json` when set), with required top-level `"version": 1` and a flat array of `{command, timeout}` per event (timeouts in **seconds**). Cursor validates every event key against its hook step list, so only documented agent lifecycle events are written. |
+| Config | `~/.cursor/hooks.json` (`$CURSOR_CONFIG_DIR/hooks.json` when set), with required top-level `"version": 1` and a flat array of `{command, timeout}` per event (timeouts in **seconds**). The harness validates every event key against its hook step list, so only documented agent lifecycle events are written. |
 | Mapping | `sessionStart` → `session.started` (`startup`) · `beforeSubmitPrompt` → `turn.started` (`turn_id` ← `generation_id`, `prompt_chars`) · `preToolUse` → `tool.started` · `postToolUse` → `tool.ended` (`ok: true`, `ms` ← `duration`, `output` ← `tool_output`) · `postToolUseFailure` → `tool.ended` (`ok: false`, `ms` ← `duration`, `error` ← `error_message` / `failure_type`) · `afterFileEdit` → `files.changed` (`paths` ← `[file_path]`) · `subagentStart` / `subagentStop` → `subagent.*` (`agent_id` ← `subagent_id` / `tool_call_id`, `agent_type` ← `subagent_type`) · `preCompact` → `context.compacted` (`trigger`) · `stop` → `turn.ended` (`completed` → `stop`, `aborted` → `interrupt`, `error` → `error`) · `sessionEnd` → `session.ended` (`completed`/`user_close`/`window_close` → `exit`, others → `other`). |
 | Ids in stdin | `conversation_id`, `session_id`, `generation_id`, `model`, `model_id`, `model_params` (`{id: "effort", value}` → `session.effort`), `hook_event_name`, `cursor_version`, `workspace_roots[]`, `cwd`, `transcript_path \| null`, `tool_name`, `tool_input`, `tool_output`, `tool_use_id`, `duration`, `error_message`, `failure_type`, `file_path`, `subagent_id`, `subagent_type`, `tool_call_id`, `prompt`, `status`, `trigger`, `reason`. |
 | Env | `CURSOR_CONFIG_DIR`, `CURSOR_DATA_DIR`, `CURSOR_PROJECT_DIR`, `CURSOR_TRANSCRIPT_PATH`. |
 | stdout | **Nothing**, for every event. Exit 0 with empty stdout is fail-open on every hook (default `failClosed: false`), while invalid JSON blocks permission hooks (`preToolUse`, `subagentStart`). |
 | Transcript (tier 2) | `transcript_path` (`~/.cursor/projects/<workspace-slug>/agent-transcripts/<conversation_id>/<conversation_id>.jsonl`): `{role: "user" \| "assistant", message: {content}}` lines, optional `{type: "metadata"}` header and `{type: "turn_ended", status}` footer; `<user_query>` wrappers stripped. |
 | Facts & Backfill | Version ← `cursor_version`. Title ← first user message (`first-ask`, 80 chars) and times from the transcript file's timestamps. Backfill scans `<dataDir>/projects/*/agent-transcripts/*/*.jsonl`, newest 500. |
-| Quirks | Cursor also imports `~/.claude/settings.json` hooks by default and invokes them with `cursor_version`, `conversation_id`, `workspace_roots`, `session_id` and `transcript_path`: sessionpipe's `claude-code` entry tells Cursor payloads by `cursor_version` + `conversation_id` (`isCursorPayload`) and stays out. |
+| Quirks | Grok Build Agents Window (formerly Cursor) also imports `~/.claude/settings.json` hooks by default and invokes them with `cursor_version`, `conversation_id`, `workspace_roots`, `session_id` and `transcript_path`: sessionpipe's `claude-code` entry tells these payloads by `cursor_version` + `conversation_id` (`isCursorPayload`) and stays out. |
 | Control | Through ACP: `cursor-agent acp` (*Agents driven through ACP*, below). `permission.answer` is refused (`unsupported`). |
 
-Fixtures: derived from the official Cursor Hooks Reference and `cursor-agent` `2026.11.22-e9042b2` *(live recording pending: local CLI is not signed in)*.
+Fixtures: derived from the Grok Build Agents Window Hooks Reference (`docs.grok.com/build/agents-window/hooks`, formerly `cursor.com/docs/hooks`) and `cursor-agent` `2026.11.22-e9042b2` *(live recording pending: local CLI is not signed in)*.
 
 ## Copilot CLI (`copilot-cli`) — M7
 
@@ -306,7 +308,7 @@ its own manual gives (fx.sh/docs/using-fx/acp, measured against fx 0.0.16 on 202
 | `gemini-cli` | `gemini` | Gemini CLI (Google) | `gemini --acp` |
 | `devin` | `devin` | Devin CLI (Cognition) | `devin acp` |
 | `opencode` | `opencode` | OpenCode | `opencode acp` |
-| `cursor` | `cursor` | Cursor | `cursor-agent acp` |
+| `cursor` | `cursor` | Grok Build Agents Window (formerly Cursor) | `cursor-agent acp` |
 | `copilot-cli` | `github-copilot-cli` | GitHub Copilot CLI | `copilot --acp` |
 | `droid` | `factory-droid` | Droid (Factory) | `droid exec --output-format acp-daemon` |
 | `goose` | `goose` | goose (Block) | `goose acp` |

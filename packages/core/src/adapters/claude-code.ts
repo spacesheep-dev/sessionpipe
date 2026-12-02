@@ -533,9 +533,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  *  Grok Build's has both — it writes Claude Code's keys for the hooks it imports — so it
  *  is told by its own keys instead (`isGrokPayload`). So is Autopilot's, which carries Claude
  *  Code's keys and a transcript path too, and imports Claude Code's hooks (switched off until
- *  the person turns them on): it names itself in `client` (`isAutopilotPayload`). Cursor
- *  imports `~/.claude/settings.json` hooks too and stamps every payload with
- *  `cursor_version` and `conversation_id` (`isCursorPayload`). */
+ *  the person turns them on): it names itself in `client` (`isAutopilotPayload`). Grok Build
+ *  Agents Window (formerly Cursor) imports `~/.claude/settings.json` hooks too and stamps
+ *  every payload with `cursor_version` and `conversation_id` (`isCursorPayload`). */
 export function notClaudeCode(id: string, s: Record<string, unknown>): boolean {
   return (
     (typeof s.transcript_path !== "string" && !UUID.test(id)) ||

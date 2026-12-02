@@ -1,7 +1,7 @@
 # sessionpipe
 
 **An open protocol, and a client, for what your coding agents are doing.** One
-install hooks Claude Code, Codex, Gemini CLI, Antigravity, Devin, Grok Build, Autopilot, Cursor, Copilot CLI and OpenCode (Droid and Kiro are next); every event is filtered to a privacy tier you
+install hooks Claude Code, Codex, Gemini CLI, Antigravity, Devin, Grok Build (Terminal UI & Agents Window / formerly Cursor), Autopilot, Copilot CLI and OpenCode (Droid and Kiro are next); every event is filtered to a privacy tier you
 choose per destination; secrets are removed on your machine before anything leaves
 it; it goes to your server, to a file, or nowhere at all.
 

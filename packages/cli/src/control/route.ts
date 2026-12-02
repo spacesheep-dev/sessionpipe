@@ -257,7 +257,7 @@ export function kindPath(
               : harness === "autopilot"
                 ? { unsupported: "Autopilot has no permission answer channel yet" }
                 : harness === "cursor"
-                  ? { unsupported: "Cursor has no permission answer channel yet" }
+                  ? { unsupported: "Grok Build Agents Window (Cursor) has no permission answer channel yet" }
                   : harness === "copilot-cli"
                     ? { unsupported: "Copilot CLI has no permission answer channel yet" }
                     : harness === "opencode"
