@@ -49,6 +49,8 @@ describe("git repo normalization and collection id derivation", () => {
 
   it("derives valid collection ids with fallback", () => {
     expect(deriveCollectionId("https://github.com/acme/my-skills.git")).toBe("my-skills");
+    expect(deriveCollectionId("https://github.com/acme/my-skills///")).toBe("my-skills");
+    expect(deriveCollectionId("https://github.com/acme/---my-skills---")).toBe("my-skills");
     expect(deriveCollectionId("git@github.com:acme/repo.git", "packs/design")).toBe("repo-design");
     expect(deriveCollectionId("///")).toBe("git-skills");
   });
@@ -126,8 +128,41 @@ describe("syncGitCollection", () => {
       collectionName: "Solo Root",
     });
     expect(res.installed).toHaveLength(1);
+    expect(res.installed[0]?.slug).toBe("solo-root");
     expect(res.collection.name).toBe("Solo Root");
     expect(res.collection.defaultHarnesses).toEqual(["claude-code"]);
+
+    // Root skill whose display name is not a slug falls back to collectionId (never mkdtemp basename)
+    const titled = makeTmp("sp-skills-titled-");
+    writeFileSync(path.join(titled, "SKILL.md"), "---\nname: Pretty Title!\ndescription: Root skill\n---\n");
+    initGitRepo(titled, "main");
+    const titledRes = syncGitCollection(titled, {
+      home,
+      env: {},
+      collectionId: "pretty-skill",
+      harnesses: [],
+    });
+    expect(titledRes.installed[0]?.slug).toBe("pretty-skill");
+
+    // Git sync refuses to clobber an unrelated user skill unless overwrite: true
+    const conflictRepo = makeTmp("sp-skills-conflict-");
+    mkdirSync(path.join(conflictRepo, "solo-root"), { recursive: true });
+    writeFileSync(
+      path.join(conflictRepo, "solo-root", "SKILL.md"),
+      "---\nname: solo-root\ndescription: Different repo\n---\n",
+    );
+    initGitRepo(conflictRepo, "main");
+    expect(() => syncGitCollection(conflictRepo, { home, env: {}, collectionId: "other-col", harnesses: [] })).toThrow(
+      "already exists",
+    );
+    const forced = syncGitCollection(conflictRepo, {
+      home,
+      env: {},
+      collectionId: "other-col",
+      harnesses: [],
+      overwrite: true,
+    });
+    expect(forced.installed[0]?.description).toBe("Different repo");
 
     // Invalid ref
     expect(() => syncGitCollection(single, { home, env: {}, ref: "-bad" })).toThrow("invalid git ref");
