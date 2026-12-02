@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Gate 9 (RFC 0001 §6) + Step 4: every 0.13–0.19 local daemon socket request and reply
 // line matches `proto/sessionpipe/v1/local.proto` and round-trips through the typed door.
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -119,7 +120,7 @@ describe("local daemon socket door (proto/sessionpipe/v1/local.proto)", () => {
 
   it("wires decodeLocalRequest into ControlDaemon.onConn for pool refusals and malformed rejection", async () => {
     const dir = mkdtempSync(path.join(tmp, "d-"));
-    const sock = path.join(dir, "control.sock");
+    const sock = process.platform === "win32" ? `\\\\.\\pipe\\sp-sock-${randomUUID()}` : path.join(dir, "control.sock");
     const daemon = new ControlDaemon({ name: "m", mode: "safe", folders: [], receivers: [] }, dir, sock, {
       now: () => 1700000000000,
       fetch: async () => new Response("{}", { status: 200 }),
