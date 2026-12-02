@@ -575,6 +575,118 @@
       }
     },
     {
+      "id": "ClientService.Top",
+      "service": "ClientService",
+      "method": "Top",
+      "summary": "Show a live local terminal dashboard of coding-agent sessions across every harness.",
+      "description": "Show a live local terminal dashboard of coding-agent sessions across every harness.",
+      "doors": [
+        "cli"
+      ],
+      "daemon": false,
+      "cli": {
+        "name": "top",
+        "usage": "top [--harness NAME] [--active] [--once] [--json] [--interval MS] (live local dashboard of coding agents across every harness on this computer; no server needed)",
+        "group": "Check",
+        "replaces": [],
+        "internal": false,
+        "supports_json": true
+      },
+      "errors": [
+        "invalid_argument"
+      ],
+      "mcp": null,
+      "fields": [
+        {
+          "name": "harness",
+          "description": "Filter to sessions from one harness name.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "active",
+          "description": "Hide ended sessions initially.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        },
+        {
+          "name": "once",
+          "description": "Render one snapshot and exit instead of entering interactive mode.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": true
+        },
+        {
+          "name": "json",
+          "description": "Output structured JSON snapshot instead of terminal UI.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": true
+        },
+        {
+          "name": "interval",
+          "description": "Refresh interval in milliseconds for interactive mode.",
+          "required": false,
+          "positional": false,
+          "flag": null,
+          "secret": false,
+          "cli_only": false
+        }
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "harness": {
+            "type": "string",
+            "description": "Filter to sessions from one harness name."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Hide ended sessions initially."
+          },
+          "once": {
+            "type": "boolean",
+            "description": "Render one snapshot and exit instead of entering interactive mode."
+          },
+          "json": {
+            "type": "boolean",
+            "description": "Output structured JSON snapshot instead of terminal UI."
+          },
+          "interval": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 9007199254740991,
+            "description": "Refresh interval in milliseconds for interactive mode."
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "snapshot": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "snapshot"
+        ]
+      }
+    },
+    {
       "id": "ClientService.Tail",
       "service": "ClientService",
       "method": "Tail",

@@ -63,30 +63,54 @@ export function createTopState(o: CreateTopStateOptions): TopState {
 /** Short, readable folder label from a working directory or git remote URL. */
 export function projectName(cwd?: string, repo?: string): string {
   if (cwd) {
-    const trimmed = cleanToken(cwd).replace(/[\\/]+$/, "");
-    if (!trimmed || trimmed === "~") return "~";
-    const parts = trimmed.split(/[\\/]/).filter(Boolean);
-    return parts.at(-1)!;
+    const parts = cleanToken(cwd).split(/[\\/]/).filter(Boolean);
+    return parts.at(-1) ?? "~";
   }
   if (repo) {
-    const cleaned = cleanToken(repo)
-      .replace(/\/+$/, "")
-      .replace(/\.git$/, "");
-    const parts = cleaned.split(/[/:]/).filter(Boolean);
-    return parts.at(-1) ?? "—";
+    const parts = cleanToken(repo).split(/[/:]/).filter(Boolean);
+    const last = parts.at(-1);
+    return last ? (last.endsWith(".git") ? last.slice(0, -4) || "—" : last) : "—";
   }
   return "—";
 }
 
+function safeDateMs(v: number | undefined, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_DATE_MS ? v : fallback;
+}
+
+/** Format an epoch millisecond timestamp as RFC 3339 UTC without ever throwing RangeError. */
+export function safeIso(ms: number): string {
+  return new Date(safeDateMs(ms, 0)).toISOString();
+}
+
 function parseTime(iso: string | undefined, fallback: number): number {
-  if (!iso) return fallback;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS ? ms : fallback;
+  const fb = safeDateMs(fallback, 0);
+  if (!iso) return fb;
+  return safeDateMs(Date.parse(iso), fb);
 }
 
 function formatClock(ms: number): string {
-  const safe = Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS ? ms : 0;
-  return new Date(safe).toISOString().slice(11, 19);
+  return safeIso(ms).slice(11, 19);
+}
+
+/** Validate untrusted `limits.observed` windows array defensively. */
+export function parseLimits(v: unknown): LimitWindow[] {
+  if (!Array.isArray(v)) return [];
+  const out: LimitWindow[] = [];
+  for (const w of v) {
+    if (
+      typeof w === "object" &&
+      w !== null &&
+      !Array.isArray(w) &&
+      typeof (w as { id?: unknown }).id === "string" &&
+      typeof (w as { used_percent?: unknown }).used_percent === "number" &&
+      Number.isFinite((w as { used_percent: number }).used_percent)
+    ) {
+      const rec = w as LimitWindow;
+      out.push({ ...rec, id: cleanToken(rec.id) });
+    }
+  }
+  return out;
 }
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
@@ -223,9 +247,9 @@ export function formatEventSummary(e: Event): string {
     case "context.compacted":
       return `compacted (${str(d.trigger) ?? "auto"})`;
     case "limits.observed": {
-      const wins = Array.isArray(d.windows) ? (d.windows as LimitWindow[]) : [];
+      const wins = parseLimits(d.windows);
       const first = wins[0];
-      return first ? `limits ${cleanToken(first.id)} ${Math.round(first.used_percent)}%` : "limits observed";
+      return first ? `limits ${first.id} ${Math.round(first.used_percent)}%` : "limits observed";
     }
     case "delegation.started":
       return `delegated to ${str(d.harness) ?? "agent"}`;
@@ -306,7 +330,7 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
   switch (e.type) {
     case "session.started":
       startedAt = at;
-      if (status === "ended") status = "idle";
+      if (status === "ended" || status === "permission" || status === "attention") status = "idle";
       attention = undefined;
       currentTool = undefined;
       live = true;
@@ -351,7 +375,7 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
       if (str(d.reason) === "error") {
         status = "attention";
         attention = {
-          id: str(d.turn_id) ?? cleanToken(e.id),
+          id: str(d.turn_id) ?? cleanToken(typeof e.id === "string" ? e.id : ""),
           kind: "error",
           message: str(d.error) ?? "turn error",
           at,
@@ -446,7 +470,7 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
       const message = str(d.message);
       const agentId = str(d.agent_id);
       attention = {
-        id: str(d.attention_id) ?? cleanToken(e.id),
+        id: str(d.attention_id) ?? cleanToken(typeof e.id === "string" ? e.id : ""),
         kind,
         ...(tool ? { tool } : {}),
         ...(message ? { message } : {}),
@@ -481,7 +505,8 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
       break;
     }
     case "limits.observed": {
-      if (Array.isArray(d.windows)) limits = d.windows as LimitWindow[];
+      const parsed = parseLimits(d.windows);
+      if (parsed.length) limits = parsed;
       break;
     }
     default:
@@ -577,12 +602,11 @@ export function reduceTopState(state: TopState, action: TopAction): TopState {
         const branch = str(r.branch) ?? existing?.branch;
         const model = str(r.model) ?? existing?.model;
         const title = str(r.title) ?? existing?.title;
-        const startedAt = existing
-          ? Math.min(existing.startedAt, r.startedAt ?? existing.startedAt)
-          : (r.startedAt ?? r.lastAt ?? action.now);
-        const lastAt = existing
-          ? Math.max(existing.lastAt, r.lastAt ?? existing.lastAt)
-          : (r.lastAt ?? r.startedAt ?? action.now);
+        const nowMs = safeDateMs(action.now, 0);
+        const rStart = safeDateMs(r.startedAt, existing ? existing.startedAt : safeDateMs(r.lastAt, nowMs));
+        const rLast = safeDateMs(r.lastAt, existing ? existing.lastAt : rStart);
+        const startedAt = existing ? Math.min(existing.startedAt, rStart) : rStart;
+        const lastAt = existing ? Math.max(existing.lastAt, rLast) : rLast;
         const regRunning = r.status === "running" || r.status === "busy";
         let status: SessionStatus;
         if (existing) {
@@ -820,7 +844,7 @@ export function snapshotJson(state: TopState): Record<string, unknown> {
   return {
     version: state.version,
     machine: state.machine,
-    at: new Date(state.now).toISOString(),
+    at: safeIso(state.now),
     filter: { harness: state.harnessFilter, show_ended: state.showEnded, sort: state.sortBy },
     daemon: state.daemon,
     harnesses: {
@@ -841,8 +865,8 @@ export function snapshotJson(state: TopState): Record<string, unknown> {
       ...(s.model !== undefined ? { model: s.model } : {}),
       ...(s.effort !== undefined ? { effort: s.effort } : {}),
       ...(s.title !== undefined ? { title: s.title } : {}),
-      started_at: new Date(s.startedAt).toISOString(),
-      last_at: new Date(s.lastAt).toISOString(),
+      started_at: safeIso(s.startedAt),
+      last_at: safeIso(s.lastAt),
       elapsed_ms: Math.max(0, state.now - (s.turnStartedAt ?? s.startedAt)),
       turns: s.turns,
       tool_count: s.toolCount,

@@ -25,6 +25,7 @@ import type { DaemonInfo, LiveRegistryRow } from "./types.js";
 export const INITIAL_TAIL_BYTES = 256 * 1024;
 /** Maximum size of a harness live-registry JSON file before it is skipped (64 KB). */
 export const MAX_REGISTRY_BYTES = 64 * 1024;
+const MAX_DATE_MS = 8.64e15;
 /** Maximum outbox files tracked per poll. */
 const MAX_OUTBOX_SESSIONS = 60;
 /** Default lookback window for adapter backfill discovery (24 hours). */
@@ -62,15 +63,19 @@ const redactOpt = (v: unknown): string | undefined => {
 const stringList = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 
+const validDateMs = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_DATE_MS ? v : undefined;
+
 /** Validate a parsed outbox event shape defensively so corrupt/null lines never crash top. */
 export function normalizeEvent(raw: unknown): Event | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.type !== "string" || !raw.type) return null;
   if (!isRecord(raw.harness) || typeof raw.harness.name !== "string" || !raw.harness.name) return null;
   if (!isRecord(raw.session) || typeof raw.session.id !== "string" || !raw.session.id) return null;
+  const id = typeof raw.id === "string" ? raw.id : "";
   const data = isRecord(raw.data) ? raw.data : {};
   const time = typeof raw.time === "string" ? raw.time : "";
-  return { ...(raw as unknown as Event), time, data };
+  return { ...(raw as unknown as Event), id, time, data };
 }
 
 /** Find the first byte offset at or after `from` that starts a whole JSONL line. */
@@ -131,11 +136,9 @@ export function readClaudeLiveRegistry(
       const pid = Number(parsed.pid ?? n.slice(0, -5));
       if (!Number.isInteger(pid) || pid <= 0 || !pidAlive(pid)) continue;
       const startedAt =
-        typeof parsed.startedAt === "number"
-          ? parsed.startedAt
-          : typeof parsed.startedAt === "string" && Number.isFinite(Date.parse(parsed.startedAt))
-            ? Date.parse(parsed.startedAt)
-            : mtimeMs;
+        validDateMs(parsed.startedAt) ??
+        (typeof parsed.startedAt === "string" ? validDateMs(Date.parse(parsed.startedAt)) : undefined) ??
+        mtimeMs;
       const cwd = typeof parsed.cwd === "string" && parsed.cwd ? redactSecrets(tilde(parsed.cwd)) : undefined;
       const title = redactOpt(parsed.name);
       const status = redactOpt(parsed.status);

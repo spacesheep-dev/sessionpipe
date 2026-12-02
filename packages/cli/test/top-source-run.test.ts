@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -135,7 +136,8 @@ describe("source helpers", () => {
     const d = tmpDir();
     expect(await queryDaemonStatus(d, {})).toBeNull();
 
-    const sock = path.join(d, "control.sock");
+    const sock =
+      process.platform === "win32" ? `\\\\.\\pipe\\sp-top-test-${randomUUID()}` : path.join(d, "control.sock");
     let reply: unknown = {
       op: "status",
       status: {
@@ -718,7 +720,9 @@ describe("topMain and processTopRuntime", () => {
     expect(normalizeEvent({ type: "a", harness: {} })).toBeNull();
     expect(normalizeEvent({ type: "a", harness: { name: "codex" }, session: {} })).toBeNull();
     const ok = normalizeEvent({ type: "a", harness: { name: "codex" }, session: { id: "s1" } });
-    expect(ok).toEqual({ type: "a", harness: { name: "codex" }, session: { id: "s1" }, time: "", data: {} });
+    expect(ok).toEqual({ id: "", type: "a", harness: { name: "codex" }, session: { id: "s1" }, time: "", data: {} });
+    const okWithId = normalizeEvent({ id: "ev-1", type: "a", harness: { name: "codex" }, session: { id: "s1" } });
+    expect(okWithId?.id).toBe("ev-1");
 
     // mapDaemonStatus defensively validates non-objects and partial/malformed fields
     expect(mapDaemonStatus(null)).toBeNull();
@@ -737,22 +741,31 @@ describe("topMain and processTopRuntime", () => {
       sdk: [],
     });
 
-    // readClaudeLiveRegistry skips symlinks, >64KB files, null JSON, and redacts secrets
+    // readClaudeLiveRegistry skips symlinks, directories, >64KB files, null JSON, out-of-range startedAt, and redacts secrets
     const d = tmpDir();
     const sessionsDir = path.join(d, "sessions");
     mkdirSync(sessionsDir, { recursive: true });
     const target = path.join(d, "secret.txt");
     writeFileSync(target, JSON.stringify({ sessionId: "sym", pid: 10 }));
-    symlinkSync(target, path.join(sessionsDir, "10.json"));
+    if (process.platform !== "win32") symlinkSync(target, path.join(sessionsDir, "10.json"));
+    mkdirSync(path.join(sessionsDir, "14.json"), { recursive: true });
     writeFileSync(path.join(sessionsDir, "11.json"), " ".repeat(MAX_REGISTRY_BYTES + 10));
     writeFileSync(path.join(sessionsDir, "12.json"), "null");
     writeFileSync(
       path.join(sessionsDir, "13.json"),
-      JSON.stringify({ sessionId: "redacted", pid: 13, cwd: `/tmp/${secret}`, name: `Fix ${secret}`, status: "   " }),
+      JSON.stringify({
+        sessionId: "redacted",
+        pid: 13,
+        cwd: `/tmp/${secret}`,
+        name: `Fix ${secret}`,
+        status: "   ",
+        startedAt: 1e20,
+      }),
     );
     const reg = readClaudeLiveRegistry([d], () => true);
     expect(reg).toHaveLength(1);
     expect(reg[0]?.id).toBe("redacted");
+    expect(reg[0]?.startedAt).toBeLessThan(8.64e15);
     expect(reg[0]?.title).toContain("[redacted]");
     expect(reg[0]?.title).not.toContain(secret);
     expect(reg[0]?.cwd).not.toContain(secret);

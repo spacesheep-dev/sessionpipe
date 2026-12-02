@@ -64,6 +64,16 @@ service ClientService {
     option (sessionpipe.v1.mcp_idempotent) = true;
   }
 
+  // Show a live local terminal dashboard of coding-agent sessions across every harness.
+  rpc Top(TopRequest) returns (TopResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "top";
+    option (sessionpipe.v1.cli_usage) = "top [--harness NAME] [--active] [--once] [--json] [--interval MS] (live local dashboard of coding agents across every harness on this computer; no server needed)";
+    option (sessionpipe.v1.cli_group) = "Check";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+  }
+
   // Stream or inspect local events from the machine's outbox as they happen.
   rpc Tail(TailRequest) returns (TailResponse) {
     option (sessionpipe.v1.doors) = DOOR_CLI;
@@ -309,6 +319,28 @@ message DoctorRequest {
 message DoctorResponse {
   // Structured diagnostics report for this machine.
   google.protobuf.Struct report = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe top`.
+message TopRequest {
+  // Filter to sessions from one harness name.
+  string harness = 1;
+  // Hide ended sessions initially.
+  bool active = 2;
+  // Render one snapshot and exit instead of entering interactive mode.
+  bool once = 3 [(sessionpipe.v1.cli_only) = true];
+  // Output structured JSON snapshot instead of terminal UI.
+  bool json = 4 [(sessionpipe.v1.cli_only) = true];
+  // Refresh interval in milliseconds for interactive mode.
+  int32 interval = 5 [(buf.validate.field).int32 = {
+    gte: 100
+  }];
+}
+
+// Result of `sessionpipe top --json`.
+message TopResponse {
+  // Structured snapshot of local sessions, counts, daemon status, and recent events.
+  google.protobuf.Struct snapshot = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // Arguments for `sessionpipe tail`.
