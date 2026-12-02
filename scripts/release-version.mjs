@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIRS = ["cli", "core", "receiver", "conformance"];
+const VERSION_DIRS = ["cli", "core", "skills", "receiver", "conformance"];
 
 const sh = (cmd, args) =>
   execFileSync(cmd, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
@@ -53,14 +54,15 @@ try {
 
 // The version commit is these paths and nothing else.
 const stageVersion = () =>
-  sh("git", ["add", "-A", ".changeset", "package-lock.json", ...DIRS.map((dir) => `packages/${dir}`)]);
+  sh("git", ["add", "-A", ".changeset", "package-lock.json", ...VERSION_DIRS.map((dir) => `packages/${dir}`)]);
 
 const pending = readdirSync(path.join(root, ".changeset")).filter((n) => n.endsWith(".md") && n !== "README.md");
 if (pending.length) {
   sh("npx", ["changeset", "version"]);
   // Changesets leaves package-lock.json alone, and the lock records each workspace's version.
   const lock = readJson("package-lock.json");
-  for (const dir of DIRS) lock.packages[`packages/${dir}`].version = readJson(`packages/${dir}/package.json`).version;
+  for (const dir of VERSION_DIRS)
+    lock.packages[`packages/${dir}`].version = readJson(`packages/${dir}/package.json`).version;
   writeFileSync(path.join(root, "package-lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
 }
 const version = readJson("packages/core/package.json").version;
