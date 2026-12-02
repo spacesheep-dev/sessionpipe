@@ -1,0 +1,53 @@
+{
+  "name": "sessionpipe-skills",
+  "version": "0.19.1",
+  "description": "Cross-harness Agent Skills manager: canonical ~/.agents/skills library, multi-harness linking (Claude Code, Codex, Gemini CLI, Antigravity, Cursor), collections, Git sync, and safe content-addressed bundles. Zero runtime dependencies.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spacesheep-dev/sessionpipe.git",
+    "directory": "packages/skills"
+  },
+  "homepage": "https://sessionpipe.org",
+  "bugs": "https://github.com/spacesheep-dev/sessionpipe/issues",
+  "keywords": [
+    "sessionpipe",
+    "agent-skills",
+    "skills",
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "antigravity",
+    "cursor"
+  ],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "main": "./dist/index.js",
+  "bin": {
+    "sessionpipe-skills": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build.mjs skills"
+  },
+  "dependencies": {},
+  "publishConfig": {
+    "access": "public"
+  }
+}

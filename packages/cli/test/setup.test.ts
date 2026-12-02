@@ -100,6 +100,7 @@ describe.runIf(process.platform !== "win32")("setup preserves installed code and
         "@sessionpipe/core/control": path.join(root, "packages/core/src/control/index.ts"),
         "@sessionpipe/core/service": path.join(root, "packages/core/src/service/index.ts"),
         "@sessionpipe/core/version": path.join(root, "packages/core/src/version.ts"),
+        "@sessionpipe/skills": path.join(root, "packages/skills/src/index.ts"),
       },
       define: { __SESSIONPIPE_VERSION__: JSON.stringify(offered) },
     });

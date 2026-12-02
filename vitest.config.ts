@@ -31,6 +31,7 @@ export default defineConfig({
       "@sessionpipe/core/service": path.resolve(import.meta.dirname, "packages/core/src/service/index.ts"),
       "@sessionpipe/core/version": path.resolve(import.meta.dirname, "packages/core/src/version.ts"),
       "@sessionpipe/core": path.resolve(import.meta.dirname, "packages/core/src/index.ts"),
+      "@sessionpipe/skills": path.resolve(import.meta.dirname, "packages/skills/src/index.ts"),
     },
   },
   test: {

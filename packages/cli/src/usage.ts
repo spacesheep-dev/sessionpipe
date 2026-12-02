@@ -72,6 +72,15 @@ export const GROUPS: readonly { title: string; rows: readonly (readonly [string,
     ],
   },
   {
+    title: "Skills across harnesses",
+    rows: [
+      ["skills [list|inspect]", "List or inspect skills across every harness"],
+      ["skills adopt|add", "Adopt local skills or add from folder or Git"],
+      ["skills link|unlink", "Link a skill across your installed harnesses"],
+      ["skills collections", "Manage skill collections and sync Git repos"],
+    ],
+  },
+  {
     title: "Everywhere",
     rows: [
       ["-h, --help", "A command's usage, without running it"],

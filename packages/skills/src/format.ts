@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: Apache-2.0
+// Agent Skills (SKILL.md) parser, validator, safe directory scanner, and deterministic
+// content hasher. Pure Node builtins, zero runtime dependencies.
+import { createHash } from "node:crypto";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+import { SKILL_LIMITS, type SkillFileEntry, type SkillMeta } from "./types.js";
+
+/** Lowercase slug matching folder names and URL/collection references. */
+export const SKILL_SLUG_RE = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
+
+export const SKILL_IGNORED_NAMES = new Set([".git", "node_modules", ".DS_Store", "__MACOSX"]);
+
+export function isValidSlug(slug: string): boolean {
+  return SKILL_SLUG_RE.test(slug) && !slug.includes("..");
+}
+
+/** Strict relative POSIX path check: no leading slash, backslashes, NUL, control chars, or dot segments. */
+export function isSafeRelPath(relPath: string): boolean {
+  if (!relPath || Buffer.byteLength(relPath, "utf8") > SKILL_LIMITS.pathBytes) return false;
+  if (relPath.startsWith("/") || relPath.endsWith("/") || relPath.includes("\\")) return false;
+  for (let i = 0; i < relPath.length; i++) {
+    const code = relPath.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  const parts = relPath.split("/");
+  for (const part of parts) {
+    if (part === "" || part === "." || part === "..") return false;
+  }
+  return true;
+}
+
+export interface ParsedFrontmatter {
+  fields: Record<string, string>;
+  metadata: Record<string, string>;
+  body: string;
+  problems: string[];
+}
+
+function unquoteScalar(raw: string): string {
+  const s = raw.trim();
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    return s.slice(1, -1).replace(/\\(["\\ntr])/g, (_, ch: string) => {
+      if (ch === "n") return "\n";
+      if (ch === "t") return "\t";
+      if (ch === "r") return "\r";
+      return ch;
+    });
+  }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).replace(/''/g, "'");
+  }
+  return s;
+}
+
+/** Parse YAML frontmatter between the first two `---` delimiters in SKILL.md. */
+export function parseFrontmatter(markdown: string): ParsedFrontmatter {
+  const text = markdown.replace(/\r\n/g, "\n");
+  const lines = text.split("\n");
+  if (lines[0]?.trim() !== "---") {
+    return { fields: {}, metadata: {}, body: text, problems: ["SKILL.md is missing YAML frontmatter (---)"] };
+  }
+  let end = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i]!.trim() === "---") {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) {
+    return { fields: {}, metadata: {}, body: text, problems: ["SKILL.md frontmatter is not closed with ---"] };
+  }
+
+  const fields: Record<string, string> = {};
+  const metadata: Record<string, string> = {};
+  const problems: string[] = [];
+  let inMetadata = false;
+
+  for (let i = 1; i < end; i++) {
+    const line = lines[i]!;
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+
+    if (inMetadata && /^\s+/.test(line)) {
+      const m = /^\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
+      if (m) metadata[m[1]!] = unquoteScalar(m[2]!);
+      continue;
+    }
+    inMetadata = false;
+
+    const match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (!match) {
+      problems.push(`frontmatter line ${i + 1} is not a key: value mapping`);
+      continue;
+    }
+    const key = match[1]!;
+    const rawVal = match[2]!.trim();
+
+    if (key === "metadata" && rawVal === "") {
+      inMetadata = true;
+      continue;
+    }
+
+    if (rawVal === "|" || rawVal === ">" || rawVal === "|-" || rawVal === ">-") {
+      const blockLines: string[] = [];
+      let baseIndent = -1;
+      while (i + 1 < end) {
+        const next = lines[i + 1]!;
+        if (!next.trim()) {
+          blockLines.push("");
+          i++;
+          continue;
+        }
+        const indent = next.length - next.trimStart().length;
+        if (indent === 0) break;
+        if (baseIndent < 0) baseIndent = indent;
+        blockLines.push(next.slice(Math.min(indent, baseIndent)));
+        i++;
+      }
+      const joined = rawVal.startsWith(">")
+        ? blockLines.join(" ").replace(/\s+/g, " ").trim()
+        : blockLines.join("\n").trimEnd();
+      fields[key] = joined;
+      continue;
+    }
+
+    fields[key] = unquoteScalar(rawVal);
+  }
+
+  const body = lines
+    .slice(end + 1)
+    .join("\n")
+    .trimStart();
+  return { fields, metadata, body, problems };
+}
+
+export function sha256Hex(bytes: Uint8Array | string): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Deterministic content hash of a skill's files (sorted by POSIX path). */
+export function hashSkillFiles(files: readonly SkillFileEntry[]): string {
+  const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const h = createHash("sha256");
+  for (const f of sorted) {
+    h.update(`${f.path}\0${f.sha256}\0${f.executable ? "1" : "0"}\n`);
+  }
+  return h.digest("hex");
+}
+
+export interface ScannedSkillFile extends SkillFileEntry {
+  bytes: Buffer;
+}
+
+export interface ReadSkillResult {
+  meta: SkillMeta | null;
+  files: ScannedSkillFile[];
+  problems: string[];
+}
+
+function isInsideRoot(rootReal: string, targetReal: string): boolean {
+  return targetReal === rootReal || targetReal.startsWith(rootReal + path.sep);
+}
+
+/** Scan, validate, and hash a skill folder on disk. */
+export function readSkillDir(dir: string, slugOverride?: string): ReadSkillResult {
+  const problems: string[] = [];
+  const slug = slugOverride ?? path.basename(dir);
+  if (!isValidSlug(slug)) problems.push(`invalid skill slug "${slug}"`);
+
+  let rootReal: string;
+  try {
+    rootReal = realpathSync(dir);
+    if (!statSync(rootReal).isDirectory()) {
+      return { meta: null, files: [], problems: [...problems, "skill path is not a directory"] };
+    }
+  } catch {
+    return { meta: null, files: [], problems: [...problems, "skill directory cannot be read"] };
+  }
+
+  const files: ScannedSkillFile[] = [];
+  let totalBytes = 0;
+
+  const walk = (absDir: string, relPrefix: string): void => {
+    const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"));
+    for (const entry of entries) {
+      if (SKILL_IGNORED_NAMES.has(entry.name)) continue;
+      const absPath = path.join(absDir, entry.name);
+      const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (!isSafeRelPath(relPath)) {
+        problems.push(`unsafe file path "${relPath}"`);
+        continue;
+      }
+
+      const lst = lstatSync(absPath);
+      if (lst.isSymbolicLink()) {
+        let targetReal: string;
+        try {
+          targetReal = realpathSync(absPath);
+        } catch {
+          problems.push(`broken symlink "${relPath}"`);
+          continue;
+        }
+        if (!isInsideRoot(rootReal, targetReal)) {
+          problems.push(`symlink escapes skill directory: "${relPath}"`);
+          continue;
+        }
+        const st = statSync(targetReal);
+        if (st.isDirectory()) {
+          walk(absPath, relPath);
+          continue;
+        }
+        addFile(targetReal, relPath, st.mode);
+        continue;
+      }
+
+      if (lst.isDirectory()) {
+        walk(absPath, relPath);
+        continue;
+      }
+      if (!lst.isFile()) {
+        problems.push(`unsupported file type "${relPath}"`);
+        continue;
+      }
+      addFile(absPath, relPath, lst.mode);
+    }
+  };
+
+  const addFile = (absPath: string, relPath: string, mode: number): void => {
+    if (files.length >= SKILL_LIMITS.files) {
+      problems.push(`exceeds maximum file count (${SKILL_LIMITS.files})`);
+      return;
+    }
+    const bytes = readFileSync(absPath);
+    if (bytes.length > SKILL_LIMITS.fileBytes) {
+      problems.push(`file "${relPath}" exceeds ${SKILL_LIMITS.fileBytes} bytes`);
+      return;
+    }
+    totalBytes += bytes.length;
+    if (totalBytes > SKILL_LIMITS.bundleBytes) {
+      problems.push(`skill exceeds ${SKILL_LIMITS.bundleBytes} bytes total`);
+      return;
+    }
+    files.push({
+      path: relPath,
+      size: bytes.length,
+      sha256: sha256Hex(bytes),
+      executable: (mode & 0o111) !== 0,
+      bytes,
+    });
+  };
+
+  walk(rootReal, "");
+
+  const skillFile = files.find((f) => f.path === "SKILL.md") ?? files.find((f) => f.path === "skill.md");
+  if (!skillFile) {
+    return { meta: null, files, problems: [...problems, "missing SKILL.md"] };
+  }
+
+  const parsed = parseFrontmatter(skillFile.bytes.toString("utf8"));
+  problems.push(...parsed.problems);
+
+  const name = (parsed.fields.name || slug).trim();
+  const description = (parsed.fields.description || "").trim();
+  if (!parsed.fields.name) problems.push("SKILL.md frontmatter missing name");
+  if (name.length > SKILL_LIMITS.nameChars) problems.push(`name exceeds ${SKILL_LIMITS.nameChars} characters`);
+  if (!description) problems.push("SKILL.md frontmatter missing description");
+  if (description.length > SKILL_LIMITS.descriptionChars) {
+    problems.push(`description exceeds ${SKILL_LIMITS.descriptionChars} characters`);
+  }
+
+  const fileEntries: SkillFileEntry[] = files.map(({ bytes: _b, ...entry }) => entry);
+  const hash = hashSkillFiles(fileEntries);
+  const meta: SkillMeta = {
+    slug,
+    name,
+    description,
+    ...(parsed.fields.license ? { license: parsed.fields.license } : {}),
+    ...(parsed.fields.compatibility ? { compatibility: parsed.fields.compatibility } : {}),
+    ...(parsed.fields["allowed-tools"] ? { allowedTools: parsed.fields["allowed-tools"] } : {}),
+    ...(Object.keys(parsed.metadata).length > 0 ? { metadata: parsed.metadata } : {}),
+    hasScripts: files.some((f) => f.path.startsWith("scripts/")),
+    hasReferences: files.some((f) => f.path.startsWith("references/")),
+    hasAssets: files.some((f) => f.path.startsWith("assets/")),
+    hasSpacesheepYaml: files.some((f) => f.path === "spacesheep.yaml"),
+    fileCount: files.length,
+    totalBytes,
+    hash,
+    files: fileEntries,
+  };
+  return { meta, files, problems };
+}

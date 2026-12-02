@@ -8,7 +8,8 @@
       "@sessionpipe/core/schema": ["./packages/core/src/schema/index.ts"],
       "@sessionpipe/core/control": ["./packages/core/src/control/index.ts"],
       "@sessionpipe/core/service": ["./packages/core/src/service/index.ts"],
-      "@sessionpipe/core/version": ["./packages/core/src/version.ts"]
+      "@sessionpipe/core/version": ["./packages/core/src/version.ts"],
+      "@sessionpipe/skills": ["./packages/skills/src/index.ts"]
     }
   },
   "include": [

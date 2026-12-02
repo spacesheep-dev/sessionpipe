@@ -33,6 +33,7 @@ const PLANS = {
       version: "src/version.ts",
     },
   },
+  skills: { entries: { index: "src/index.ts", cli: "src/cli.ts" }, bundleWorkspace: true },
   cli: {
     entries: { index: "src/index.ts", cli: "src/cli.ts", hook: "src/hook.ts", worker: "src/worker.ts" },
     bundleWorkspace: true,
@@ -69,6 +70,7 @@ const result = await build({
         "@sessionpipe/core/control": path.join(root, "packages/core/src/control/index.ts"),
         "@sessionpipe/core/service": path.join(root, "packages/core/src/service/index.ts"),
         "@sessionpipe/core/version": path.join(root, "packages/core/src/version.ts"),
+        "@sessionpipe/skills": path.join(root, "packages/skills/src/index.ts"),
       }
     : {},
   banner: { js: `// ${pkg.name} ${pkg.version} · Apache-2.0 · https://sessionpipe.org` },

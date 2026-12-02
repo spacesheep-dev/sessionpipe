@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+// Public exports of sessionpipe-skills: zero-dependency Agent Skills manager for
+// canonical ~/.agents/skills libraries, multi-harness projections, collections, Git sync,
+// and content-addressed .tar.gz bundles.
+export {
+  type BundleFile,
+  extractSkillBundle,
+  type PackedBundle,
+  packSkillDir,
+  packSkillFiles,
+  type UnpackedBundle,
+  unpackSkillBundle,
+} from "./archive.js";
+export { type SkillsCliOptions, skillsMain } from "./commands.js";
+export {
+  hashSkillFiles,
+  isSafeRelPath,
+  isValidSlug,
+  type ParsedFrontmatter,
+  parseFrontmatter,
+  type ReadSkillResult,
+  readSkillDir,
+  type ScannedSkillFile,
+  SKILL_IGNORED_NAMES,
+  SKILL_SLUG_RE,
+  sha256Hex,
+} from "./format.js";
+export {
+  deriveCollectionId,
+  type GitRunner,
+  normalizeGitRepo,
+  type SyncGitOptions,
+  type SyncGitResult,
+  syncGitCollection,
+} from "./git.js";
+export {
+  canonicalSkillsDir,
+  detectedHarnesses,
+  type HarnessSkillTarget,
+  harnessTargets,
+  isSkillHarnessId,
+  type LinkDeps,
+  projectToHarness,
+  readSymlinkTarget,
+  removeProjection,
+  resolveHome,
+  safeRealpath,
+  skillsStateFile,
+} from "./harnesses.js";
+export {
+  type AdoptOptions,
+  adoptSkill,
+  buildSkillInventory,
+  deleteCollection,
+  discoverSkills,
+  type InstallBundleOptions,
+  type InstallOptions,
+  installSkillBundle,
+  installSkillFromDir,
+  linkSkill,
+  listCollections,
+  readSkillsState,
+  removeSkill,
+  unlinkSkill,
+  upsertCollection,
+  writeSkillsState,
+} from "./store.js";
+export {
+  type DiscoveredSkill,
+  type ManagedSkillRecord,
+  SKILL_HARNESS_IDS,
+  SKILL_LIMITS,
+  type SkillCollection,
+  type SkillCollectionSource,
+  type SkillFileEntry,
+  type SkillHarnessId,
+  type SkillInventory,
+  type SkillInventoryItem,
+  type SkillLinkKind,
+  type SkillLinkStatus,
+  type SkillMeta,
+  type SkillSource,
+  type SkillsEnv,
+  type SkillsState,
+} from "./types.js";
