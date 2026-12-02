@@ -8,11 +8,11 @@ import os from "node:os";
 import path from "node:path";
 import { type ControlCommand, SKILLS_SESSION } from "@sessionpipe/core/control";
 import { validate } from "@sessionpipe/core/schema";
-import { packSkillDir, upsertCollection } from "@sessionpipe/skills";
+import { packSkillDir, packSkillFiles, skillsStateFile, upsertCollection } from "@sessionpipe/skills";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ControlDaemon, type DaemonDeps } from "../src/control/daemon.js";
 import { FileProblem } from "../src/control/files.js";
-import { helloSkills, runSkillCommand } from "../src/control/skills.js";
+import { bundleRequiresConfirm, helloSkills, runSkillCommand } from "../src/control/skills.js";
 import type { ControlConfig } from "../src/control/store.js";
 import { FakeReceiver } from "./helpers/receiver.js";
 
@@ -209,6 +209,116 @@ describe("control skills unit helpers", () => {
     );
     expect(fileErr).toEqual({ outcome: "failed", code: "file", detail: "404 missing" });
   });
+
+  it("filters invalid slugs/collections, truncates unicode names safely, and survives discovery errors", () => {
+    mkdirSync(path.join(home, ".claude", "skills"), { recursive: true });
+    // Invalid slug in harness folder must be omitted from hello.skills
+    writeSkillFixture(path.join(home, ".claude", "skills", "MyInvalidSlug"), "MyInvalidSlug");
+    // Valid slug with >128 surrogate-pair chars and an empty-name skill
+    const emojiDir = path.join(home, ".agents", "skills", "emoji-skill");
+    mkdirSync(emojiDir, { recursive: true });
+    writeFileSync(path.join(emojiDir, "SKILL.md"), `---\nname: ${"🚀".repeat(140)}\ndescription: Emoji\n---\nHi\n`);
+    const blankDir = path.join(home, ".agents", "skills", "blank-name");
+    mkdirSync(blankDir, { recursive: true });
+    writeFileSync(path.join(blankDir, "SKILL.md"), `---\nname: "   "\ndescription: Blank\n---\nHi\n`);
+    // Simulate a hand-edited skills.json with an invalid collection id
+    const statePath = skillsStateFile({ home, env: {} });
+    mkdirSync(path.dirname(statePath), { recursive: true });
+    writeFileSync(
+      statePath,
+      JSON.stringify({
+        v: 1,
+        collections: [{ id: "Bad Collection!", name: "Bad", source: { kind: "local" }, skills: ["emoji-skill"] }],
+        skills: {},
+      }),
+    );
+
+    const inv = helloSkills({ home, env: {} });
+    expect(inv.items.map((i) => i.slug)).toEqual(["blank-name", "emoji-skill"]);
+    expect(inv.items[0]!.name).toBe("blank-name");
+    expect(Array.from(inv.items[1]!.name)).toHaveLength(128);
+    expect(inv.items[1]!.collections).toBeUndefined();
+
+    // Unreadable skillsDir (regular file → ENOTDIR) never throws
+    const notADir = path.join(tmp, "not-a-dir");
+    writeFileSync(notADir, "file");
+    expect(helloSkills({ home, env: {}, skillsDir: notADir })).toEqual({ items: [], harnesses: ["claude-code"] });
+  });
+
+  it("gates executable or non-prompt bundle files behind passkey confirm and pre-checks unmanaged conflicts", async () => {
+    expect(
+      bundleRequiresConfirm([
+        { path: "SKILL.md", executable: false },
+        { path: "references/guide.md", executable: false },
+        { path: "assets/diagram.svg", executable: false },
+      ]),
+    ).toBe(false);
+    expect(bundleRequiresConfirm([{ path: "SKILL.md" }, { path: "Scripts/Run.sh" }])).toBe(true);
+    expect(bundleRequiresConfirm([{ path: "SKILL.md" }, { path: "run.sh" }])).toBe(true);
+    expect(bundleRequiresConfirm([{ path: "SKILL.md" }, { path: "references/doc.md", executable: true }])).toBe(true);
+
+    // Unmanaged skill in ~/.claude/skills/foo blocks non-overwrite install BEFORE writing canonical ~/.agents/skills/foo
+    mkdirSync(path.join(home, ".codex", "skills"), { recursive: true });
+    writeSkillFixture(path.join(home, ".claude", "skills", "foo"), "foo");
+    const packedBytes = packSkillFiles([
+      { path: "SKILL.md", bytes: new TextEncoder().encode("---\nname: foo\ndescription: x\n---\n") },
+    ]);
+    const res = await runSkillCommand(
+      {
+        v: 1,
+        t: "sessionpipe.control",
+        machine: rx.machine,
+        kind: "skill",
+        session: SKILLS_SESSION,
+        skill_action: "install",
+        skill_slug: "foo",
+        skill_harnesses: ["codex", "claude-code"],
+        files: [{ name: "foo.tar.gz", type: "application/gzip", size: packedBytes.length, sha256: "A".repeat(43) }],
+        nonce: "n".repeat(22),
+        iat: 1,
+      } as ControlCommand,
+      { via: "grant", fetchBundle: async () => packedBytes, env: { home, env: {} } },
+    );
+    expect(res).toMatchObject({ outcome: "refused", code: "skill" });
+    expect(existsSync(path.join(home, ".agents", "skills", "foo"))).toBe(false);
+
+    // An existing canonical symlink passes pre-flight cleanly (then installSkillBundle refuses only because canonical exists)
+    rmSync(path.join(home, ".claude", "skills", "foo"), { recursive: true, force: true });
+    const first = await runSkillCommand(
+      {
+        v: 1,
+        t: "sessionpipe.control",
+        machine: rx.machine,
+        kind: "skill",
+        session: SKILLS_SESSION,
+        skill_action: "install",
+        skill_slug: "foo",
+        skill_harnesses: ["claude-code"],
+        files: [{ name: "foo.tar.gz", type: "application/gzip", size: packedBytes.length, sha256: "A".repeat(43) }],
+        nonce: "n".repeat(22),
+        iat: 1,
+      } as ControlCommand,
+      { via: "grant", fetchBundle: async () => packedBytes, env: { home, env: {} } },
+    );
+    expect(first).toMatchObject({ outcome: "delivered" });
+    const second = await runSkillCommand(
+      {
+        v: 1,
+        t: "sessionpipe.control",
+        machine: rx.machine,
+        kind: "skill",
+        session: SKILLS_SESSION,
+        skill_action: "install",
+        skill_slug: "foo",
+        skill_harnesses: ["claude-code"],
+        files: [{ name: "foo.tar.gz", type: "application/gzip", size: packedBytes.length, sha256: "A".repeat(43) }],
+        nonce: "n".repeat(22),
+        iat: 1,
+      } as ControlCommand,
+      { via: "grant", fetchBundle: async () => packedBytes, env: { home, env: {} } },
+    );
+    expect(second).toMatchObject({ outcome: "refused", code: "skill" });
+  });
 });
 
 describe("control daemon skills integration", () => {
@@ -363,5 +473,13 @@ describe("control daemon skills integration", () => {
     });
     expect(removeAll).toMatchObject({ outcome: "delivered", detail: "removed notes (canonical deleted)" });
     expect(existsSync(path.join(home, ".agents", "skills", "notes"))).toBe(false);
+
+    // 9. Refused skill error through daemon (nonexistent link target) refreshes hello cleanly
+    const refusedLink = await sendSkill({
+      skill_action: "link",
+      skill_slug: "does-not-exist",
+      skill_harnesses: ["claude-code"],
+    });
+    expect(refusedLink).toMatchObject({ outcome: "refused", code: "skill" });
   });
 });

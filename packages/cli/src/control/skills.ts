@@ -2,17 +2,24 @@
 // Remote skills management for the control daemon (spec/CONTROL.md §2 `skills`, §6 `skill`):
 // reports the machine's skills inventory in `hello` and executes signed `skill` commands
 // against the local canonical library (`~/.agents/skills`) and installed harnesses.
+import { lstatSync } from "node:fs";
+import path from "node:path";
 import type { ControlCommand, ControlFile } from "@sessionpipe/core/control";
 import {
   adoptSkill,
+  canonicalSkillsDir,
   detectedHarnesses,
   discoverSkills,
+  harnessTargets,
   installSkillBundle,
   isSkillHarnessId,
+  isValidSlug,
   linkSkill,
+  readSymlinkTarget,
   removeSkill,
   type SkillHarnessId,
   type SkillsEnv,
+  safeRealpath,
   unlinkSkill,
   unpackSkillBundle,
 } from "@sessionpipe/skills";
@@ -20,6 +27,7 @@ import { FileProblem } from "./files.js";
 
 const HELLO_SKILLS_MAX = 200;
 const HELLO_COLLECTIONS_MAX = 20;
+const HELLO_NAME_MAX_CHARS = 128;
 
 export interface HelloSkillItem {
   slug: string;
@@ -40,21 +48,48 @@ export type SkillOutcome =
   | { outcome: "delivered"; detail: string }
   | { outcome: "refused" | "failed"; code: string; detail: string };
 
-/** Build the compact `hello.skills` inventory (CONTROL.md §2 `skills`). Never carries local paths. */
+/** Truncate a skill display name by Unicode code points so surrogate pairs are never split. */
+function safeHelloName(name: string, fallbackSlug: string): string {
+  const trimmed = Array.from(name.trim()).slice(0, HELLO_NAME_MAX_CHARS).join("").trim();
+  return trimmed || fallbackSlug;
+}
+
+/** Build the compact `hello.skills` inventory (CONTROL.md §2 `skills`). Never carries local paths
+ *  and never throws if local skill folders contain unreadable entries. */
 export function helloSkills(env?: SkillsEnv): HelloSkills {
-  const skills = discoverSkills(env);
-  return {
-    items: skills.slice(0, HELLO_SKILLS_MAX).map((s) => ({
-      slug: s.slug,
-      name: s.name.slice(0, 128),
-      hash: s.hash,
-      harnesses: s.harnesses,
-      source: s.source,
-      ...(s.hasScripts ? { has_scripts: true } : {}),
-      ...(s.collections.length ? { collections: s.collections.slice(0, HELLO_COLLECTIONS_MAX) } : {}),
-    })),
-    harnesses: detectedHarnesses(env),
-  };
+  const harnesses = detectedHarnesses(env);
+  try {
+    const items = discoverSkills(env)
+      .filter((s) => isValidSlug(s.slug))
+      .slice(0, HELLO_SKILLS_MAX)
+      .map((s) => {
+        const collections = s.collections.filter((c) => isValidSlug(c)).slice(0, HELLO_COLLECTIONS_MAX);
+        return {
+          slug: s.slug,
+          name: safeHelloName(s.name, s.slug),
+          hash: s.hash,
+          harnesses: s.harnesses,
+          source: s.source,
+          ...(s.hasScripts ? { has_scripts: true } : {}),
+          ...(collections.length ? { collections } : {}),
+        };
+      });
+    return { items, harnesses };
+  } catch {
+    return { items: [], harnesses };
+  }
+}
+
+/** Returns true when a bundle carries runnable or non-prompt files (any executable bit, or any
+ *  path outside `SKILL.md`, `references/`, and `assets/`, matched case-insensitively). */
+export function bundleRequiresConfirm(files: readonly { path: string; executable?: boolean }[]): boolean {
+  for (const f of files) {
+    if (f.executable) return true;
+    const lower = f.path.toLowerCase();
+    if (lower === "skill.md" || lower.startsWith("references/") || lower.startsWith("assets/")) continue;
+    return true;
+  }
+  return false;
 }
 
 function toSkillHarnesses(ids: readonly string[]): SkillHarnessId[] {
@@ -66,6 +101,37 @@ function toSkillHarnesses(ids: readonly string[]): SkillHarnessId[] {
   return out;
 }
 
+/** Pre-flight check for unmanaged harness entries before `installSkillBundle` touches disk,
+ *  avoiding partial canonical writes when a subsequent non-forced `linkSkill` would refuse. */
+function findUnmanagedHarnessConflict(
+  slug: string,
+  harnesses: readonly SkillHarnessId[],
+  env?: SkillsEnv,
+): string | null {
+  const canonical = path.join(canonicalSkillsDir(env), slug);
+  const canonicalReal = safeRealpath(canonical);
+  const byId = new Map(harnessTargets(env).map((t) => [t.id, t]));
+  for (const id of harnesses) {
+    const target = byId.get(id)!;
+    if (target.readsCanonicalNatively) continue;
+    const dst = path.join(target.skillsDir, slug);
+    let exists = false;
+    try {
+      lstatSync(dst);
+      exists = true;
+    } catch {
+      exists = false;
+    }
+    if (!exists) continue;
+    const linkTarget = readSymlinkTarget(dst);
+    const resolved = linkTarget !== null ? safeRealpath(linkTarget) : null;
+    if (!canonicalReal || resolved !== canonicalReal) {
+      return `refusing to overwrite unmanaged skill at ${dst} (pass overwrite=true to replace)`;
+    }
+  }
+  return null;
+}
+
 export interface SkillRunContext {
   via: "grant" | "confirm";
   fetchBundle: (file: ControlFile) => Promise<Uint8Array>;
@@ -73,8 +139,8 @@ export interface SkillRunContext {
 }
 
 /** Run one verified `skill` control command (CONTROL.md §6 `skill`).
- *  Installing any skill bundle that contains `scripts/` requires an explicit passkey
- *  `confirm` (never a day grant), checked against the unpacked bundle before touching disk. */
+ *  Installing any skill bundle that contains executable or non-prompt files requires an explicit
+ *  passkey `confirm` (never a day grant), checked against the unpacked bundle before touching disk. */
 export async function runSkillCommand(cmd: ControlCommand, ctx: SkillRunContext): Promise<SkillOutcome> {
   const slug = cmd.skill_slug as string;
   try {
@@ -83,18 +149,21 @@ export async function runSkillCommand(cmd: ControlCommand, ctx: SkillRunContext)
         const file = (cmd.files as ControlFile[])[0] as ControlFile;
         const bytes = await ctx.fetchBundle(file);
         const unpacked = unpackSkillBundle(bytes, cmd.skill_hash);
-        const hasScripts = unpacked.files.some((f) => f.path.startsWith("scripts/"));
-        if (hasScripts && ctx.via !== "confirm") {
+        if (bundleRequiresConfirm(unpacked.files) && ctx.via !== "confirm") {
           return {
             outcome: "refused",
             code: "confirm_required",
-            detail: "installing a skill with scripts/ needs a fresh confirm, not a day grant",
+            detail: "installing a skill with scripts or runnable files needs a fresh confirm, not a day grant",
           };
         }
-        const harnesses = cmd.skill_harnesses ? toSkillHarnesses(cmd.skill_harnesses) : undefined;
+        const harnesses = cmd.skill_harnesses ? toSkillHarnesses(cmd.skill_harnesses) : detectedHarnesses(ctx.env);
+        if (!cmd.skill_overwrite) {
+          const conflict = findUnmanagedHarnessConflict(slug, harnesses, ctx.env);
+          if (conflict) return { outcome: "refused", code: "skill", detail: conflict };
+        }
         const installed = installSkillBundle(slug, bytes, {
           ...ctx.env,
-          ...(harnesses ? { harnesses } : {}),
+          harnesses,
           ...(cmd.skill_hash ? { expectedHash: cmd.skill_hash } : {}),
           ...(cmd.skill_overwrite ? { overwrite: true } : {}),
         });
