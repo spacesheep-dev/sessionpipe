@@ -26,6 +26,38 @@ enum ControlKind {
   CONTROL_KIND_KEY_ADD = 5 [(sessionpipe.v1.word) = "key.add"];
   // Change the machine's account pool.
   CONTROL_KIND_POOL = 6;
+  // Manage Agent Skills on the machine.
+  CONTROL_KIND_SKILL = 7;
+}
+
+// What a `skill` command asks of the machine's skills library (CONTROL.md §6 `skill`).
+enum SkillAction {
+  // None.
+  SKILL_ACTION_UNSPECIFIED = 0;
+  // Install a skill bundle into the canonical library and link across harnesses.
+  SKILL_ACTION_INSTALL = 1;
+  // Link an installed skill into one or more harnesses.
+  SKILL_ACTION_LINK = 2;
+  // Unlink a skill from one or more harnesses.
+  SKILL_ACTION_UNLINK = 3;
+  // Promote an existing harness-local skill into the canonical library.
+  SKILL_ACTION_ADOPT = 4;
+  // Unlink a skill (and optionally remove its canonical folder).
+  SKILL_ACTION_REMOVE = 5;
+}
+
+// Where a skill on the machine comes from.
+enum SkillSource {
+  // None.
+  SKILL_SOURCE_UNSPECIFIED = 0;
+  // Installed and managed in ~/.agents/skills.
+  SKILL_SOURCE_MANAGED = 1;
+  // Symlinked into ~/.agents/skills or a harness folder.
+  SKILL_SOURCE_SYMLINK = 2;
+  // Discovered unmanaged in a harness folder.
+  SKILL_SOURCE_DISCOVERED = 3;
+  // Read-only Claude.ai synced skill under ~/.claude/skills/synced.
+  SKILL_SOURCE_CLAUDE_SYNCED = 4 [(sessionpipe.v1.word) = "claude-synced"];
 }
 
 // What a `pool` command asks of the machine's account pool (CONTROL.md §6 `pool`).
@@ -396,6 +428,27 @@ message ControlCommand {
     (google.api.field_behavior) = REQUIRED,
     (buf.validate.field).int64.gte = 1
   ];
+  // skill (session `sessionpipe:skills`): what to do with the machine's skills library.
+  SkillAction skill_action = 23;
+  // skill: the skill slug being acted on.
+  string skill_slug = 24 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9._-]{0,63}$"];
+  // skill: harnesses to link or unlink (install, link, unlink, adopt).
+  repeated string skill_harnesses = 25 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 10
+    unique: true
+    items: {
+      string: {pattern: "^[a-z][a-z0-9-]{0,39}$"}
+    }
+  }];
+  // skill install: expected canonical content SHA-256 hex digest.
+  string skill_hash = 26 [(buf.validate.field).string.pattern = "^[a-f0-9]{64}$"];
+  // skill adopt: source harness holding the unmanaged skill.
+  string skill_from = 27 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{0,39}$"];
+  // skill install or link: replace existing canonical folder or unmanaged projection.
+  bool skill_overwrite = 28;
+  // skill remove: also delete the canonical skill folder in ~/.agents/skills.
+  bool skill_remove_canonical = 29;
 }
 
 // A day grant's signed string: a passkey vouches for a device key for ≤ 24 h.
@@ -928,6 +981,69 @@ message StartOptions {
   bool any_model = 4;
 }
 
+// One skill discovered on the machine, as its hello reports it (CONTROL.md §2 `skills`).
+message ControlHelloSkill {
+  // The skill's canonical slug.
+  string slug = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9._-]{0,63}$"
+  ];
+  // Display name from SKILL.md frontmatter (or slug fallback).
+  string name = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+  // Canonical SHA-256 hex digest of the skill's files.
+  string hash = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.pattern = "^[a-f0-9]{64}$"
+  ];
+  // Harnesses where this skill is currently available.
+  repeated string harnesses = 4 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).repeated = {
+      max_items: 10
+      items: {
+        string: {pattern: "^[a-z][a-z0-9-]{0,39}$"}
+      }
+    }
+  ];
+  // How the skill is stored on this machine.
+  SkillSource source = 5 [(google.api.field_behavior) = REQUIRED];
+  // True when the skill contains files under scripts/.
+  bool has_scripts = 6;
+  // Collection ids this skill belongs to on this machine.
+  repeated string collections = 7 [(buf.validate.field).repeated = {
+    max_items: 20
+    items: {
+      string: {pattern: "^[a-z0-9][a-z0-9._-]{0,63}$"}
+    }
+  }];
+}
+
+// The machine's skills inventory (CONTROL.md §2 `skills`): present in every hello of a
+// daemon that knows skills, so a receiver tells "no skills" from "an old daemon".
+message ControlHelloSkills {
+  // Skills discovered across the canonical library and harness folders.
+  repeated ControlHelloSkill items = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).repeated.max_items = 200
+  ];
+  // Skill-capable harnesses detected on this machine.
+  repeated string harnesses = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).repeated = {
+      max_items: 10
+      items: {
+        string: {pattern: "^[a-z][a-z0-9-]{0,39}$"}
+      }
+    }
+  ];
+}
+
 // `POST {control}/hello`: what the machine can do right now.
 message ControlHello {
   // The machine's name.
@@ -1012,4 +1128,7 @@ message ControlHello {
   bool ask = 15;
   // As in control-pair.json.
   bool handoff = 16;
+  // The machine's skills inventory, when its daemon supports skill commands; sent again
+  // after a skill command succeeds. Absent on daemons that predate skills.
+  ControlHelloSkills skills = 17;
 }

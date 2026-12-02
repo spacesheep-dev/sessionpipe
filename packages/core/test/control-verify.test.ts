@@ -30,6 +30,9 @@ import {
   parseSessionRef,
   RS256,
   type SignedCommand,
+  SKILL_ACTIONS,
+  SKILL_HARNESSES_MAX,
+  SKILLS_SESSION,
   START_PERMISSIONS,
   sameBytes,
   sha256,
@@ -129,7 +132,7 @@ describe("verifyCommand", () => {
       expect(parseCommand(commandStr({ ...fields, files: [f] }))).toMatchObject({
         ok: false,
         code: "bad_fields",
-        why: "only a start or a prompt carries files",
+        why: "only a start, prompt, or skill install carries files",
       });
     const st = (files: unknown) => parseCommand(commandStr({ kind: "start", cwd: "/tmp", files }));
     expect(st([f]).ok).toBe(true);
@@ -308,6 +311,127 @@ describe("parseCommand", () => {
     expect(code({ pool_action: "on" })).toBe("bad_fields: only a pool command carries pool fields");
     expect(code({ kind: "cancel", text: undefined, pool_account: acc })).toBe(
       "bad_fields: only a pool command carries pool fields",
+    );
+  });
+
+  it("skill: the skills session, one action, and exactly that action's fields", () => {
+    const bundle = { name: "writer.tar.gz", type: "application/gzip", size: 512, sha256: "A".repeat(43) };
+    const hash = "a".repeat(64);
+    const skill = (f: Record<string, unknown>) =>
+      code({ kind: "skill", session: SKILLS_SESSION, text: undefined, ...f });
+    expect(SKILL_ACTIONS).toEqual(["install", "link", "unlink", "adopt", "remove"]);
+
+    // Valid forms
+    expect(skill({ skill_action: "install", skill_slug: "writer", files: [bundle] })).toBe("ok");
+    expect(
+      skill({
+        skill_action: "install",
+        skill_slug: "writer",
+        files: [bundle],
+        skill_harnesses: ["claude-code", "codex"],
+        skill_hash: hash,
+        skill_overwrite: true,
+        note: "push from gui",
+      }),
+    ).toBe("ok");
+    expect(
+      skill({ skill_action: "link", skill_slug: "writer", skill_harnesses: ["claude-code"], skill_overwrite: false }),
+    ).toBe("ok");
+    expect(skill({ skill_action: "unlink", skill_slug: "writer", skill_harnesses: ["claude-code"] })).toBe("ok");
+    expect(skill({ skill_action: "adopt", skill_slug: "writer" })).toBe("ok");
+    expect(
+      skill({
+        skill_action: "adopt",
+        skill_slug: "writer",
+        skill_from: "claude-code",
+        skill_harnesses: ["claude-code", "gemini-cli"],
+      }),
+    ).toBe("ok");
+    expect(skill({ skill_action: "remove", skill_slug: "writer" })).toBe("ok");
+    expect(skill({ skill_action: "remove", skill_slug: "writer", skill_remove_canonical: true })).toBe("ok");
+
+    // Bad session, action, slug
+    expect(code({ kind: "skill", text: undefined, skill_action: "remove", skill_slug: "writer" })).toBe(
+      `bad_session: a skill command names ${SKILLS_SESSION}`,
+    );
+    expect(skill({ skill_action: "sync", skill_slug: "writer" })).toMatch(
+      /^bad_fields: a skill command's action is one of /,
+    );
+    for (const badSlug of ["", "BadSlug", "-lead", "a".repeat(65), 123, null])
+      expect(skill({ skill_action: "remove", skill_slug: badSlug }), String(badSlug)).toMatch(
+        /^bad_fields: a skill slug is /,
+      );
+
+    // Files rules
+    expect(skill({ skill_action: "install", skill_slug: "writer" })).toBe(
+      "bad_fields: install carries a skill bundle in files",
+    );
+    expect(skill({ skill_action: "install", skill_slug: "writer", files: [] })).toBe(
+      "bad_fields: files is a list of 1 to 10 files",
+    );
+    expect(
+      skill({
+        skill_action: "install",
+        skill_slug: "writer",
+        files: [bundle, { ...bundle, name: "other.tar.gz" }],
+      }),
+    ).toBe("bad_fields: install carries exactly one skill bundle file");
+    expect(skill({ skill_action: "remove", skill_slug: "writer", files: [bundle] })).toBe(
+      "bad_fields: remove carries no files",
+    );
+
+    // Harnesses rules
+    expect(skill({ skill_action: "link", skill_slug: "writer" })).toBe("bad_fields: link names at least one harness");
+    expect(skill({ skill_action: "unlink", skill_slug: "writer" })).toBe(
+      "bad_fields: unlink names at least one harness",
+    );
+    expect(skill({ skill_action: "remove", skill_slug: "writer", skill_harnesses: ["claude-code"] })).toBe(
+      "bad_fields: remove carries no harnesses",
+    );
+    for (const bad of [[], Array.from({ length: SKILL_HARNESSES_MAX + 1 }, (_, i) => `h${i}`), "claude-code"])
+      expect(skill({ skill_action: "link", skill_slug: "writer", skill_harnesses: bad })).toBe(
+        `bad_fields: skill_harnesses is a list of 1 to ${SKILL_HARNESSES_MAX} harnesses`,
+      );
+    for (const bad of [[1], ["BadHarness"], [""]])
+      expect(skill({ skill_action: "link", skill_slug: "writer", skill_harnesses: bad })).toBe(
+        "bad_fields: each harness is a lowercase harness id",
+      );
+    expect(skill({ skill_action: "link", skill_slug: "writer", skill_harnesses: ["codex", "codex"] })).toBe(
+      "bad_fields: skill_harnesses names each harness once",
+    );
+
+    // Hash, from, overwrite, remove_canonical rules
+    expect(skill({ skill_action: "remove", skill_slug: "writer", skill_hash: hash })).toBe(
+      "bad_fields: remove carries no skill_hash",
+    );
+    expect(skill({ skill_action: "install", skill_slug: "writer", files: [bundle], skill_hash: "short" })).toBe(
+      "bad_fields: skill_hash is a 64-character lowercase hex SHA-256",
+    );
+    expect(skill({ skill_action: "remove", skill_slug: "writer", skill_from: "claude-code" })).toBe(
+      "bad_fields: remove carries no skill_from",
+    );
+    expect(skill({ skill_action: "adopt", skill_slug: "writer", skill_from: "BAD" })).toBe(
+      "bad_fields: skill_from is a lowercase harness id",
+    );
+    expect(skill({ skill_action: "remove", skill_slug: "writer", skill_overwrite: true })).toBe(
+      "bad_fields: remove carries no skill_overwrite",
+    );
+    expect(skill({ skill_action: "link", skill_slug: "writer", skill_harnesses: ["codex"], skill_overwrite: 1 })).toBe(
+      "bad_fields: skill_overwrite is a boolean",
+    );
+    expect(skill({ skill_action: "adopt", skill_slug: "writer", skill_remove_canonical: true })).toBe(
+      "bad_fields: adopt carries no skill_remove_canonical",
+    );
+    expect(skill({ skill_action: "remove", skill_slug: "writer", skill_remove_canonical: "yes" })).toBe(
+      "bad_fields: skill_remove_canonical is a boolean",
+    );
+
+    // Cross-kind rejections
+    expect(code({ skill_action: "remove", skill_slug: "writer" })).toBe(
+      "bad_fields: only a skill command carries skill fields",
+    );
+    expect(skill({ skill_action: "remove", skill_slug: "writer", text: "nope" })).toBe(
+      "bad_fields: the command carries a field its kind doesn't have: text",
     );
   });
 

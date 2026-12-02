@@ -62,12 +62,24 @@ export const narrower = (a: StartPermission, b: StartPermission): StartPermissio
 
 export const COMMAND_TYPE = "sessionpipe.control";
 export const GRANT_TYPE = "sessionpipe.grant";
-export const CONTROL_KINDS = ["prompt", "permission.answer", "cancel", "start", "key.add", "pool"] as const;
+export const CONTROL_KINDS = ["prompt", "permission.answer", "cancel", "start", "key.add", "pool", "skill"] as const;
 /** The session a `key.add` names: the machine's own key store, not a coding session. */
 export const KEY_STORE_SESSION = "sessionpipe:keys";
 /** The session a `pool` names: the machine's account pool (CONTROL.md §6 `pool`). */
 export const POOL_SESSION = "sessionpipe:pool";
+/** The session a `skill` names: the machine's skills library (CONTROL.md §6 `skill`). */
+export const SKILLS_SESSION = "sessionpipe:skills";
 export type ControlKind = (typeof CONTROL_KINDS)[number];
+/** What a `skill` command may ask (CONTROL.md §6 `skill`). Closed: an action added later
+ *  is refused by every machine that predates it. */
+export const SKILL_ACTIONS = ["install", "link", "unlink", "adopt", "remove"] as const;
+export type SkillAction = (typeof SKILL_ACTIONS)[number];
+/** A canonical skill slug. */
+export const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** A canonical skill content SHA-256 hex digest. */
+export const SKILL_HASH_RE = /^[a-f0-9]{64}$/;
+/** At most this many harnesses in one `skill` command. */
+export const SKILL_HARNESSES_MAX = 10;
 /** What a `pool` command may ask (CONTROL.md §6 `pool`). Closed: an action added later
  *  is refused by every machine that predates it. */
 export const POOL_ACTIONS = [
@@ -191,6 +203,20 @@ export interface ControlCommand {
   /** start, prompt: `<harness>:<id>` of a session on the same machine that gets the
    *  answer as a message once the turn ends (CONTROL.md §6, a handoff). */
   reply_to?: string;
+  /** skill only (session `sessionpipe:skills`): what to do with the machine's skills library. */
+  skill_action?: SkillAction;
+  /** skill: the skill slug being acted on. */
+  skill_slug?: string;
+  /** skill: harnesses to link or unlink (install, link, unlink, adopt). */
+  skill_harnesses?: string[];
+  /** skill install: expected canonical content SHA-256 hex digest. */
+  skill_hash?: string;
+  /** skill adopt: source harness holding the unmanaged skill. */
+  skill_from?: string;
+  /** skill install or link: overwrite existing canonical folder or unmanaged projection. */
+  skill_overwrite?: boolean;
+  /** skill remove: also delete the canonical skill folder. */
+  skill_remove_canonical?: boolean;
   nonce: string;
   iat: number;
 }
@@ -261,9 +287,21 @@ const FIELDS: Record<ControlKind, readonly string[]> = {
   start: ["text", "cwd", "files", "permission", "model", "reply_to"],
   "key.add": ["key", "name"],
   pool: ["pool_action", "pool_account", "pool_order", "pool_code"],
+  skill: [
+    "skill_action",
+    "skill_slug",
+    "skill_harnesses",
+    "skill_hash",
+    "skill_from",
+    "skill_overwrite",
+    "skill_remove_canonical",
+    "files",
+  ],
 };
 /** The fields only a `pool` carries. */
 const POOL_FIELDS = FIELDS.pool;
+/** The fields only a `skill` carries (excluding `files`, shared with start/prompt). */
+const SKILL_FIELDS = FIELDS.skill.filter((f) => f !== "files");
 
 // --- encodings ------------------------------------------------------------------
 
@@ -681,11 +719,19 @@ export function parseCommand(str: unknown): Parsed {
       if (why) return bad("bad_fields", why);
       break;
     }
+    case "skill": {
+      if (c.session !== SKILLS_SESSION) return bad("bad_session", `a skill command names ${SKILLS_SESSION}`);
+      const why = skillProblem(c);
+      if (why) return bad("bad_fields", why);
+      break;
+    }
   }
   if (c.kind !== "key.add" && (has("key") || has("name"))) return bad("bad_fields", "only a key.add carries a key");
   if (c.kind !== "pool" && POOL_FIELDS.some(has)) return bad("bad_fields", "only a pool command carries pool fields");
-  if (c.kind !== "start" && c.kind !== "prompt" && has("files"))
-    return bad("bad_fields", "only a start or a prompt carries files");
+  if (c.kind !== "skill" && SKILL_FIELDS.some(has))
+    return bad("bad_fields", "only a skill command carries skill fields");
+  if (c.kind !== "start" && c.kind !== "prompt" && c.kind !== "skill" && has("files"))
+    return bad("bad_fields", "only a start, prompt, or skill install carries files");
   if (c.kind !== "start" && c.kind !== "prompt" && has("reply_to"))
     return bad("bad_fields", "only a start or a prompt carries a reply_to");
   if (c.kind !== "start" && (has("permission") || has("model")))
@@ -735,6 +781,65 @@ export function poolProblem(c: Record<string, unknown>): string | null {
       /[\r\n]/.test(c.pool_code))
   )
     return `a code is 1 to ${POOL_CODE_MAX} characters on one line`;
+  return null;
+}
+
+/** Why a `skill` command's fields break the rules (CONTROL.md §6 `skill`), or null when
+ *  they don't. Each action takes only its own fields: `install` carries exactly one
+ *  bundle file; `link` and `unlink` name target harnesses; `adopt` optionally names the
+ *  source harness; `remove` optionally asks to delete the canonical copy. */
+export function skillProblem(c: Record<string, unknown>): string | null {
+  const action = c.skill_action;
+  if (!SKILL_ACTIONS.includes(action as SkillAction))
+    return `a skill command's action is one of ${SKILL_ACTIONS.join(", ")}`;
+  const a = action as SkillAction;
+  if (typeof c.skill_slug !== "string" || !SKILL_SLUG_RE.test(c.skill_slug))
+    return "a skill slug is 1 to 64 lowercase letters, digits and ._-, starting with a letter or digit";
+
+  const hasFiles = c.files !== undefined;
+  if (a === "install") {
+    if (!hasFiles) return "install carries a skill bundle in files";
+    const why = filesProblem(c.files);
+    if (why) return why;
+    if ((c.files as unknown[]).length !== 1) return "install carries exactly one skill bundle file";
+  } else if (hasFiles) {
+    return `${a} carries no files`;
+  }
+
+  const hasHarnesses = c.skill_harnesses !== undefined;
+  if ((a === "link" || a === "unlink") && !hasHarnesses) return `${a} names at least one harness`;
+  if (a === "remove" && hasHarnesses) return "remove carries no harnesses";
+  if (hasHarnesses) {
+    const h = c.skill_harnesses;
+    if (!Array.isArray(h) || h.length < 1 || h.length > SKILL_HARNESSES_MAX)
+      return `skill_harnesses is a list of 1 to ${SKILL_HARNESSES_MAX} harnesses`;
+    if (!h.every((id) => typeof id === "string" && HARNESS_RE.test(id)))
+      return "each harness is a lowercase harness id";
+    if (new Set(h).size !== h.length) return "skill_harnesses names each harness once";
+  }
+
+  if (c.skill_hash !== undefined) {
+    if (a !== "install") return `${a} carries no skill_hash`;
+    if (typeof c.skill_hash !== "string" || !SKILL_HASH_RE.test(c.skill_hash))
+      return "skill_hash is a 64-character lowercase hex SHA-256";
+  }
+
+  if (c.skill_from !== undefined) {
+    if (a !== "adopt") return `${a} carries no skill_from`;
+    if (typeof c.skill_from !== "string" || !HARNESS_RE.test(c.skill_from))
+      return "skill_from is a lowercase harness id";
+  }
+
+  if (c.skill_overwrite !== undefined) {
+    if (a !== "install" && a !== "link") return `${a} carries no skill_overwrite`;
+    if (typeof c.skill_overwrite !== "boolean") return "skill_overwrite is a boolean";
+  }
+
+  if (c.skill_remove_canonical !== undefined) {
+    if (a !== "remove") return `${a} carries no skill_remove_canonical`;
+    if (typeof c.skill_remove_canonical !== "boolean") return "skill_remove_canonical is a boolean";
+  }
+
   return null;
 }
 

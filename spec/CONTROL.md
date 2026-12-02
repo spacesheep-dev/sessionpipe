@@ -196,6 +196,15 @@ A hello without `pool` is a daemon that predates the pool: a receiver MUST NOT o
 pool controls for it. Whether a receiver may ask anything of the pool is §6 `pool`; the
 hello is a reading, never a promise.
 
+**Skills inventory (`skills`).** A daemon that supports `skill` commands (§6 `skill`)
+includes `skills` in every hello: `harnesses` (the skill-capable harnesses detected on
+this machine, e.g. `claude-code`, `codex`, `gemini-cli`, `antigravity`, `cursor`) and
+`items` (up to 200 skills discovered across `~/.agents/skills` and harness folders, each
+with `slug`, `name`, `hash`, `harnesses`, `source`, and optional `has_scripts` and
+`collections`). No local filesystem paths travel in `hello.skills`. A hello without
+`skills` is a daemon that predates skills: a receiver MUST NOT send `skill` commands to
+it. After any `skill` command delivers, the daemon sends a fresh hello at once.
+
 Keys are listed and removed one at a time on the machine (`sessionpipe control keys`,
 `sessionpipe control keys remove <id>`); `sessionpipe control off` removes the machine,
 its keys and its token, and tells the receiver (`POST {control}/off`). Adding another
@@ -279,13 +288,13 @@ The device writes the command as a JSON string, `cmd`, and signs those exact byt
 |-------|------|
 | `v`, `t` | `1`, `"sessionpipe.control"`. |
 | `machine` | The machine's id: `m_` then 16–40 base64url characters. |
-| `kind` | `prompt` · `permission.answer` · `cancel` · `start` · `key.add` (§2) · `pool` (§6). |
+| `kind` | `prompt` · `permission.answer` · `cancel` · `start` · `key.add` (§2) · `pool` (§6) · `skill` (§6). |
 | `session` | `<harness>:<id>`. The id follows its adapter's rule ([ADAPTERS.md](ADAPTERS.md)); for `claude-code` it is a UUID. |
 | `text` | `prompt`, `start`: the message for the model, 1 – **20 000** characters, not all whitespace (a real task brief runs to pages). |
 | `for`, `decision` | `permission.answer` only: the `attention_id` being answered, and `allow` or `deny`. |
 | `note` | Optional, ≤ 2 000 characters: shown to the model beside a decision or a cancel. |
 | `cwd` | `start` only: the folder the new session runs in: absolute, or `~` or `~/…` (`~\…`), which the machine reads under the home of the user its daemon runs as. That is how events write a session's folder ([PROTOCOL.md](PROTOCOL.md)), so a receiver can start a session in another one's folder without ever knowing the machine's home; `~user` and relative folders are `bad_fields`. |
-| `files` | `start` and `prompt`, optional (absent = no files; `null` or an empty list is malformed): 1 – **10** files the session should see, each `{"name","type","size","sha256"}` (below). |
+| `files` | `start`, `prompt`, and `skill` (`install`), optional on `start`/`prompt` and required (exactly 1 `.tar.gz` bundle) on `skill` `install`: 1 – **10** files (`{"name","type","size","sha256"}`, below). |
 | `permission` | `start` only, optional: `read`, `safe`, `edits` or `auto` (below). Any other value is `bad_fields`. |
 | `model` | `start` only, optional: the model the harness should run, 1 – **100** characters matching `^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]*$` (never a leading `-`). The harness's own name for it; the machine passes it as one argument, never through a shell. |
 | `pool_action` | `pool` only, required: `on` · `off` · `enable` · `disable` · `remove` · `order` · `refresh` · `login.begin` · `login.complete` (§6 `pool`). Any other value is `bad_fields`: the list is closed, so an action added later is refused by every machine that predates it. |
@@ -293,15 +302,24 @@ The device writes the command as a JSON string, `cmd`, and signs those exact byt
 | `pool_order` | `pool`, `order` only, required there: 1 – **20** account ids, no repeats. |
 | `pool_code` | `pool`, `login.complete` only, required there: what the person pasted back from the sign-in page (`code#state`), 1 – **512** characters, no line feed or carriage return. |
 | `reply_to` | `start` and `prompt`, optional: `<harness>:<id>` of a session on the same machine that gets the answer as a message once the command's turn ends (§6, *Handoff*). The id follows its adapter's rule, as `session` does. Never the command's own `session`. Anything else is `bad_fields`. |
+| `skill_action` | `skill` only, required: `install` · `link` · `unlink` · `adopt` · `remove` (§6 `skill`). Closed list: any other value is `bad_fields`. |
+| `skill_slug` | `skill` only, required: canonical skill slug `^[a-z0-9][a-z0-9._-]{0,63}$`. |
+| `skill_harnesses` | `skill`: 1 – **10** unique harness ids (`^[a-z][a-z0-9-]{0,39}$`). Required on `link` and `unlink`, optional on `install` and `adopt`, forbidden on `remove`. |
+| `skill_hash` | `skill`, `install` only, optional: expected 64-character lowercase hex SHA-256 content digest of the unpacked skill files. |
+| `skill_from` | `skill`, `adopt` only, optional: source harness id holding the unmanaged skill to promote. |
+| `skill_overwrite` | `skill`, `install` and `link` only, optional boolean: replace an existing canonical folder or unmanaged projection. |
+| `skill_remove_canonical` | `skill`, `remove` only, optional boolean: also delete the canonical skill folder under `~/.agents/skills`. |
 | `nonce` | 22 – **64** base64url characters (at least 16 random bytes). |
 | `iat` | Epoch milliseconds on the signing device's clock, an integer. |
 
 Each kind carries the fields of this table that name it, and `v`, `t`, `machine`, `kind`,
 `session`, `nonce`, `iat` and `note`; any other field (one this table doesn't list
-included) makes the command malformed (`bad_fields`): `files` or `reply_to` on any kind
-but `start` and `prompt`, `permission` or `model` on any kind but `start`, and a `pool_*`
-field on any kind but `pool` (or on a `pool` whose action doesn't take it), included. The
-whole string is at most **48 000** characters (the text, JSON-escaped, and the rest).
+included) makes the command malformed (`bad_fields`): `files` on any kind but `start`,
+`prompt` and `skill` (`install`), `reply_to` on any kind but `start` and `prompt`,
+`permission` or `model` on any kind but `start`, a `pool_*` field on any kind but `pool`
+(or on a `pool` whose action doesn't take it), and a `skill_*` field on any kind but
+`skill` (or on a `skill` whose action doesn't take it), included. The whole string is at
+most **48 000** characters (the text, JSON-escaped, and the rest).
 
 **Permission levels.** A `start` MAY say how much the new session may do without anyone
 approving it:
@@ -1235,6 +1253,29 @@ confirm where the machine will want it, and MUST show which machine it is for. N
 command adds an account's credential from the receiver's side: `login.complete` carries
 a one-time code the vendor issued to the person, and the exchange happens on the
 machine.
+
+### `skill`
+
+Session `sessionpipe:skills`, the machine's Agent Skills library (§2 `skills`): manages
+the canonical `~/.agents/skills/<slug>/` library and per-harness projections across
+Claude Code, Codex, Gemini CLI, Antigravity and Cursor.
+
+| `skill_action` | Takes | Does |
+|---|---|---|
+| `install` | `skill_slug`, `files` (1 `.tar.gz`), `skill_harnesses?`, `skill_hash?`, `skill_overwrite?` | Downloads the bundle via `GET {control}/files/{sha256}`, verifies its archive integrity and optional `skill_hash`, extracts atomically into `~/.agents/skills/<slug>/`, and links into `skill_harnesses` (or every detected harness). |
+| `link` | `skill_slug`, `skill_harnesses`, `skill_overwrite?` | Symlinks (or copies on platforms that refuse symlinks) the canonical skill into each named harness. |
+| `unlink` | `skill_slug`, `skill_harnesses` | Removes managed projections from each named harness. |
+| `adopt` | `skill_slug`, `skill_from?`, `skill_harnesses?` | Promotes an existing harness-local skill into `~/.agents/skills/<slug>/` (preserving dev symlinks) and links it across harnesses. |
+| `remove` | `skill_slug`, `skill_remove_canonical?` | Unlinks the skill from all harnesses, and when `skill_remove_canonical` is true deletes its managed canonical folder. |
+
+**Executable scripts require a fresh confirm.** Before writing an `install` bundle to
+disk, the daemon unpacks and inspects it in memory. If any file in the bundle sits under
+`scripts/`, the command MUST have been verified with a fresh passkey or device-key
+`confirm` (§3.2); a day grant alone is refused with `code: "confirm_required"` and
+nothing is written. Prompt-only skills (`SKILL.md` without `scripts/`) MAY be installed
+on a day grant. After any `skill` command succeeds (`delivered`), the daemon sends a
+fresh hello (§2 `skills`) so the receiver's inventory updates immediately.
+
 ### Handoff (`reply_to`)
 
 A `prompt` or a `start` MAY name `reply_to` (§3.1): a session on the same machine

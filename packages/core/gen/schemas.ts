@@ -1369,7 +1369,8 @@ export const SCHEMAS = {
           "cancel",
           "start",
           "key.add",
-          "pool"
+          "pool",
+          "skill"
         ]
       },
       "session": {
@@ -1581,6 +1582,44 @@ export const SCHEMAS = {
         "type": "integer",
         "minimum": 1,
         "maximum": 9007199254740991
+      },
+      "skill_action": {
+        "type": "string",
+        "enum": [
+          "install",
+          "link",
+          "unlink",
+          "adopt",
+          "remove"
+        ]
+      },
+      "skill_slug": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      },
+      "skill_harnesses": {
+        "minItems": 1,
+        "maxItems": 10,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        },
+        "uniqueItems": true
+      },
+      "skill_hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "skill_from": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,39}$"
+      },
+      "skill_overwrite": {
+        "type": "boolean"
+      },
+      "skill_remove_canonical": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -2616,6 +2655,80 @@ export const SCHEMAS = {
       },
       "handoff": {
         "type": "boolean"
+      },
+      "skills": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slug": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "hash": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "harnesses": {
+                  "maxItems": 10,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                  }
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "managed",
+                    "symlink",
+                    "discovered",
+                    "claude-synced"
+                  ]
+                },
+                "has_scripts": {
+                  "type": "boolean"
+                },
+                "collections": {
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+                  }
+                }
+              },
+              "required": [
+                "slug",
+                "name",
+                "hash",
+                "harnesses",
+                "source"
+              ]
+            }
+          },
+          "harnesses": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            }
+          }
+        },
+        "required": [
+          "items",
+          "harnesses"
+        ]
       }
     },
     "required": [
