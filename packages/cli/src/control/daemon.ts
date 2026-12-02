@@ -66,6 +66,7 @@ import {
   TEXT_MAX,
   verifyCommand,
 } from "@sessionpipe/core/control";
+import type { SkillsEnv } from "@sessionpipe/skills";
 import type { Pool } from "../pool/index.js";
 import { drain, factsState } from "../run.js";
 import { type Alias, type Aliases, aliasFile, readAliases, receiverIdOf, writeAliases } from "./aliases.js";
@@ -124,6 +125,7 @@ import {
   routePrompt,
   stillRecent,
 } from "./route.js";
+import { helloSkills, runSkillCommand } from "./skills.js";
 import { decodeLocalRequest, encodeLocalReply } from "./socket-door.js";
 import {
   type Ack,
@@ -618,6 +620,8 @@ export interface DaemonDeps {
    *  every hello carries its state, and `pool` commands and socket ops go to it.
    *  Absent: this daemon can't pool (a `pool` command is `unsupported`). */
   pool?: Pool;
+  /** Optional override for the skills library environment (used by tests to isolate ~/.agents/skills). */
+  skillsEnv?: SkillsEnv;
 }
 
 /** Another daemon already answers on the socket: this one must not start. */
@@ -1871,6 +1875,8 @@ export class ControlDaemon {
         // carry `reply_to` (§6): a receiver that sees neither treats this daemon as 0.10.
         ask: askOn(this.cfg),
         handoff: true,
+        // The machine's skills inventory (§2 `skills`).
+        skills: helloSkills(this.deps.skillsEnv),
       };
       const res = await this.post(r, "/hello", body).catch(() => null);
       const st = this.polling.get(r.control + r.machine);
@@ -2102,6 +2108,39 @@ export class ControlDaemon {
         {
           outcome: out.outcome,
           ...(out.outcome !== "delivered" && out.code ? { code: out.code } : {}),
+          detail: out.detail,
+        },
+        sent,
+      );
+    }
+    // Machine-scoped Agent Skills management (CONTROL.md §6 `skill`): installs/links/adopts/removes
+    // skills in ~/.agents/skills and harness directories. Bundles carrying `scripts/` require a fresh
+    // passkey confirm (enforced inside runSkillCommand before writing to disk).
+    if (cmd.kind === "skill") {
+      const out = await runSkillCommand(cmd, {
+        via: v.via,
+        env: this.deps.skillsEnv,
+        fetchBundle: async (file) => {
+          const fetched = await fetchFiles([file], {
+            control: r.control,
+            token: r.token,
+            fetch: this.deps.fetch,
+            timeoutMs: this.deps.fileTimeoutMs,
+            retryDelaysMs: this.deps.fileRetryMs,
+          });
+          return fetched[0]!.bytes;
+        },
+      });
+      if (out.outcome === "delivered") void this.helloAll();
+      this.deps.log(
+        `skill ${String(cmd.skill_action)} ${String(cmd.skill_slug)}: ${out.outcome}${out.outcome === "delivered" ? "" : ` — ${out.detail}`}`,
+      );
+      return this.finish(
+        r,
+        m.id,
+        {
+          outcome: out.outcome,
+          ...(out.outcome !== "delivered" ? { code: out.code } : {}),
           detail: out.detail,
         },
         sent,

@@ -618,7 +618,13 @@ export interface WellKnown {
 }
 
 /** What a command asks the machine to do. */
-export type ControlKind = "prompt" | "permission.answer" | "cancel" | "start" | "key.add" | "pool";
+export type ControlKind = "prompt" | "permission.answer" | "cancel" | "start" | "key.add" | "pool" | "skill";
+
+/** What a `skill` command asks of the machine's skills library (CONTROL.md §6 `skill`). */
+export type SkillAction = "install" | "link" | "unlink" | "adopt" | "remove";
+
+/** Where a skill on the machine comes from. */
+export type SkillSource = "managed" | "symlink" | "discovered" | "claude-synced";
 
 /** What a `pool` command asks of the machine's account pool (CONTROL.md §6 `pool`). */
 export type PoolAction = "on" | "off" | "enable" | "disable" | "remove" | "order" | "refresh" | "login.begin" | "login.complete";
@@ -785,6 +791,20 @@ export interface ControlCommand {
   nonce: string;
   /** Epoch ms, the signing device's clock. */
   iat: number;
+  /** skill (session `sessionpipe:skills`): what to do with the machine's skills library. */
+  skill_action?: SkillAction | undefined;
+  /** skill: the skill slug being acted on. */
+  skill_slug?: string | undefined;
+  /** skill: harnesses to link or unlink (install, link, unlink, adopt). */
+  skill_harnesses?: string[] | undefined;
+  /** skill install: expected canonical content SHA-256 hex digest. */
+  skill_hash?: string | undefined;
+  /** skill adopt: source harness holding the unmanaged skill. */
+  skill_from?: string | undefined;
+  /** skill install or link: replace existing canonical folder or unmanaged projection. */
+  skill_overwrite?: boolean | undefined;
+  /** skill remove: also delete the canonical skill folder in ~/.agents/skills. */
+  skill_remove_canonical?: boolean | undefined;
 }
 
 /** A day grant's signed string: a passkey vouches for a device key for ≤ 24 h. */
@@ -1126,6 +1146,35 @@ export interface StartOptions {
   any_model?: boolean | undefined;
 }
 
+/** One skill discovered on the machine, as its hello reports it (CONTROL.md §2 `skills`). */
+export interface ControlHelloSkill {
+  /** The skill's canonical slug. */
+  slug: string;
+  /** Display name from SKILL.md frontmatter (or slug fallback). */
+  name: string;
+  /** Canonical SHA-256 hex digest of the skill's files. */
+  hash: string;
+  /** Harnesses where this skill is currently available. */
+  harnesses: string[];
+  /** How the skill is stored on this machine. */
+  source: SkillSource;
+  /** True when the skill contains files under scripts/. */
+  has_scripts?: boolean | undefined;
+  /** Collection ids this skill belongs to on this machine. */
+  collections?: string[] | undefined;
+}
+
+/**
+ * The machine's skills inventory (CONTROL.md §2 `skills`): present in every hello of a
+ * daemon that knows skills, so a receiver tells "no skills" from "an old daemon".
+ */
+export interface ControlHelloSkills {
+  /** Skills discovered across the canonical library and harness folders. */
+  items: ControlHelloSkill[];
+  /** Skill-capable harnesses detected on this machine. */
+  harnesses: string[];
+}
+
 /** `POST {control}/hello`: what the machine can do right now. */
 export interface ControlHello {
   /** The machine's name. */
@@ -1169,4 +1218,9 @@ export interface ControlHello {
   ask?: boolean | undefined;
   /** As in control-pair.json. */
   handoff?: boolean | undefined;
+  /**
+   * The machine's skills inventory, when its daemon supports skill commands; sent again
+   * after a skill command succeeds. Absent on daemons that predate skills.
+   */
+  skills?: ControlHelloSkills | undefined;
 }
