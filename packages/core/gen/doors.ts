@@ -1633,15 +1633,15 @@ export const DOORS: readonly DoorEntry[] = [
     "id": "SinkService.Add",
     "service": "SinkService",
     "method": "Add",
-    "summary": "Add an HTTP receiver, file, or stdout sink to config.json.",
-    "description": "Add an HTTP receiver, file, or stdout sink to config.json.",
+    "summary": "Add an HTTP receiver, OTLP collector, file, or stdout sink to config.json.",
+    "description": "Add an HTTP receiver, OTLP collector, file, or stdout sink to config.json.",
     "doors": [
       "cli"
     ],
     "daemon": false,
     "cli": {
       "name": "sink add",
-      "usage": "sink add <url|file:PATH|stdout> [--tier 0-3] [--token T] [--secret S] [--pii] [--tools all|main|beat] [--name N]",
+      "usage": "sink add <url|otlp:URL|file:PATH|stdout> [--tier 0-3] [--token T] [--secret S] [--header K:V]… [--pii] [--tools all|main|beat] [--name N]",
       "group": "Where events go",
       "replaces": [],
       "internal": false,
@@ -1715,6 +1715,15 @@ export const DOORS: readonly DoorEntry[] = [
         "flag": null,
         "secret": false,
         "cli_only": false
+      },
+      {
+        "name": "header",
+        "description": "Repeatable OTLP HTTP header (`Name: Value` or `Name=Value`).",
+        "required": false,
+        "positional": false,
+        "flag": null,
+        "secret": true,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1764,6 +1773,13 @@ export const DOORS: readonly DoorEntry[] = [
         "name": {
           "type": "string",
           "description": "Explicit sink name."
+        },
+        "header": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Repeatable OTLP HTTP header (`Name: Value` or `Name=Value`)."
         }
       },
       "required": [

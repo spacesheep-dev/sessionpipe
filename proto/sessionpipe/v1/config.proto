@@ -35,7 +35,7 @@ enum ToolEventMode {
 message SinkConfig {
   // Short unique name identifying this sink on this machine.
   string name = 1 [(google.api.field_behavior) = REQUIRED];
-  // Destination URL (`https://...`, `file:PATH`, `stdout`, or `otlp:URL`).
+  // Destination URL (`https://...`, `otlp:URL`, `otlp+http(s)://...`, `file:PATH`, or `stdout`).
   string url = 2 [(google.api.field_behavior) = REQUIRED];
   // Maximum privacy tier sent to this sink (0 to 3).
   int32 tier = 3 [
@@ -68,6 +68,10 @@ message SinkConfig {
   string paused = 13;
   // Local override for which tool events this sink receives.
   ToolEventMode tools = 14;
+  // Extra HTTP headers for OTLP sinks (inline only when no external store is used).
+  map<string, string> headers = 15 [(sessionpipe.v1.secret) = true];
+  // Lowercase names of OTLP headers whose values live in `token_in`.
+  repeated string header_names = 16;
 }
 
 // Per-harness installation state stored in config.json.

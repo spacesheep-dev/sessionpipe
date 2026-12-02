@@ -10,11 +10,11 @@ import "sessionpipe/v1/options.proto";
 
 // Manage event sinks configured on this machine.
 service SinkService {
-  // Add an HTTP receiver, file, or stdout sink to config.json.
+  // Add an HTTP receiver, OTLP collector, file, or stdout sink to config.json.
   rpc Add(AddRequest) returns (AddResponse) {
     option (sessionpipe.v1.doors) = DOOR_CLI;
     option (sessionpipe.v1.cli_name) = "sink add";
-    option (sessionpipe.v1.cli_usage) = "sink add <url|file:PATH|stdout> [--tier 0-3] [--token T] [--secret S] [--pii] [--tools all|main|beat] [--name N]";
+    option (sessionpipe.v1.cli_usage) = "sink add <url|otlp:URL|file:PATH|stdout> [--tier 0-3] [--token T] [--secret S] [--header K:V]… [--pii] [--tools all|main|beat] [--name N]";
     option (sessionpipe.v1.cli_group) = "Where events go";
     option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
     option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
@@ -96,6 +96,8 @@ message AddRequest {
   string tools = 6;
   // Explicit sink name.
   string name = 7;
+  // Repeatable OTLP HTTP header (`Name: Value` or `Name=Value`).
+  repeated string header = 8 [(sessionpipe.v1.secret) = true];
 }
 
 // Result of `sessionpipe sink add`.

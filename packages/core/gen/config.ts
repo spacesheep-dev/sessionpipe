@@ -12,7 +12,7 @@ export type ToolEventMode = "all" | "main" | "beat";
 export interface SinkConfig {
   /** Short unique name identifying this sink on this machine. */
   name: string;
-  /** Destination URL (`https://...`, `file:PATH`, `stdout`, or `otlp:URL`). */
+  /** Destination URL (`https://...`, `otlp:URL`, `otlp+http(s)://...`, `file:PATH`, or `stdout`). */
   url: string;
   /** Maximum privacy tier sent to this sink (0 to 3). */
   tier: 0 | 1 | 2 | 3;
@@ -38,6 +38,10 @@ export interface SinkConfig {
   paused?: string | undefined;
   /** Local override for which tool events this sink receives. */
   tools?: ToolEventMode | undefined;
+  /** Extra HTTP headers for OTLP sinks (inline only when no external store is used). */
+  headers?: Record<string, string> | undefined;
+  /** Lowercase names of OTLP headers whose values live in `token_in`. */
+  header_names?: string[] | undefined;
 }
 
 /** Per-harness installation state stored in config.json. */
