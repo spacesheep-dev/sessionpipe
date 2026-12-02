@@ -36,11 +36,15 @@ import {
   type FactsState,
   filterEvent,
   type HookCommand,
+  hasOtlpCredentials,
+  isLoopbackHost,
   machineName,
   makeEvent,
   Outbox,
+  parseOtlpHeader,
   parseOtlpUrl,
   readConfig,
+  redactUrlCredentials,
   type Session,
   type SinkConfig,
   stateDir,
@@ -120,6 +124,8 @@ import {
   keysFileNote,
   moveSinkSecrets,
   type StoreName,
+  sinkHasSecrets,
+  sinkHeaderNames,
   sinkWithSecrets,
   storeLabel,
 } from "./secrets.js";
@@ -749,7 +755,7 @@ function secrets(): void {
   const where = (s: SinkConfig): string =>
     s.token_in
       ? `${storeLabel(s.token_in)}${sinkWithSecrets(s) ? "" : " — can't be read from this session (locked?)"}`
-      : s.token || s.secret
+      : sinkHasSecrets(s)
         ? `${tilde(configFile())} (${fileKept()})`
         : "no key";
   for (const s of cfg.sinks) out(`  sink ${s.name.padEnd(20)} ${where(s)}`);
@@ -858,11 +864,11 @@ async function sink(): Promise<void> {
     // A pipe keeps the line it always had. A terminal gets columns as wide as they need,
     // the last one folded under itself: the old line is over 80 columns before it says much.
     if (ui.width === Number.POSITIVE_INFINITY)
-      for (const s of cfg.sinks) out(`  ${s.name.padEnd(16)} ${s.url.padEnd(44)} ${rest(s)}`);
+      for (const s of cfg.sinks) out(`  ${s.name.padEnd(16)} ${redactUrlCredentials(s.url).padEnd(44)} ${rest(s)}`);
     else
       for (const l of table(
         ui,
-        cfg.sinks.map((s) => [s.name, s.url, rest(s)]),
+        cfg.sinks.map((s) => [s.name, redactUrlCredentials(s.url), rest(s)]),
       ))
         say(l);
     return;
@@ -906,9 +912,9 @@ async function sink(): Promise<void> {
 function parseHeaders(raw: string[]): Record<string, string> | string {
   const out: Record<string, string> = {};
   for (const h of raw) {
-    const m = /^([A-Za-z0-9-]+)\s*[:=]\s*([^\r\n]*)$/.exec(h);
-    if (!m) return `--header takes Name: Value (got ${JSON.stringify(h)})`;
-    out[(m[1] as string).toLowerCase()] = m[2] as string;
+    const res = parseOtlpHeader(h);
+    if (!res.ok) return res.error;
+    out[res.name] = res.value;
   }
   return out;
 }
@@ -917,9 +923,11 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
   // Before the receiver is asked anything: its answer could not be saved.
   assertConfigWritable();
   const tier = Math.max(0, Math.min(3, Number(flag("--tier") ?? 0))) as Tier;
-  const otlp = url.startsWith("otlp:") || url.startsWith("otlp+") ? parseOtlpUrl(url) : null;
-  if ((url.startsWith("otlp:") || url.startsWith("otlp+")) && !otlp)
-    throw new Error(`invalid OTLP URL ${JSON.stringify(url)} (use otlp:https://…, otlp+https://… or otlp+http://…)`);
+  const isOtlpPrefix = /^otlp[:+]/i.test(url);
+  if (isOtlpPrefix && hasOtlpCredentials(url))
+    throw new Error("OTLP URL must not contain embedded credentials; pass --token or --header instead");
+  const otlp = isOtlpPrefix ? parseOtlpUrl(url) : null;
+  if (isOtlpPrefix && !otlp) throw new Error("invalid OTLP URL (use otlp:https://…, otlp+https://… or otlp+http://…)");
   const name =
     flag("--name") ??
     (url === "stdout" ? "stdout" : url.startsWith("file:") ? "file" : otlp ? otlp.host : new URL(url).host);
@@ -935,6 +943,11 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
     return;
   }
   const rawHeaders = flags("--header");
+  if (rawHeaders.length && !otlp) {
+    out("  ! --header is only supported for OTLP sinks (otlp:URL): nothing was changed");
+    process.exitCode = 2;
+    return;
+  }
   const parsedHeaders = rawHeaders.length ? parseHeaders(rawHeaders) : null;
   if (typeof parsedHeaders === "string") {
     out(`  ! ${parsedHeaders}: nothing was changed`);
@@ -943,22 +956,24 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
   }
   const s: SinkConfig = { name, url, tier, pii: has("--pii") };
   // Changing a sink's tier keeps the key it has (pairing may have handed it over, and
-  // it may live in a keychain): only --token / --secret replace one. Its --tools and
-  // --header stay too, unless given again.
+  // it may live in a keychain): only --token / --secret / --header replace one. Its
+  // --tools stays too, unless given again.
   const prev = cfg.sinks.find((x) => x.name === name && x.url === url);
   const keptTools = tools ?? prev?.tools;
   if (keptTools) s.tools = keptTools;
-  const keptHeaders = parsedHeaders ?? prev?.headers;
-  if (keptHeaders) s.headers = keptHeaders;
   const token = flag("--token");
   const secret = flag("--secret");
-  if (prev?.token_in && !token && !secret) s.token_in = prev.token_in;
-  else {
+  if (prev?.token_in && !token && !secret && !parsedHeaders) {
+    s.token_in = prev.token_in;
+    if (prev.header_names?.length) s.header_names = prev.header_names;
+  } else {
     const kept = prev ? sinkWithSecrets(prev) : null;
     const t = token ?? kept?.token;
     const sec = secret ?? kept?.secret;
+    const hdrs = parsedHeaders ?? kept?.headers;
     if (t) s.token = t;
     if (sec) s.secret = sec;
+    if (hdrs) s.headers = hdrs;
     if (prev?.token_in) dropSinkSecrets(prev);
   }
   await learnReceiver(s, tier);
@@ -966,10 +981,16 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
   writeConfig(cfg);
   out(`  ✓ sink ${name}: ${url} at tier ${Math.min(tier, s.max_tier ?? 3)}${s.pii ? ", pii" : ""}`);
   out(`    tier ${tier} sends: ${TIER_TEXT[Math.min(tier, s.max_tier ?? 3) as Tier]}`);
-  if (otlp)
+  if (otlp) {
+    const hdrNames = sinkHeaderNames(s);
     out(
-      `    otlp: ${otlp.signal === "both" ? `${otlp.tracesUrl} + ${otlp.logsUrl}` : otlp.url}${s.headers ? ` (headers: ${Object.keys(s.headers).join(", ")})` : ""}`,
+      `    otlp: ${otlp.signal === "both" ? `${otlp.tracesUrl} + ${otlp.logsUrl}` : otlp.url}${hdrNames.length ? ` (headers: ${hdrNames.join(", ")})` : ""}`,
     );
+    if (otlp.isCleartext && !isLoopbackHost(otlp.hostname))
+      out(
+        `  ! warning: sending OTLP data over unencrypted http:// to ${otlp.host} — use otlp:https:// for remote collectors`,
+      );
+  }
   if (Math.min(tier, s.max_tier ?? 3) >= 1) out(`    tool events: ${TOOLS_TEXT[toolsMode(s)]}`);
 }
 /** Read the receiver's well-known file onto the sink: its tier cap and endpoints. */
@@ -1626,7 +1647,7 @@ async function checkup(deep: boolean): Promise<{ report: Record<string, unknown>
   // Where each key lives, and whether this session can read it.
   const keys: { what: string; where: string; readable: boolean }[] = [];
   for (const s of cfg.sinks)
-    if (s.token_in || s.token || s.secret)
+    if (sinkHasSecrets(s))
       keys.push({ what: `sink ${s.name}`, where: s.token_in ?? "file", readable: !!sinkWithSecrets(s) });
   for (const r of control?.receivers ?? [])
     keys.push({ what: `control ${new URL(r.url).host}`, where: r.token_in ?? "file", readable: !!r.token });
@@ -1834,6 +1855,8 @@ async function checkup(deep: boolean): Promise<{ report: Record<string, unknown>
 
   // --- where it reports ----------------------------------------------------------------
   for (const s of cfg.sinks) {
+    const hdrNames = sinkHeaderNames(s);
+    const otlpEp = parseOtlpUrl(s.url);
     (report.sinks as unknown[]).push({
       name: s.name,
       url: redactUrl(s.url),
@@ -1844,11 +1867,15 @@ async function checkup(deep: boolean): Promise<{ report: Record<string, unknown>
       control: !!s.control,
       paused: s.paused ?? null,
       token: s.token_in ? `in ${s.token_in}` : s.token ? "inline" : null,
+      ...(hdrNames.length ? { headers: hdrNames } : {}),
     });
+    if (otlpEp?.isCleartext && !isLoopbackHost(otlpEp.hostname))
+      warnings.push(
+        `sink ${s.name}: sends OTLP data over unencrypted http:// to ${otlpEp.host}; use otlp:https:// for remote collectors`,
+      );
     const pending = pendingFor(s);
     // A key this shell can't read (a keychain, over ssh) is the service's to send with.
-    const locked =
-      (s.token_in || s.token || s.secret) && !sinkWithSecrets(s) ? " · its key can't be read from this shell" : "";
+    const locked = sinkHasSecrets(s) && !sinkWithSecrets(s) ? " · its key can't be read from this shell" : "";
     const tier = `tier ${Math.min(s.tier, s.max_tier ?? 3)}${locked}`;
     reports.rows.push(
       s.paused
@@ -2039,7 +2066,8 @@ async function statusReport(): Promise<Record<string, unknown>> {
       ...(r.note ? { note: r.note } : {}),
     }));
   }
-  for (const s of cfg.sinks)
+  for (const s of cfg.sinks) {
+    const hdrNames = sinkHeaderNames(s);
     sinks.push({
       name: s.name,
       url: redactUrl(s.url),
@@ -2050,7 +2078,9 @@ async function statusReport(): Promise<Record<string, unknown>> {
       control: !!s.control,
       paused: s.paused ?? null,
       pending_sessions: pendingFor(s),
+      ...(hdrNames.length ? { headers: hdrNames } : {}),
     });
+  }
   const control = controlHealth(await serviceStatus());
   // The account pool, from its file alone (`sessionpipe pool` asks the daemon for the rest).
   const poolCfg = readPool();

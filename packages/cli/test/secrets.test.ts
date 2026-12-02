@@ -21,6 +21,8 @@ import {
   secretGet,
   secretSet,
   sinkAccount,
+  sinkHasSecrets,
+  sinkHeaderNames,
   sinkWithSecrets,
   storeLabel,
 } from "../src/secrets.js";
@@ -374,6 +376,67 @@ describe("moving sinks' keys", () => {
     expect(moveSinkSecrets("keychain", { run: k.run, file })).toEqual({ moved: [], kept: ["rx"] });
     expect(k.items.size).toBe(0);
     expect(readConfig(file).sinks[0]).toMatchObject({ token: "ss_key", secret: "has space" });
+  });
+
+  it("moves OTLP sink headers (including Basic auth with spaces) to keychain/secret-service and back, failing closed if unreadable", () => {
+    const k = keychain();
+    const s = secretService();
+    const run: Runner = (cmd, args, input) => (cmd === "security" ? k.run(cmd, args, input) : s.run(cmd, args, input));
+    const headers = { authorization: "Basic dXNlcjpwYXNz", "dd-api-key": "dd_key_999" };
+    write([{ name: "otel", url: "otlp:https://otlp.example", tier: 1, headers }]);
+    expect(sinkHeaderNames(readConfig(file).sinks[0]!)).toEqual(["authorization", "dd-api-key"]);
+    expect(sinkHasSecrets(readConfig(file).sinks[0]!)).toBe(true);
+    expect(sinkHasSecrets({ name: "plain", url: "stdout", tier: 0 })).toBe(false);
+
+    // Move to macOS Keychain: values leave config.json, only header_names remain
+    expect(moveSinkSecrets("keychain", { run, file })).toEqual({ moved: ["otel"], kept: [] });
+    const raw = readFileSync(file, "utf8");
+    expect(raw).not.toContain("dXNlcjpwYXNz");
+    expect(raw).not.toContain("dd_key_999");
+    const stored = readConfig(file).sinks[0]!;
+    expect(stored.token_in).toBe("keychain");
+    expect(stored.header_names).toEqual(["authorization", "dd-api-key"]);
+    expect(stored.headers).toBeUndefined();
+    expect(sinkHeaderNames(stored)).toEqual(["authorization", "dd-api-key"]);
+    expect(sinkWithSecrets(stored, run)).toMatchObject({ headers });
+
+    // Locked keychain or corrupted/missing headers item fails closed (returns null)
+    expect(sinkWithSecrets(stored, keychain({ locked: true }).run)).toBeNull();
+    const saved = k.items.get(sinkAccount("otel", "headers"))!;
+    k.items.set(sinkAccount("otel", "headers"), Buffer.from("not-json").toString("base64url"));
+    expect(sinkWithSecrets(stored, run)).toBeNull();
+    k.items.set(sinkAccount("otel", "headers"), Buffer.from("[]").toString("base64url"));
+    expect(sinkWithSecrets(stored, run)).toBeNull();
+    k.items.set(sinkAccount("otel", "headers"), Buffer.from('{"a":123}').toString("base64url"));
+    expect(sinkWithSecrets(stored, run)).toBeNull();
+    k.items.set(sinkAccount("otel", "headers"), Buffer.from("{}").toString("base64url"));
+    expect(sinkWithSecrets(stored, run)).toBeNull();
+    k.items.set(sinkAccount("otel", "headers"), saved);
+
+    // Move to Secret Service, then back to file
+    expect(moveSinkSecrets("secret-service", { run, file })).toEqual({ moved: ["otel"], kept: [] });
+    expect(k.items.size).toBe(0);
+    expect(s.items.has(sinkAccount("otel", "headers"))).toBe(true);
+    expect(moveSinkSecrets("file", { run, file })).toEqual({ moved: ["otel"], kept: [] });
+    expect(readConfig(file).sinks[0]).toEqual({
+      name: "otel",
+      url: "otlp:https://otlp.example",
+      tier: 1,
+      headers,
+    });
+    expect(s.items.size).toBe(0);
+
+    // Oversized headers (>4096 base64url chars) are refused by keychain and stay in config.json
+    write([{ name: "big", url: "otlp:https://otlp.example", tier: 1, headers: { "x-big": "a".repeat(3500) } }]);
+    expect(moveSinkSecrets("keychain", { run, file })).toEqual({ moved: [], kept: ["big"] });
+    expect(readConfig(file).sinks[0]?.headers?.["x-big"]).toBe("a".repeat(3500));
+
+    // dropSinkSecrets removes the headers item too
+    write([{ name: "del", url: "otlp:https://otlp.example", tier: 1, headers }]);
+    expect(moveSinkSecrets("keychain", { run, file })).toEqual({ moved: ["del"], kept: [] });
+    expect(k.items.has(sinkAccount("del", "headers"))).toBe(true);
+    dropSinkSecrets(readConfig(file).sinks[0]!, run);
+    expect(k.items.has(sinkAccount("del", "headers"))).toBe(false);
   });
 });
 

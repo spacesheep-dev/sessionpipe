@@ -13,6 +13,8 @@ import {
   Cursors,
   type Event,
   FileSink,
+  type OtlpLogsRequest,
+  OtlpSink,
   Outbox,
   readConfig,
   type Sink,
@@ -154,6 +156,41 @@ const subjects: Subject[] = [
     async broken() {
       // Nothing listens on the discard port.
       return { sink: new HttpSink({ name: "h", url: "http://127.0.0.1:9", tier: 3, token: "t" }, 3) };
+    },
+  },
+  {
+    name: "otlp",
+    async make() {
+      const seen: Event[] = [];
+      const server: Server = createServer((req, res) => {
+        let raw = "";
+        req.on("data", (d: Buffer) => {
+          raw += d.toString("utf8");
+        });
+        req.on("end", () => {
+          if (req.url === "/v1/logs" && raw) {
+            const body = JSON.parse(raw) as OtlpLogsRequest;
+            for (const rl of body.resourceLogs)
+              for (const sl of rl.scopeLogs)
+                for (const lr of sl.logRecords) {
+                  const idAttr = lr.attributes.find((a) => a.key === "sessionpipe.event.id")?.value;
+                  const id = idAttr && "stringValue" in idAttr ? idAttr.stringValue : "";
+                  seen.push({ id } as Event);
+                }
+          }
+          res.writeHead(200, { "content-type": "application/json" }).end("{}");
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+      const url = `otlp:http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      return {
+        sink: new OtlpSink({ name: "t", url, tier: 3, token: "t" }, 3),
+        delivered: () => seen,
+        close: () => new Promise<void>((r) => server.close(() => r())),
+      };
+    },
+    async broken() {
+      return { sink: new OtlpSink({ name: "t", url: "otlp:http://127.0.0.1:9", tier: 3, token: "t" }, 3) };
     },
   },
 ];

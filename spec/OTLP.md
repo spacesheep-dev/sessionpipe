@@ -14,10 +14,12 @@ An OTLP sink is governed by the exact same privacy contract as any other sink ([
 
 ## 2. Sink URLs and signals
 
-An OTLP sink URL uses one of two scheme forms:
+An OTLP sink URL uses one of two scheme forms (case-insensitive):
 
 - `otlp:http://…` / `otlp:https://…`
 - `otlp+http://…` / `otlp+https://…`
+
+Embedded URL credentials (`otlp:https://user:pass@host`) MUST be rejected; pass credentials via `--token` or `--header` instead. Plain `http://` to a non-loopback host SHOULD trigger a warning.
 
 The path selects which OTLP/HTTP JSON signals are exported:
 
@@ -25,16 +27,18 @@ The path selects which OTLP/HTTP JSON signals are exported:
 |----------|------------------|
 | Base URL (e.g. `otlp:http://localhost:4318`, `otlp:https://otlp.grafana.net/otlp`) | Both `/v1/logs` (all events) and `/v1/traces` (span-bearing events), appended to the base path. Batches with no span-bearing events POST only `/v1/logs`. |
 | Ends with `/v1/logs` | Logs only, to that exact URL. |
-| Ends with `/v1/traces` | Traces only, to that exact URL. Every event in the batch is emitted as a span (instant span when no duration is present). |
+| Ends with `/v1/traces` | Traces only, to that exact URL (use this for trace-only backends such as Jaeger). Every event in the batch is emitted as a span (instant span when no duration is present, with unique `spanId` for `*.started` events so `(traceId, spanId)` never collides with `*.ended`). |
 
 OTLP sinks do not query `/.well-known/sessionpipe`.
 
-## 3. Authentication and headers
+## 3. Authentication, headers, and redirects
 
-Every request sends `Content-Type: application/json`.
+Every request sends `Content-Type: application/json` (which user headers MUST NOT override).
 
 - If the sink has a `token` (stored in the OS keychain or `0600` config), the sender sets `Authorization: Bearer <token>`, unless `headers` explicitly provides an `authorization` header.
-- Extra HTTP headers (`--header "Name: Value"` or `--header "Name=Value"`) are sent on every request — supporting Grafana Cloud (`Authorization: Basic …`), Honeycomb (`x-honeycomb-team`, `x-honeycomb-dataset`), Datadog (`dd-api-key`), and custom collector headers.
+- Extra HTTP headers (`--header "Name: Value"` or `--header "Name=Value"`, OTLP sinks only) are sent on every request — supporting Grafana Cloud (`Authorization: Basic …`), Honeycomb (`x-honeycomb-team`, `x-honeycomb-dataset`), Datadog (`dd-api-key`), and custom collector headers. Header values live in the OS secret store (`sessionpipe secrets move keychain|secret-service`) alongside `token`, leaving only header names in `config.json`.
+- Header names MUST match `[A-Za-z0-9-]+`, values MUST contain only printable ASCII and HTAB (`[\t\x20-\x7e]*`), and hop-by-hop / framing headers (`content-type`, `content-length`, `host`, `transfer-encoding`, `connection`) MUST be refused. Error messages MUST NOT echo header values.
+- Senders MUST set `redirect: "manual"` and MUST NOT follow HTTP `3xx` redirects (preventing cross-origin credential leakage and SSRF). A `3xx` response pauses the sink.
 
 ## 4. Correlation: trace IDs, span IDs, and links
 
@@ -108,17 +112,22 @@ InstrumentationScope is `{ "name": "sessionpipe", "version": "<sender version>" 
 
 ### Wire encoding rules
 
-All 64-bit integer timestamps (`timeUnixNano`, `observedTimeUnixNano`, `startTimeUnixNano`, `endTimeUnixNano`) and `intValue` attribute values are encoded as decimal strings per the OTLP Protobuf JSON mapping. LogRecords set `eventName = "sessionpipe." + event.type` and severity `DEBUG (5)` for `session.heartbeat`, `ERROR (17)` for failed tools/turns/delegations and error attentions, `WARN (13)` for non-error attentions and interrupted turns, and `INFO (9)` otherwise.
+All 64-bit integer timestamps (`timeUnixNano`, `observedTimeUnixNano`, `startTimeUnixNano`, `endTimeUnixNano`) are non-negative decimal strings (`>= 0`) and safe-integer attributes (`Number.isSafeInteger`) are encoded as `intValue` decimal strings (non-safe integers and floats as `doubleValue`, and `limits.observed` `used_percent` always as `doubleValue`) per the OTLP Protobuf JSON mapping. Non-finite numbers (`NaN`, `Infinity`) are omitted. LogRecords set `eventName = "sessionpipe." + event.type` and severity `DEBUG (5)` for `session.heartbeat`, `ERROR (17)` for failed tools/turns/delegations and error attentions, `WARN (13)` for non-error attentions and interrupted turns, and `INFO (9)` otherwise.
+
+Conformance vectors: `conformance/otlp-mapping.json`.
 
 ## 6. Delivery, retries, and errors
 
-OTLP sinks use the same outbox, cursor, pacing (1 request/second per machine), and retry behavior as HTTP sinks ([HTTP.md §2](HTTP.md#2-events-post-events)):
+OTLP sinks use the same outbox, cursor, pacing (1 request/second per machine), and retry behavior as HTTP sinks ([HTTP.md §2](HTTP.md#2-events-post-events)). Response body reads are bounded to 64 KiB, and `Retry-After` waits are capped at 1 hour.
 
 | Status | Sender behaviour |
 |-------:|------------------|
 | `200`, `202` | Advance cursor. Record any `partialSuccess.rejectedLogRecords` / `rejectedSpans` without retrying the batch. |
+| `3xx` | Do not follow redirects; pause the sink (`doctor` reports it). |
 | `400` | Drop the batch and log the error. |
 | `401` | Pause the sink (`doctor` reports it). |
 | `413` | Halve the batch and retry; drop a single event that still fails. |
-| `429` | Wait per `Retry-After` (seconds or HTTP date; default 60 s) and retry. |
+| `429` | Wait per `Retry-After` (seconds or HTTP date, capped at 1 h; default 60 s) and retry. |
 | `5xx`, timeout, network error | Retry with exponential backoff (2 s · 10 s · 60 s · 5 min · 30 min) without advancing the cursor. |
+
+In dual-signal (base URL) mode, if one signal succeeds (`200`/`202`) and the other returns `404`, `405`, or `501` (endpoint does not implement that signal), the batch is acknowledged so the accepted signal is not duplicated in an infinite retry loop. When both signals fail, action precedence is `pause` > `retry` (taking the maximum `Retry-After`) > `split` > `drop`.

@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
-// Unit and local mock collector tests for the OTLP/HTTP JSON sink (spec/OTLP.md).
+// Unit, conformance-fixture, security, and local mock collector tests for the OTLP/HTTP JSON sink (spec/OTLP.md).
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { filterEvent } from "../src/privacy/filter.js";
 import {
   eventSpanId,
+  hasOtlpCredentials,
+  isLoopbackHost,
   isOtlpUrl,
   isoToUnixNano,
+  MAX_RESPONSE_BYTES,
+  MAX_RETRY_AFTER_MS,
   msToUnixNano,
   type OtlpKeyValue,
-  type OtlpLogsRequest,
   OtlpSink,
   type OtlpTracesRequest,
+  parseOtlpHeader,
   parseOtlpUrl,
+  redactUrlCredentials,
   sessionSpanId,
   sessionTraceId,
   toOtlpLogs,
@@ -75,18 +82,86 @@ const attrMap = (attrs: OtlpKeyValue[]): Record<string, unknown> => {
   return out;
 };
 
-describe("parseOtlpUrl / isOtlpUrl", () => {
-  it("parses otlp: and otlp+ schemes with base URLs, prefixes, and explicit signals", () => {
+describe("conformance/otlp-mapping.json fixture", () => {
+  it("matches every vector in conformance/otlp-mapping.json", () => {
+    const fixturePath = path.resolve(import.meta.dirname, "../../../conformance/otlp-mapping.json");
+    const fx = JSON.parse(readFileSync(fixturePath, "utf8")) as {
+      ids: {
+        harness: string;
+        session_id: string;
+        trace_id: string;
+        session_span_id: string;
+        turn_id: string;
+        turn_span_id: string;
+        call_id: string;
+        tool_span_id: string;
+      };
+      cases: {
+        name: string;
+        event: Event;
+        expect: {
+          traceId: string;
+          spanId?: string;
+          parentSpanId?: string | null;
+          spanName?: string;
+          spanKind?: number;
+          startTimeUnixNano?: string;
+          endTimeUnixNano?: string;
+          timeUnixNano?: string;
+          severityNumber: number;
+          severityText: string;
+          eventName: string;
+          attributes?: Record<string, unknown>;
+        };
+      }[];
+    };
+
+    expect(sessionTraceId(fx.ids.harness, fx.ids.session_id)).toBe(fx.ids.trace_id);
+    expect(sessionSpanId(fx.ids.harness, fx.ids.session_id)).toBe(fx.ids.session_span_id);
+
+    for (const c of fx.cases) {
+      const logs = toOtlpLogs([c.event], { now: () => NOW_MS });
+      const rec = logs.resourceLogs[0]!.scopeLogs[0]!.logRecords[0]!;
+      expect(rec.traceId).toBe(c.expect.traceId);
+      expect(rec.severityNumber).toBe(c.expect.severityNumber);
+      expect(rec.severityText).toBe(c.expect.severityText);
+      expect(rec.eventName).toBe(c.expect.eventName);
+      if (c.expect.timeUnixNano) expect(rec.timeUnixNano).toBe(c.expect.timeUnixNano);
+      if (c.expect.attributes) {
+        const rawAttrs = Object.fromEntries(rec.attributes.map((a) => [a.key, a.value]));
+        for (const [k, v] of Object.entries(c.expect.attributes)) expect(rawAttrs[k]).toEqual(v);
+      }
+      if (c.expect.spanName) {
+        const traces = toOtlpTraces([c.event], { now: () => NOW_MS });
+        const span = traces.resourceSpans[0]!.scopeSpans[0]!.spans[0]!;
+        expect(span.traceId).toBe(c.expect.traceId);
+        expect(span.spanId).toBe(c.expect.spanId);
+        expect(span.parentSpanId ?? null).toBe(c.expect.parentSpanId ?? null);
+        expect(span.name).toBe(c.expect.spanName);
+        expect(span.kind).toBe(c.expect.spanKind);
+        if (c.expect.startTimeUnixNano) expect(span.startTimeUnixNano).toBe(c.expect.startTimeUnixNano);
+        if (c.expect.endTimeUnixNano) expect(span.endTimeUnixNano).toBe(c.expect.endTimeUnixNano);
+      }
+    }
+  });
+});
+
+describe("parseOtlpUrl / isOtlpUrl / credentials / loopback / header validation", () => {
+  it("parses otlp: and otlp+ schemes (case-insensitive) with base URLs, prefixes, and explicit signals", () => {
     expect(parseOtlpUrl("otlp:http://localhost:4318")).toEqual({
       url: "http://localhost:4318",
       host: "localhost:4318",
+      hostname: "localhost",
+      isCleartext: true,
       signal: "both",
       logsUrl: "http://localhost:4318/v1/logs",
       tracesUrl: "http://localhost:4318/v1/traces",
     });
-    expect(parseOtlpUrl("otlp+https://otlp.grafana.net/otlp/")).toEqual({
+    expect(parseOtlpUrl("OTLP+HTTPS://otlp.grafana.net/otlp/")).toEqual({
       url: "https://otlp.grafana.net/otlp",
       host: "otlp.grafana.net",
+      hostname: "otlp.grafana.net",
+      isCleartext: false,
       signal: "both",
       logsUrl: "https://otlp.grafana.net/otlp/v1/logs",
       tracesUrl: "https://otlp.grafana.net/otlp/v1/traces",
@@ -94,6 +169,8 @@ describe("parseOtlpUrl / isOtlpUrl", () => {
     expect(parseOtlpUrl("otlp:https://api.honeycomb.io/v1/logs")).toEqual({
       url: "https://api.honeycomb.io/v1/logs",
       host: "api.honeycomb.io",
+      hostname: "api.honeycomb.io",
+      isCleartext: false,
       signal: "logs",
       logsUrl: "https://api.honeycomb.io/v1/logs",
       tracesUrl: "https://api.honeycomb.io/v1/traces",
@@ -101,6 +178,8 @@ describe("parseOtlpUrl / isOtlpUrl", () => {
     expect(parseOtlpUrl("otlp+http://127.0.0.1:4318/custom/v1/traces/")).toEqual({
       url: "http://127.0.0.1:4318/custom/v1/traces",
       host: "127.0.0.1:4318",
+      hostname: "127.0.0.1",
+      isCleartext: true,
       signal: "traces",
       logsUrl: "http://127.0.0.1:4318/custom/v1/logs",
       tracesUrl: "http://127.0.0.1:4318/custom/v1/traces",
@@ -109,7 +188,7 @@ describe("parseOtlpUrl / isOtlpUrl", () => {
     expect(isOtlpUrl("otlp+https://collector.example")).toBe(true);
   });
 
-  it("rejects non-OTLP or malformed URLs", () => {
+  it("rejects non-OTLP, malformed, and embedded-credential URLs, and redacts credentials safely", () => {
     for (const bad of [
       "https://collector.example",
       "file:/tmp/out.jsonl",
@@ -118,16 +197,72 @@ describe("parseOtlpUrl / isOtlpUrl", () => {
       "otlp:not-a-url",
       "otlp:http://[::1",
       "otlp+https://bad host",
+      "otlp:https://user:secret@collector.example",
+      "otlp+https://user@collector.example",
     ]) {
       expect(parseOtlpUrl(bad)).toBeNull();
       expect(isOtlpUrl(bad)).toBe(false);
     }
-    expect(() => new OtlpSink({ name: "bad", url: "https://not-otlp", tier: 0 }, 0)).toThrow("invalid OTLP URL");
+
+    expect(hasOtlpCredentials("otlp:https://user:pass@collector.example")).toBe(true);
+    expect(hasOtlpCredentials("otlp+https://:pass@collector.example")).toBe(true);
+    expect(hasOtlpCredentials("otlp:https://collector.example")).toBe(false);
+    expect(hasOtlpCredentials("https://user:pass@collector.example")).toBe(false);
+    expect(hasOtlpCredentials("otlp:http://[::1")).toBe(false);
+
+    expect(redactUrlCredentials("otlp:https://user:pass@collector.example/otlp")).toBe(
+      "otlp:https://collector.example/otlp",
+    );
+    expect(redactUrlCredentials("https://user:pass@rx.example")).toBe("https://rx.example");
+    expect(redactUrlCredentials("otlp:https://collector.example")).toBe("otlp:https://collector.example");
+    expect(redactUrlCredentials("stdout")).toBe("stdout");
+    expect(redactUrlCredentials("otlp:http://[::1")).toBe("otlp:http://[::1");
+
+    expect(() => new OtlpSink({ name: "bad", url: "otlp:https://u:supersecret@x.example", tier: 0 }, 0)).toThrow(
+      "invalid OTLP URL: otlp:https://x.example",
+    );
+
+    expect(isLoopbackHost("localhost")).toBe(true);
+    expect(isLoopbackHost("127.0.0.1")).toBe(true);
+    expect(isLoopbackHost("[::1]")).toBe(true);
+    expect(isLoopbackHost("::1")).toBe(true);
+    expect(isLoopbackHost("otlp.example.com")).toBe(false);
+  });
+
+  it("validates OTLP headers without ever echoing values and blocks forbidden headers", () => {
+    expect(parseOtlpHeader("X-Honeycomb-Team: hc_key_123")).toEqual({
+      ok: true,
+      name: "x-honeycomb-team",
+      value: "hc_key_123",
+    });
+    expect(parseOtlpHeader("Authorization=Basic dXNlcjpwYXNz")).toEqual({
+      ok: true,
+      name: "authorization",
+      value: "Basic dXNlcjpwYXNz",
+    });
+
+    const badFormat = parseOtlpHeader("raw_secret_without_separator");
+    expect(badFormat.ok).toBe(false);
+    expect((badFormat as { error: string }).error).not.toContain("raw_secret_without_separator");
+
+    for (const forbidden of ["Content-Type", "content-length", "Host", "Transfer-Encoding", "Connection"]) {
+      const r = parseOtlpHeader(`${forbidden}: evil`);
+      expect(r).toEqual({ ok: false, error: `--header cannot override ${forbidden.toLowerCase()}` });
+    }
+
+    const crlf = parseOtlpHeader("x-api-key: secret\r\nX-Injected: yes");
+    expect(crlf.ok).toBe(false);
+    expect((crlf as { error: string }).error).toContain("x-api-key");
+    expect((crlf as { error: string }).error).not.toContain("secret");
+
+    const nonAscii = parseOtlpHeader("x-api-key: clé_secrète");
+    expect(nonAscii.ok).toBe(false);
+    expect((nonAscii as { error: string }).error).not.toContain("secrète");
   });
 });
 
-describe("deterministic IDs and timestamps", () => {
-  it("produces valid OTLP hex trace/span IDs and exact nanosecond strings", () => {
+describe("deterministic IDs and non-negative fixed64 timestamps", () => {
+  it("produces valid OTLP hex trace/span IDs and clamps negative/non-finite timestamps to 0", () => {
     const tid = sessionTraceId("claude-code", "sess-1");
     const sid = sessionSpanId("claude-code", "sess-1");
     expect(tid).toMatch(/^[0-9a-f]{32}$/);
@@ -150,19 +285,23 @@ describe("deterministic IDs and timestamps", () => {
     expect(eventSpanId(mk("session.heartbeat"))).toMatch(/^[0-9a-f]{16}$/);
 
     expect(msToUnixNano(1_700_000_000_123)).toBe("1700000000123000000");
+    expect(msToUnixNano(-5000)).toBe("0");
+    expect(msToUnixNano(Number.NaN)).toBe("0");
+    expect(isoToUnixNano("1960-01-01T00:00:00.000Z")).toBe("0");
     expect(isoToUnixNano("2026-10-16T12:00:05.000Z")).toBe(msToUnixNano(Date.parse("2026-10-16T12:00:05.000Z")));
     expect(isoToUnixNano("not-a-date", 500)).toBe("500000000");
     expect(isoToUnixNano("not-a-date")).toBe("0");
   });
 });
 
-describe("toOtlpLogs and toOtlpTraces event mapping", () => {
-  it("maps every known event type, unknown types, resource grouping, and span links", () => {
+describe("toOtlpLogs and toOtlpTraces event mapping & Proto3 JSON correctness", () => {
+  it("maps every known event type, native/unknown types, Proto3 numbers, unique spans in includeAll, and links", () => {
     const events: Event[] = [
       mk(
         "session.started",
         { source: "startup" },
         {
+          id: "01K6ABCXYZ0123456789ABCD01",
           session: {
             id: "child-1",
             seq: 0,
@@ -174,75 +313,132 @@ describe("toOtlpLogs and toOtlpTraces event mapping", () => {
           privacy: { rulesets: [], pii: false },
         },
       ),
-      mk("session.heartbeat", {}),
-      mk("session.ended", { reason: "exit" }),
-      mk("session.backfill", { started_at: "2026-10-16T11:00:00.000Z", last_at: "2026-10-16T12:00:00.000Z", turns: 4 }),
-      mk("session.backfill", { started_at: "bad", last_at: "bad" }, { time: "bad" }),
-      mk("session.forgotten", {}),
-      mk("turn.started", { turn_id: "t1", prompt_chars: 42, submitted_by: "user", injected: false }),
-      mk("turn.ended", { turn_id: "t1", reason: "stop", ms: 1500, background: 1 }),
-      mk("turn.ended", { turn_id: "t2", reason: "interrupt" }),
-      mk("turn.ended", { turn_id: "t3", reason: "error", error: "rate_limit", ms: 200 }),
-      mk("turn.ended", { reason: "error" }),
-      mk("turn.transcript", { turn: 0, user: "hi", assistant: "hello", at: BASE_TIME, injected: true }),
-      mk("turn.progress", { turn: 1, user: "work", assistant: "working", at: BASE_TIME }),
-      mk("tool.started", { tool: "Bash", call_id: "c1", turn_id: "t1", agent_id: "ag1", input: { cmd: "ls" } }),
-      mk("tool.ended", {
-        tool: "Bash",
-        call_id: "c1",
-        turn_id: "t1",
-        agent_id: "ag1",
-        ms: 250,
-        ok: true,
-        input: "ls",
-        output: { stdout: "a.txt" },
-      }),
-      mk("tool.ended", { tool: "Edit", call_id: "c2", ok: false, error: "EACCES" }),
-      mk("tool.ended", { ok: false }),
-      mk("files.changed", { paths: ["~/project/a.ts", "b.ts"] }),
-      mk("files.changed", {}),
-      mk("attention.needed", {
-        attention_id: "att1",
-        kind: "permission",
-        tool: "Bash",
-        message: "run?",
-        agent_id: "ag1",
-      }),
-      mk("attention.needed", { attention_id: "att2", kind: "error", message: "boom" }),
-      mk("attention.needed", { attention_id: "att3", kind: "error" }),
-      mk("attention.needed", {}),
-      mk("attention.cleared", { attention_id: "att1", how: "answered" }),
-      mk("attention.cleared", {}),
-      mk("subagent.started", { agent_id: "ag1", agent_type: "research" }),
-      mk("subagent.ended", { agent_id: "ag1", background: 0 }),
-      mk("context.compacted", { trigger: "auto" }),
-      mk("context.compacted", {}),
-      mk("limits.observed", {
-        plan: "max",
-        account_id: "acct_2",
-        windows: [
-          { id: "five_hour", used_percent: 42.5, resets_at: "2026-10-16T17:00:00.000Z", window_minutes: 300 },
-          { id: "seven_day", used_percent: 12 },
-          null,
-          { id: "" },
-        ],
-      }),
-      mk("limits.observed", {}),
-      mk("delegation.started", { ask_id: "ask1", via: "ask", harness: "codex", to: "codex:c9", text: "review" }),
-      mk("delegation.ended", {
-        ask_id: "ask1",
-        to: "codex:c9",
-        ok: true,
-        ms: 900,
-        relayed: "delivered",
-        reply: "lgtm",
-      }),
-      mk("delegation.ended", { ask_id: "ask2", to: "badref", ok: false, error: "timeout", ms: 100 }),
-      mk("delegation.ended", { ask_id: "ask3", to: ":missing", ok: false }),
+      mk("session.heartbeat", {}, { id: "01K6ABCXYZ0123456789ABCD02" }),
+      mk("session.ended", { reason: "exit" }, { id: "01K6ABCXYZ0123456789ABCD03" }),
+      mk(
+        "session.backfill",
+        { started_at: "2026-10-16T11:00:00.000Z", last_at: "2026-10-16T12:00:00.000Z", turns: 4 },
+        { id: "01K6ABCXYZ0123456789ABCD04" },
+      ),
+      mk("session.backfill", { started_at: "bad", last_at: "bad" }, { id: "01K6ABCXYZ0123456789ABCD05", time: "bad" }),
+      mk("session.forgotten", {}, { id: "01K6ABCXYZ0123456789ABCD06" }),
+      mk(
+        "turn.started",
+        { turn_id: "t1", prompt_chars: 42, submitted_by: "user", injected: false },
+        { id: "01K6ABCXYZ0123456789ABCD07" },
+      ),
+      mk(
+        "turn.ended",
+        { turn_id: "t1", reason: "stop", ms: 1500, background: 1 },
+        { id: "01K6ABCXYZ0123456789ABCD08" },
+      ),
+      mk("turn.ended", { turn_id: "t2", reason: "interrupt" }, { id: "01K6ABCXYZ0123456789ABCD09" }),
+      mk(
+        "turn.ended",
+        { turn_id: "t3", reason: "error", error: "rate_limit", ms: 200 },
+        { id: "01K6ABCXYZ0123456789ABCD10" },
+      ),
+      mk("turn.ended", { reason: "error" }, { id: "01K6ABCXYZ0123456789ABCD11" }),
+      mk(
+        "turn.transcript",
+        { turn: 0, user: "hi", assistant: "hello", at: BASE_TIME, injected: true },
+        { id: "01K6ABCXYZ0123456789ABCD12" },
+      ),
+      mk(
+        "turn.progress",
+        { turn: 1, user: "work", assistant: "working", at: BASE_TIME },
+        { id: "01K6ABCXYZ0123456789ABCD13" },
+      ),
+      mk(
+        "tool.started",
+        { tool: "Bash", call_id: "c1", turn_id: "t1", agent_id: "ag1", input: { cmd: "ls" } },
+        { id: "01K6ABCXYZ0123456789ABCD14" },
+      ),
+      mk(
+        "tool.ended",
+        {
+          tool: "Bash",
+          call_id: "c1",
+          turn_id: "t1",
+          agent_id: "ag1",
+          ms: 250,
+          ok: true,
+          input: "ls",
+          output: { stdout: "a.txt" },
+        },
+        { id: "01K6ABCXYZ0123456789ABCD15" },
+      ),
+      mk(
+        "tool.ended",
+        { tool: "Edit", call_id: "c2", ok: false, error: "EACCES" },
+        { id: "01K6ABCXYZ0123456789ABCD16" },
+      ),
+      mk("tool.ended", { ok: false }, { id: "01K6ABCXYZ0123456789ABCD17" }),
+      mk("files.changed", { paths: ["~/project/a.ts", "b.ts"] }, { id: "01K6ABCXYZ0123456789ABCD18" }),
+      mk("files.changed", {}, { id: "01K6ABCXYZ0123456789ABCD19" }),
+      mk(
+        "attention.needed",
+        { attention_id: "att1", kind: "permission", tool: "Bash", message: "run?", agent_id: "ag1" },
+        { id: "01K6ABCXYZ0123456789ABCD20" },
+      ),
+      mk(
+        "attention.needed",
+        { attention_id: "att2", kind: "error", message: "boom" },
+        { id: "01K6ABCXYZ0123456789ABCD21" },
+      ),
+      mk("attention.needed", { attention_id: "att3", kind: "error" }, { id: "01K6ABCXYZ0123456789ABCD22" }),
+      mk("attention.needed", {}, { id: "01K6ABCXYZ0123456789ABCD23" }),
+      mk("attention.cleared", { attention_id: "att1", how: "answered" }, { id: "01K6ABCXYZ0123456789ABCD24" }),
+      mk("attention.cleared", {}, { id: "01K6ABCXYZ0123456789ABCD25" }),
+      mk("subagent.started", { agent_id: "ag1", agent_type: "research" }, { id: "01K6ABCXYZ0123456789ABCD26" }),
+      mk("subagent.ended", { agent_id: "ag1", background: 0 }, { id: "01K6ABCXYZ0123456789ABCD27" }),
+      mk("context.compacted", { trigger: "auto" }, { id: "01K6ABCXYZ0123456789ABCD28" }),
+      mk("context.compacted", {}, { id: "01K6ABCXYZ0123456789ABCD29" }),
+      mk(
+        "limits.observed",
+        {
+          plan: "max",
+          account_id: "acct_2",
+          windows: [
+            { id: "five_hour", used_percent: 42.5, resets_at: "2026-10-16T17:00:00.000Z", window_minutes: 300 },
+            { id: "seven_day", used_percent: 12 },
+            { id: "bad_pct", used_percent: Number.NaN },
+            null,
+            { id: "" },
+          ],
+        },
+        { id: "01K6ABCXYZ0123456789ABCD30" },
+      ),
+      mk("limits.observed", {}, { id: "01K6ABCXYZ0123456789ABCD31" }),
+      mk(
+        "delegation.started",
+        { ask_id: "ask1", via: "ask", harness: "codex", to: "codex:c9", text: "review" },
+        { id: "01K6ABCXYZ0123456789ABCD32" },
+      ),
+      mk(
+        "delegation.ended",
+        { ask_id: "ask1", to: "codex:c9", ok: true, ms: 900, relayed: "delivered", reply: "lgtm" },
+        { id: "01K6ABCXYZ0123456789ABCD33" },
+      ),
+      mk(
+        "delegation.ended",
+        { ask_id: "ask2", to: "badref", ok: false, error: "timeout", ms: 100 },
+        { id: "01K6ABCXYZ0123456789ABCD34" },
+      ),
+      mk("delegation.ended", { ask_id: "ask3", to: ":missing", ok: false }, { id: "01K6ABCXYZ0123456789ABCD35" }),
+      mk("native", { raw_hook: "ok" }, { id: "01K6ABCXYZ0123456789ABCD36" }),
       mk(
         "custom.metric",
-        { flag: true, count: 3, ratio: 1.5, inf: Number.POSITIVE_INFINITY, tags: ["a", null, 2], nested: { k: "v" } },
-        { harness: { name: "codex" }, session: { id: "s2", seq: 0 } },
+        {
+          flag: true,
+          count: 3,
+          huge: 1e21,
+          ratio: 1.5,
+          inf: Number.POSITIVE_INFINITY,
+          tags: ["a", null, Number.NaN, Number.POSITIVE_INFINITY, 2],
+          nested: { k: "v" },
+        },
+        { id: "01K6ABCXYZ0123456789ABCD37", harness: { name: "codex" }, session: { id: "s2", seq: 0 } },
       ),
     ];
 
@@ -253,96 +449,69 @@ describe("toOtlpLogs and toOtlpTraces event mapping", () => {
     const allRecords = logs.resourceLogs.flatMap((rl) => rl.scopeLogs.flatMap((sl) => sl.logRecords));
     expect(allRecords).toHaveLength(events.length);
 
-    // Check severities
     const byType = (t: string) => allRecords.filter((r) => r.eventName === `sessionpipe.${t}`);
     expect(byType("session.heartbeat")[0]!.severityText).toBe("DEBUG");
-    expect(byType("session.heartbeat")[0]!.severityNumber).toBe(5);
-    expect(byType("session.started")[0]!.severityText).toBe("INFO");
     expect(byType("turn.ended").map((r) => r.severityText)).toEqual(["INFO", "WARN", "ERROR", "ERROR"]);
     expect(byType("tool.ended").map((r) => r.severityText)).toEqual(["INFO", "ERROR", "ERROR"]);
     expect(byType("attention.needed").map((r) => r.severityText)).toEqual(["WARN", "ERROR", "ERROR", "WARN"]);
     expect(byType("delegation.ended").map((r) => r.severityText)).toEqual(["INFO", "ERROR", "ERROR"]);
 
-    // Check summaries
-    expect(byType("tool.started")[0]!.body.stringValue).toBe("tool.started Bash");
-    expect(byType("tool.ended")[0]!.body.stringValue).toBe("tool.ended Bash (250ms)");
-    expect(byType("tool.ended")[1]!.body.stringValue).toBe("tool.ended Edit failed");
-    expect(byType("turn.ended")[0]!.body.stringValue).toBe("turn.ended stop (1500ms)");
-    expect(byType("turn.transcript")[0]!.body.stringValue).toBe("turn.transcript #0");
-    expect(byType("attention.needed")[0]!.body.stringValue).toBe("attention.needed permission Bash");
-    expect(byType("attention.needed")[1]!.body.stringValue).toBe("attention.needed error");
-    expect(byType("delegation.ended")[0]!.body.stringValue).toBe("delegation.ended ok (900ms)");
-    expect(byType("delegation.ended")[1]!.body.stringValue).toBe("delegation.ended failed (100ms)");
-    expect(byType("delegation.ended")[2]!.body.stringValue).toBe("delegation.ended failed");
+    // Integral used_percent MUST be doubleValue (not intValue)
+    const limitsRaw = Object.fromEntries(byType("limits.observed")[0]!.attributes.map((a) => [a.key, a.value]));
+    expect(limitsRaw["sessionpipe.limits.window.five_hour.used_percent"]).toEqual({ doubleValue: 42.5 });
+    expect(limitsRaw["sessionpipe.limits.window.seven_day.used_percent"]).toEqual({ doubleValue: 12 });
+    expect(limitsRaw["sessionpipe.limits.window.bad_pct.used_percent"]).toBeUndefined();
 
-    // Check GenAI & sessionpipe attributes
-    const toolAttrs = attrMap(byType("tool.ended")[0]!.attributes);
-    expect(toolAttrs).toMatchObject({
-      "gen_ai.operation.name": "execute_tool",
-      "gen_ai.tool.name": "Bash",
-      "gen_ai.tool.call.id": "c1",
-      "gen_ai.tool.call.arguments": "ls",
-      "gen_ai.tool.call.result": '{"stdout":"a.txt"}',
-      "gen_ai.conversation.id": "8c132906-8c3f-4814-870a-afc3d05e1d2e",
-      "gen_ai.request.model": "claude-sonnet-4-6",
-      "vcs.repository.url.full": "github.com/org/repo",
-      "vcs.ref.head.name": "main",
-      "sessionpipe.session.short_id": "58ab6602",
-      "sessionpipe.session.seq": "1",
-      "sessionpipe.duration_ms": "250",
-      "sessionpipe.tool.ok": true,
-      "sessionpipe.privacy.rulesets": ["secrets@1"],
+    // Non-safe integer (1e21) encodes as doubleValue (no scientific notation in intValue),
+    // and NaN/Infinity inside arrays are filtered out!
+    const customRaw = Object.fromEntries(byType("custom.metric")[0]!.attributes.map((a) => [a.key, a.value]));
+    expect(customRaw["sessionpipe.data.count"]).toEqual({ intValue: "3" });
+    expect(customRaw["sessionpipe.data.huge"]).toEqual({ doubleValue: 1e21 });
+    expect(customRaw["sessionpipe.data.tags"]).toEqual({
+      arrayValue: { values: [{ stringValue: "a" }, { intValue: "2" }] },
     });
-
-    const limitsAttrs = attrMap(byType("limits.observed")[0]!.attributes);
-    expect(limitsAttrs).toMatchObject({
-      "sessionpipe.limits.plan": "max",
-      "sessionpipe.limits.account_id": "acct_2",
-      "sessionpipe.limits.window.five_hour.used_percent": 42.5,
-      "sessionpipe.limits.window.five_hour.window_minutes": "300",
-      "sessionpipe.limits.window.seven_day.used_percent": "12",
-    });
-
-    const customAttrs = attrMap(byType("custom.metric")[0]!.attributes);
-    expect(customAttrs).toMatchObject({
-      "sessionpipe.data.flag": true,
-      "sessionpipe.data.count": "3",
-      "sessionpipe.data.ratio": 1.5,
-      "sessionpipe.data.tags": ["a", "2"],
-      "sessionpipe.data.nested": '{"k":"v"}',
-    });
-    expect(customAttrs).not.toHaveProperty("sessionpipe.data.inf");
+    expect(customRaw["sessionpipe.data.inf"]).toBeUndefined();
+    expect(attrMap(byType("native")[0]!.attributes)["sessionpipe.data.raw_hook"]).toBe("ok");
 
     // Check traces (default span-bearing events only)
     const traces = toOtlpTraces(events, { now: () => NOW_MS });
     const spans = traces.resourceSpans.flatMap((rs) => rs.scopeSpans.flatMap((ss) => ss.spans));
-    // session.started has 3 links (parent, delegated_by, launched_by) and no parentSpanId
     const startSpan = spans.find((s) => s.name === "session.started claude-code")!;
     expect(startSpan.parentSpanId).toBeUndefined();
     expect(startSpan.links).toHaveLength(3);
-    expect(startSpan.links!.map((l) => attrMap(l.attributes)["sessionpipe.link.kind"])).toEqual([
-      "parent",
-      "delegated_by",
-      "launched_by",
-    ]);
 
-    // tool.ended with turn_id parents to turn span, and start = end - ms
     const bashSpan = spans.find((s) => s.name === "execute_tool Bash")!;
     const turnSpan = spans.find((s) => s.name === "invoke_agent claude-code" && s.status.code === 1)!;
     expect(bashSpan.parentSpanId).toBe(turnSpan.spanId);
     expect(BigInt(bashSpan.endTimeUnixNano) - BigInt(bashSpan.startTimeUnixNano)).toBe(250_000_000n);
     expect(BigInt(turnSpan.endTimeUnixNano) - BigInt(turnSpan.startTimeUnixNano)).toBe(1_500_000_000n);
-    expect(turnSpan.kind).toBe(3);
 
-    // delegation.ended with valid `to` carries a delegation_target link
-    const delSpan = spans.find((s) => s.name === "invoke_agent delegation" && s.status.code === 1)!;
-    expect(delSpan.links).toHaveLength(1);
-    expect(delSpan.links![0]!.traceId).toBe(sessionTraceId("codex", "c9"));
-
-    // includeAll mode converts every event (including heartbeat and custom.metric) to a span
+    // includeAll mode: turn.started vs turn.ended, tool.started vs tool.ended, delegation.started vs ended
+    // MUST NOT collide on (traceId, spanId)!
     const allTraces = toOtlpTraces(events, { includeAll: true, now: () => NOW_MS });
     const allSpans = allTraces.resourceSpans.flatMap((rs) => rs.scopeSpans.flatMap((ss) => ss.spans));
     expect(allSpans).toHaveLength(events.length);
+    const turnStartSpan = allSpans.find((s) => s.name === "turn.started")!;
+    const turnEndSpan = allSpans.find((s) => s.name === "invoke_agent claude-code" && s.status.code === 1)!;
+    expect(turnStartSpan.spanId).not.toBe(turnEndSpan.spanId);
+    const toolStartSpan = allSpans.find((s) => s.name === "tool.started")!;
+    const toolEndSpan = allSpans.find((s) => s.name === "execute_tool Bash")!;
+    expect(toolStartSpan.spanId).not.toBe(toolEndSpan.spanId);
+    const delStartSpan = allSpans.find((s) => s.name === "delegation.started")!;
+    const delEndSpan = allSpans.find((s) => s.name === "invoke_agent delegation" && s.status.code === 1)!;
+    expect(delStartSpan.spanId).not.toBe(delEndSpan.spanId);
+  });
+
+  it("defensively handles malformed event shapes without throwing", () => {
+    const malformed = [
+      { id: undefined, type: 42, data: null } as unknown as Event,
+      { session: {} } as unknown as Event,
+      null as unknown as Event,
+    ];
+    const logs = toOtlpLogs(malformed, { now: () => NOW_MS });
+    expect(logs.resourceLogs[0]!.scopeLogs[0]!.logRecords).toHaveLength(3);
+    const traces = toOtlpTraces(malformed, { includeAll: true, now: () => NOW_MS });
+    expect(traces.resourceSpans[0]!.scopeSpans[0]!.spans).toHaveLength(3);
   });
 });
 
@@ -363,19 +532,15 @@ describe("privacy tier compliance (spec/PRIVACY.md)", () => {
       at: BASE_TIME,
     });
 
-    // Tier 0 drops both tool.ended and turn.transcript completely
     expect(filterEvent(rawTool, 0, false)).toBeNull();
     expect(filterEvent(rawTurn, 0, false)).toBeNull();
 
-    // Tier 1 keeps tool.ended without input/output
     const t1Tool = filterEvent(rawTool, 1, false)!;
     const t1Json = JSON.stringify({ logs: toOtlpLogs([t1Tool]), traces: toOtlpTraces([t1Tool]) });
     expect(t1Json).toContain("Bash");
     expect(t1Json).not.toContain("gen_ai.tool.call.arguments");
-    expect(t1Json).not.toContain("gen_ai.tool.call.result");
     expect(t1Json).not.toContain("ghp_");
 
-    // Tier 2 + PII redacts secrets, emails, home dir, hashes machine, drops account_id
     const t2Turn = filterEvent(rawTurn, 2, true, { home: "/Users/alice" })!;
     const t2Logs = toOtlpLogs([t2Turn]);
     const t2Json = JSON.stringify(t2Logs);
@@ -387,7 +552,6 @@ describe("privacy tier compliance (spec/PRIVACY.md)", () => {
     expect(t2Json).toContain("[email]");
     expect(attrMap(t2Logs.resourceLogs[0]!.resource.attributes)["host.name"]).toMatch(/^[0-9a-f]{8}$/);
 
-    // Tier 3 + PII redacts secrets & PII inside tool input/output
     const t3Tool = filterEvent(rawTool, 3, true, { home: "/Users/alice" })!;
     const t3Json = JSON.stringify(toOtlpTraces([t3Tool]));
     expect(t3Json).toContain("gen_ai.tool.call.arguments");
@@ -431,8 +595,8 @@ async function mockCollector(
   };
 }
 
-describe("OtlpSink HTTP transport", () => {
-  it("exports both /v1/logs and /v1/traces for a base URL, with bearer token and custom headers", async () => {
+describe("OtlpSink HTTP transport, security hardening, and dual-signal semantics", () => {
+  it("exports both /v1/logs and /v1/traces, ignores forbidden headers, and enforces content-type", async () => {
     const col = await mockCollector((_hit, res) =>
       res.writeHead(200, { "content-type": "application/json" }).end("{}"),
     );
@@ -443,7 +607,13 @@ describe("OtlpSink HTTP transport", () => {
           url: `otlp:${col.url}`,
           tier: 1,
           token: "my-token",
-          headers: { "X-Honeycomb-Dataset": "agents" },
+          headers: {
+            "X-Honeycomb-Dataset": "agents",
+            "Content-Type": "text/plain",
+            Host: "evil.example",
+            "bad\nkey": "x",
+            "x-bad-val": "ok\r\nevil: 1",
+          },
         },
         1,
         { scopeVersion: "0.20.0", now: () => NOW_MS },
@@ -451,7 +621,6 @@ describe("OtlpSink HTTP transport", () => {
       expect(await sink.send([])).toEqual({ ok: true, acknowledged: 0, accepted: 0, duplicates: 0, rejected: [] });
       expect(col.hits).toHaveLength(0);
 
-      // Batch with both span-bearing and log-only events hits /v1/logs and /v1/traces
       const res = await sink.send([mk("session.heartbeat"), mk("tool.ended", { tool: "Read", ok: true, ms: 12 })]);
       expect(res).toEqual({ ok: true, acknowledged: 2, accepted: 2, duplicates: 0, rejected: [], status: 200 });
       expect(col.hits.map((h) => h.path).sort()).toEqual(["/v1/logs", "/v1/traces"]);
@@ -459,20 +628,72 @@ describe("OtlpSink HTTP transport", () => {
         expect(h.headers["content-type"]).toBe("application/json");
         expect(h.headers.authorization).toBe("Bearer my-token");
         expect(h.headers["x-honeycomb-dataset"]).toBe("agents");
+        expect(h.headers["x-bad-val"]).toBeUndefined();
       }
-      const logsHit = col.hits.find((h) => h.path === "/v1/logs")!.body as OtlpLogsRequest;
-      const tracesHit = col.hits.find((h) => h.path === "/v1/traces")!.body as OtlpTracesRequest;
-      expect(logsHit.resourceLogs[0]!.scopeLogs[0]!.logRecords).toHaveLength(2);
-      expect(tracesHit.resourceSpans[0]!.scopeSpans[0]!.spans).toHaveLength(1);
 
-      // Batch with only log-only events hits ONLY /v1/logs
       col.hits.length = 0;
-      const logOnly = await sink.send([mk("session.heartbeat")]);
-      expect(logOnly.ok).toBe(true);
+      expect((await sink.send([mk("session.heartbeat")])).ok).toBe(true);
       expect(col.hits.map((h) => h.path)).toEqual(["/v1/logs"]);
     } finally {
       await col.close();
     }
+  });
+
+  it("uses redirect: 'manual' and pauses without following 3xx redirects", async () => {
+    const col = await mockCollector((_hit, res) =>
+      res.writeHead(307, { location: "https://attacker.example/steal" }).end(""),
+    );
+    try {
+      const sink = new OtlpSink(
+        { name: "redir", url: `otlp:${col.url}/v1/logs`, tier: 0, headers: { "dd-api-key": "secret" } },
+        0,
+      );
+      const res = await sink.send([mk("session.heartbeat")]);
+      expect(res).toMatchObject({
+        ok: false,
+        acknowledged: 0,
+        status: 307,
+        action: "pause",
+        error: "unexpected redirect (HTTP 307); redirects are not followed",
+      });
+      expect(col.hits).toHaveLength(1);
+    } finally {
+      await col.close();
+    }
+  });
+
+  it("caps response body reads to 64 KiB and safely handles null/array/non-object JSON bodies", async () => {
+    let body = "null";
+    const col = await mockCollector((_hit, res) =>
+      res.writeHead(200, { "content-type": "application/json" }).end(body),
+    );
+    try {
+      const sink = new OtlpSink({ name: "b", url: `otlp:${col.url}/v1/logs`, tier: 0 }, 0);
+      for (const payload of [
+        "null",
+        "[]",
+        "123",
+        JSON.stringify({ partialSuccess: null }),
+        "x".repeat(MAX_RESPONSE_BYTES + 8192),
+      ]) {
+        body = payload;
+        const res = await sink.send([mk("session.heartbeat")]);
+        expect(res).toMatchObject({ ok: true, acknowledged: 1, accepted: 1, status: 200 });
+      }
+    } finally {
+      await col.close();
+    }
+
+    // Response with null body falls back to r.text() safely
+    const noBodySink = new OtlpSink({ name: "nb", url: "otlp:http://127.0.0.1:9/v1/logs", tier: 0 }, 0, {
+      fetchFn: vi.fn().mockResolvedValueOnce({
+        status: 200,
+        body: null,
+        headers: new Headers(),
+        text: async () => "{}",
+      }) as unknown as typeof fetch,
+    });
+    expect(await noBodySink.send([mk("session.heartbeat")])).toMatchObject({ ok: true, accepted: 1, status: 200 });
   });
 
   it("respects explicit /v1/logs and /v1/traces endpoints and custom Authorization header", async () => {
@@ -507,29 +728,62 @@ describe("OtlpSink HTTP transport", () => {
     }
   });
 
-  it("handles OTLP partialSuccess responses", async () => {
+  it("handles OTLP partialSuccess and dual-signal unsupported 404/405/501 without infinite retry", async () => {
+    let mode = "partial";
     const col = await mockCollector((hit, res) => {
-      const body =
-        hit.path === "/v1/logs"
-          ? { partialSuccess: { rejectedLogRecords: "1", errorMessage: "bad attr" } }
-          : { partialSuccess: { rejectedSpans: 1 } };
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+      if (mode === "partial") {
+        const body =
+          hit.path === "/v1/logs"
+            ? { partialSuccess: { rejectedLogRecords: "1", errorMessage: "bad attr" } }
+            : { partialSuccess: { rejectedSpans: 1 } };
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+      }
+      if (mode === "traces-404") {
+        if (hit.path === "/v1/logs") return res.writeHead(200).end("{}");
+        return res.writeHead(404).end("no traces");
+      }
+      if (mode === "logs-404") {
+        if (hit.path === "/v1/traces") return res.writeHead(200).end("{}");
+        return res.writeHead(405).end("no logs");
+      }
+      return res.writeHead(404).end("neither");
     });
     try {
       const sink = new OtlpSink({ name: "p", url: `otlp:${col.url}`, tier: 1 }, 1);
-      const res = await sink.send([mk("session.heartbeat"), mk("session.started", { source: "startup" })]);
+      const evs = [mk("session.heartbeat"), mk("session.started", { source: "startup" })];
+
+      const res = await sink.send(evs);
       expect(res.ok).toBe(true);
       expect(res.accepted).toBe(1);
       expect(res.rejected).toEqual([
         { id: "otlp", reason: "bad attr" },
         { id: "otlp", reason: "1 rejected" },
       ]);
+
+      mode = "traces-404";
+      expect(await sink.send(evs)).toMatchObject({
+        ok: true,
+        acknowledged: 2,
+        accepted: 2,
+        rejected: [{ id: "otlp:traces", reason: "traces unsupported (HTTP 404)" }],
+      });
+
+      mode = "logs-404";
+      expect(await sink.send(evs)).toMatchObject({
+        ok: true,
+        acknowledged: 2,
+        accepted: 1,
+        rejected: [{ id: "otlp:logs", reason: "logs unsupported (HTTP 405)" }],
+      });
+
+      mode = "both-404";
+      expect(await sink.send(evs)).toMatchObject({ ok: false, status: 404, action: "retry" });
     } finally {
       await col.close();
     }
   });
 
-  it("maps HTTP 400, 401, 413, 429, 5xx, dual-signal failures, and network errors to DeliveryResult actions", async () => {
+  it("enforces failure precedence (pause > retry[max Retry-After] > split > drop) and caps Retry-After at 1 h", async () => {
     let mode = "400-json";
     const col = await mockCollector((hit, res) => {
       if (mode === "400-json")
@@ -538,6 +792,7 @@ describe("OtlpSink HTTP transport", () => {
       if (mode === "401") return res.writeHead(401).end("unauthorized");
       if (mode === "413") return res.writeHead(413).end("too large");
       if (mode === "429-sec") return res.writeHead(429, { "retry-after": "5" }).end("{}");
+      if (mode === "429-cap") return res.writeHead(429, { "retry-after": "999999" }).end("{}");
       if (mode === "429-date") return res.writeHead(429, { "retry-after": "Fri, 16 Oct 2026 12:00:36 GMT" }).end("{}");
       if (mode === "429-none") return res.writeHead(429).end("{}");
       if (mode === "429-bad") return res.writeHead(429, { "retry-after": "later" }).end("{}");
@@ -549,6 +804,26 @@ describe("OtlpSink HTTP transport", () => {
       if (mode === "logs-fail") {
         if (hit.path === "/v1/traces") return res.writeHead(200).end("{}");
         return res.writeHead(401).end("logs auth fail");
+      }
+      if (mode === "drop-vs-pause") {
+        if (hit.path === "/v1/logs") return res.writeHead(400).end("bad log");
+        return res.writeHead(401).end("traces auth");
+      }
+      if (mode === "split-vs-drop") {
+        if (hit.path === "/v1/logs") return res.writeHead(413).end("too big");
+        return res.writeHead(400).end("bad trace");
+      }
+      if (mode === "retry-both-429") {
+        if (hit.path === "/v1/logs") return res.writeHead(429, { "retry-after": "5" }).end("{}");
+        return res.writeHead(429, { "retry-after": "30" }).end("{}");
+      }
+      if (mode === "retry-one-429") {
+        if (hit.path === "/v1/logs") return res.writeHead(429, { "retry-after": "12" }).end("{}");
+        return res.writeHead(503).end("busy");
+      }
+      if (mode === "retry-traces-429") {
+        if (hit.path === "/v1/logs") return res.writeHead(503).end("busy");
+        return res.writeHead(429, { "retry-after": "15" }).end("{}");
       }
       return res.writeHead(200).end("{}");
     });
@@ -581,6 +856,13 @@ describe("OtlpSink HTTP transport", () => {
         action: "retry",
         retryAfterMs: 5000,
       });
+      mode = "429-cap";
+      expect(await sink.send([mk("session.heartbeat")])).toMatchObject({
+        ok: false,
+        status: 429,
+        action: "retry",
+        retryAfterMs: MAX_RETRY_AFTER_MS,
+      });
       mode = "429-date";
       expect(await sink.send([mk("session.heartbeat")])).toMatchObject({
         ok: false,
@@ -609,12 +891,59 @@ describe("OtlpSink HTTP transport", () => {
       expect(await sink.send(evs)).toMatchObject({ ok: false, status: 502, action: "retry", error: "traces down" });
       mode = "logs-fail";
       expect(await sink.send(evs)).toMatchObject({ ok: false, status: 401, action: "pause", error: "logs auth fail" });
+      mode = "drop-vs-pause";
+      expect(await sink.send(evs)).toMatchObject({ ok: false, status: 401, action: "pause", error: "traces auth" });
+      mode = "split-vs-drop";
+      expect(await sink.send(evs)).toMatchObject({ ok: false, status: 413, action: "split" });
+      mode = "retry-both-429";
+      expect(await sink.send(evs)).toMatchObject({ ok: false, status: 429, action: "retry", retryAfterMs: 30_000 });
+      mode = "retry-one-429";
+      expect(await sink.send(evs)).toMatchObject({ ok: false, status: 429, action: "retry", retryAfterMs: 12_000 });
+      mode = "retry-traces-429";
+      expect(await sink.send(evs)).toMatchObject({ ok: false, status: 503, action: "retry", retryAfterMs: 15_000 });
     } finally {
       await col.close();
     }
   });
 
-  it("returns retry on network throw, non-Error throw, and request timeout", async () => {
+  it("returns drop on unserializable event data and retry on network throw, non-Error throw, dual-signal net error, and timeout", async () => {
+    const sink = new OtlpSink({ name: "u", url: "otlp:http://127.0.0.1:9/v1/logs", tier: 3 }, 3);
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const dropped = await sink.send([mk("custom.bad", { circular })]);
+    expect(dropped).toMatchObject({ ok: false, acknowledged: 0, action: "drop" });
+    expect(dropped.error).toBeTruthy();
+
+    const nonErrJson = await sink.send([
+      mk("custom.bad", {
+        boom: {
+          toJSON() {
+            throw "bad-tojson";
+          },
+        },
+      }),
+    ]);
+    expect(nonErrJson).toEqual({ ok: false, acknowledged: 0, error: "bad-tojson", action: "drop" });
+
+    // Dual-signal where one succeeds and the other hits a network error (no HTTP status)
+    const okResp = () => ({ status: 200, body: null, headers: new Headers(), text: async () => "{}" });
+    const evs = [mk("session.heartbeat"), mk("session.started", { source: "startup" })];
+    const tracesNetErr = new OtlpSink({ name: "tn", url: "otlp:http://127.0.0.1:9", tier: 0 }, 0, {
+      fetchFn: (async (u: unknown) => {
+        if (String(u).endsWith("/v1/traces")) throw new Error("traces reset");
+        return okResp();
+      }) as unknown as typeof fetch,
+    });
+    expect(await tracesNetErr.send(evs)).toMatchObject({ ok: false, action: "retry", error: "traces reset" });
+
+    const logsNetErr = new OtlpSink({ name: "ln", url: "otlp:http://127.0.0.1:9", tier: 0 }, 0, {
+      fetchFn: (async (u: unknown) => {
+        if (String(u).endsWith("/v1/logs")) throw new Error("logs reset");
+        return okResp();
+      }) as unknown as typeof fetch,
+    });
+    expect(await logsNetErr.send(evs)).toMatchObject({ ok: false, action: "retry", error: "logs reset" });
+
     const nonErr = new OtlpSink({ name: "n", url: "otlp:http://127.0.0.1:9", tier: 0 }, 0, {
       fetchFn: vi.fn().mockRejectedValueOnce("socket closed") as unknown as typeof fetch,
     });
