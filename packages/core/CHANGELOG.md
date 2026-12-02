@@ -1,5 +1,17 @@
 # @sessionpipe/core
 
+## 0.20.0
+
+### Minor Changes
+
+- 441b474: Grok Build Agents Window (formerly Cursor), GitHub Copilot CLI, and OpenCode adapters (`sessionpipe install --cursor`, `--copilot-cli`, `--opencode`)
+  
+  - **Grok Build Agents Window / formerly Cursor (`cursor`)**: writes `"version": 1` and flat `{command, timeout}` hook entries into `~/.cursor/hooks.json` (`$CURSOR_CONFIG_DIR/hooks.json` when set) across 11 agent lifecycle events (`sessionStart`, `beforeSubmitPrompt`, `preToolUse`, `postToolUse`, `postToolUseFailure`, `afterFileEdit`, `subagentStart`, `subagentStop`, `preCompact`, `stop`, `sessionEnd`), reads agent `.jsonl` transcripts and backfills recent sessions under `<dataDir>/projects/*/agent-transcripts/*/*.jsonl`. Keeps the `cursor` wire/proto harness name (`HARNESS_NAME_CURSOR`) for compatibility with `~/.cursor/hooks.json` and `cursor_version` payloads. Because it also imports `~/.claude/settings.json` hooks by default, `claude-code` (`notClaudeCode` and `hook.ts` `controlAsk`) now detects these payloads by `cursor_version` + `conversation_id` and stays out.
+  - **GitHub Copilot CLI (`copilot-cli`)**: writes `"version": 1` and flat `{type: "command", command, timeoutSec: 5}` entries into `~/.copilot/hooks/sessionpipe.json` (`$COPILOT_HOME/hooks/sessionpipe.json` when set) across 13 camelCase events (`sessionStart`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `postToolUseFailure`, `permissionRequest`, `notification`, `agentStop`, `subagentStart`, `subagentStop`, `preCompact`, `errorOccurred`, `sessionEnd`), reads `session-state/<id>/events.jsonl` (and legacy `<id>.jsonl`), and backfills recent sessions. Reports `inactive` when `disableAllHooks: true`.
+  - **OpenCode (`opencode`)**: writes a zero-dependency dual V2/V1 ESM plugin module at `~/.config/opencode/plugins/sessionpipe.js` (`$OPENCODE_CONFIG_DIR` / `$XDG_CONFIG_HOME` when set) forwarding OpenCode's server event stream and hooks into `hook.js opencode <event>`, and reads transcripts, facts, and backfill read-only from `opencode.db` (`session_v2`, `session_message`, `session_part`).
+- ee25e07: RFC 0001 Steps 3–6: define the CLI command surface (`client_service`, `sink_service`, `control_service`, `pool_service`, `agent_service`), `config.proto`, and the daemon's local socket (`local.proto`) in `proto/sessionpipe/v1/`; generate `shared/doors.json`, `packages/core/gen/{config,doors,local,local-schemas}.ts`, and website reference tables under `website/src/generated/`; replace `help.ts` with the proto-backed doors table; add `sessionpipe sink list --json`; and ship the native stdio MCP door (`sessionpipe mcp`).
+- d6b9fb4: Add the OTLP/HTTP JSON sink (`otlp:URL` / `otlp+http(s)://…`) for exporting filtered sessionpipe events directly to OpenTelemetry collectors, Grafana, Datadog, Honeycomb, and Jaeger with GenAI (`gen_ai.*`) and `sessionpipe.*` semantic conventions, deterministic trace/span correlation, span links, `--token` / `--header` auth, and outbox retry/backoff.
+
 ## 0.19.1
 
 ### Patch Changes
