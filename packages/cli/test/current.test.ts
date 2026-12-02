@@ -886,6 +886,57 @@ describe("a last look", () => {
     });
   });
 
+  it("recovers from transient null status probes on initial check and during receiver wait", async () => {
+    // One transient miss on the initial `heard` check recovers cleanly.
+    const a = run({ latest: "1.0.0", status: [st("1.0.0"), null, st("1.0.0")] });
+    expect(await a.out).toMatchObject({ state: "current" });
+    // Two transient misses while waiting for a receiver recover cleanly when the service answers again.
+    const b = run({ latest: "1.0.0", status: [down({}), down({}), null, null, down({ last_poll: 7 })] });
+    expect(await b.out).toEqual({
+      state: "current",
+      version: "1.0.0",
+      said: "This computer is up to date: sessionpipe 1.0.0 runs the command, the hooks and the background service, which hears r.example.",
+    });
+    // Missing right at the deadline still keeps the last non-null snapshot instead of failing.
+    const c = run({ latest: "1.0.0", status: [down({}), down({}), null] }, { heardMs: 500 });
+    expect(await c.out).toMatchObject({ state: "current", warn: expect.stringContaining("r.example hasn't answered") });
+  });
+
+  it("stops waiting after 5 s when unreachable receivers stay in error instead of burning 40 s", async () => {
+    const mixed = st("1.0.0", {
+      receivers: [
+        rx({ last_poll: 3 }, "https://spacesheep.dev"),
+        rx({ polling: false, last_error: "fetch failed" }, "http://localhost:7373"),
+      ],
+    });
+    const { sim, out } = run({ latest: "1.0.0", status: [mixed] });
+    expect(await out).toEqual({
+      state: "current",
+      version: "1.0.0",
+      said: "This computer is up to date: sessionpipe 1.0.0 runs the command, the hooks and the background service, which hears spacesheep.dev.",
+      warn: "localhost:7373 hasn't answered the background service: fetch failed. `sessionpipe doctor` looks again.",
+    });
+    expect(sim.clock).toBeGreaterThanOrEqual(5000);
+    expect(sim.clock).toBeLessThan(10_000);
+  });
+
+  it("resets the receiver error timer when a receiver clears its error before settling", async () => {
+    const a = run({
+      latest: "1.0.0",
+      status: [
+        down({ last_error: "fetch failed" }),
+        down({ last_error: "fetch failed" }),
+        down({}),
+        down({ last_poll: 9 }),
+      ],
+    });
+    expect(await a.out).toEqual({
+      state: "current",
+      version: "1.0.0",
+      said: "This computer is up to date: sessionpipe 1.0.0 runs the command, the hooks and the background service, which hears r.example.",
+    });
+  });
+
   it("two receivers, and none", async () => {
     const two = st("1.0.0", {
       receivers: ["https://a.example", "https://b.example"].map((url) => ({
