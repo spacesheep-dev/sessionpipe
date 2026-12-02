@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// Cursor — docs: https://cursor.com/docs/hooks (redirected to the Agents Window hooks
-// reference) and inspected against cursor-agent 2026.11.22-e9042b2.
+// Grok Build Agents Window (formerly Cursor; rebranded 2026-11-30) — docs:
+// https://docs.grok.com/build/agents-window/hooks (formerly https://cursor.com/docs/hooks)
+// and inspected against cursor-agent 2026.11.22-e9042b2. The wire/proto harness name stays
+// `cursor` (`HARNESS_NAME_CURSOR`) and on-disk config/payloads retain `~/.cursor/hooks.json`,
+// `cursor_version`, and `CURSOR_*` env vars (while Grok Build's Terminal UI uses `grok-build`).
 // Config: `~/.cursor/hooks.json` (`$CURSOR_CONFIG_DIR/hooks.json` when set), with required
 // top-level `"version": 1` and a flat array of `{command, timeout}` per event (timeouts in
-// SECONDS). Every key under `hooks` is validated against Cursor's event list, so only
+// SECONDS). Every key under `hooks` is validated against the hook step list, so only
 // documented agent lifecycle events are written.
 //
-// Cursor also imports `~/.claude/settings.json` hooks by default and invokes them with
-// `cursor_version`, `conversation_id`, `workspace_roots`, `session_id` and `transcript_path`.
-// `isCursorPayload` is how our `claude-code` entry tells a Cursor invocation and stays out.
+// Grok Build Agents Window also imports `~/.claude/settings.json` hooks by default and invokes
+// them with `cursor_version`, `conversation_id`, `workspace_roots`, `session_id` and
+// `transcript_path`. `isCursorPayload` is how our `claude-code` entry tells those payloads
+// apart and stays out.
 //
 // stdout stays empty for every event: exit 0 with empty stdout is fail-open on every hook
 // (default `failClosed: false`), while invalid JSON blocks permission hooks (`preToolUse`,

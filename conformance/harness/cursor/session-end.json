@@ -1,7 +1,7 @@
 {
   "harness": "cursor",
   "event": "sessionEnd",
-  "note": "Not a live recording: payload derived from Cursor Hooks Reference (cursor.com/docs/hooks) and cursor-agent 2026.11.22-e9042b2 executeHookForStep; a real recording replaces it",
+  "note": "Not a live recording: payload derived from Grok Build Agents Window Hooks Reference (docs.grok.com/build/agents-window/hooks, formerly cursor.com/docs/hooks) and cursor-agent 2026.11.22-e9042b2 executeHookForStep; a real recording replaces it",
   "input": {
     "argv": [
       "cursor",
