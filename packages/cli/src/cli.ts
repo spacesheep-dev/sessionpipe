@@ -44,7 +44,6 @@ import {
   parseOtlpHeader,
   parseOtlpUrl,
   readConfig,
-  redactUrlCredentials,
   type Session,
   type SinkConfig,
   stateDir,
@@ -864,11 +863,11 @@ async function sink(): Promise<void> {
     // A pipe keeps the line it always had. A terminal gets columns as wide as they need,
     // the last one folded under itself: the old line is over 80 columns before it says much.
     if (ui.width === Number.POSITIVE_INFINITY)
-      for (const s of cfg.sinks) out(`  ${s.name.padEnd(16)} ${redactUrlCredentials(s.url).padEnd(44)} ${rest(s)}`);
+      for (const s of cfg.sinks) out(`  ${s.name.padEnd(16)} ${redactUrl(s.url).padEnd(44)} ${rest(s)}`);
     else
       for (const l of table(
         ui,
-        cfg.sinks.map((s) => [s.name, redactUrlCredentials(s.url), rest(s)]),
+        cfg.sinks.map((s) => [s.name, redactUrl(s.url), rest(s)]),
       ))
         say(l);
     return;

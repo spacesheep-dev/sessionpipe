@@ -17,6 +17,7 @@ import {
 } from "@sessionpipe/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.js";
+import { redactUrl, sanitizeSinks } from "../src/doors/handlers.js";
 import { drain, flush, readBackoff } from "../src/run.js";
 import { refreshWellKnown } from "../src/wellknown.js";
 
@@ -257,6 +258,31 @@ describe("OTLP sink CLI wiring (sink add | list | test | secrets | status | doct
     expect(st2.text).not.toContain("leaked_pw");
     const doc2 = await runCli("doctor", "--json");
     expect(doc2.text).not.toContain("leaked_pw");
+
+    // Door handlers: redactUrl and sanitizeSinks handle OTLP URLs and never expose header values
+    expect(redactUrl("otlp:https://bob:leaked_pw@otlp.example/otlp?api_key=secret123")).toBe(
+      "otlp:https://otlp.example/otlp?api_key=REDACTED",
+    );
+    expect(redactUrl("otlp:https://otlp.example")).toBe("otlp:https://otlp.example");
+    const sanitized = sanitizeSinks([
+      {
+        name: "inline",
+        url: "otlp:https://bob:pw@otlp.example",
+        tier: 1,
+        headers: { "dd-api-key": "super_secret_dd" },
+      },
+      {
+        name: "kc",
+        url: "otlp:https://otlp.example",
+        tier: 2,
+        token_in: "keychain",
+        header_names: ["x-honeycomb-team"],
+      },
+    ]);
+    expect(JSON.stringify(sanitized)).not.toContain("super_secret_dd");
+    expect(JSON.stringify(sanitized)).not.toContain("bob:pw");
+    expect(sanitized[0]).toMatchObject({ url: "otlp:https://otlp.example", header_names: ["dd-api-key"] });
+    expect(sanitized[1]).toMatchObject({ token_in: "keychain", header_names: ["x-honeycomb-team"] });
   });
 });
 

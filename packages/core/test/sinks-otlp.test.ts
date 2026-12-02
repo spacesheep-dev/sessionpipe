@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { filterEvent } from "../src/privacy/filter.js";
 import {
@@ -84,7 +84,7 @@ const attrMap = (attrs: OtlpKeyValue[]): Record<string, unknown> => {
 
 describe("conformance/otlp-mapping.json fixture", () => {
   it("matches every vector in conformance/otlp-mapping.json", () => {
-    const fixturePath = path.resolve(import.meta.dirname, "../../../conformance/otlp-mapping.json");
+    const fixturePath = fileURLToPath(new URL("../../../conformance/otlp-mapping.json", import.meta.url));
     const fx = JSON.parse(readFileSync(fixturePath, "utf8")) as {
       ids: {
         harness: string;
@@ -254,6 +254,10 @@ describe("parseOtlpUrl / isOtlpUrl / credentials / loopback / header validation"
     expect(crlf.ok).toBe(false);
     expect((crlf as { error: string }).error).toContain("x-api-key");
     expect((crlf as { error: string }).error).not.toContain("secret");
+
+    // CR/LF around `:` or `=` must be rejected rather than stripped as OWS
+    expect(parseOtlpHeader("x-api-key\n: secret").ok).toBe(false);
+    expect(parseOtlpHeader("x-api-key:\nsecret").ok).toBe(false);
 
     const nonAscii = parseOtlpHeader("x-api-key: clé_secrète");
     expect(nonAscii.ok).toBe(false);
@@ -613,6 +617,7 @@ describe("OtlpSink HTTP transport, security hardening, and dual-signal semantics
             Host: "evil.example",
             "bad\nkey": "x",
             "x-bad-val": "ok\r\nevil: 1",
+            "x-non-str": 123 as unknown as string,
           },
         },
         1,
@@ -660,6 +665,31 @@ describe("OtlpSink HTTP transport, security hardening, and dual-signal semantics
     } finally {
       await col.close();
     }
+
+    // Redirect with a body whose cancel() rejects, and redirect with body: null, still pause cleanly
+    const cancel = vi.fn().mockRejectedValueOnce(new Error("cancel failed"));
+    const redirFailCancel = new OtlpSink({ name: "r1", url: "otlp:http://127.0.0.1:9/v1/logs", tier: 0 }, 0, {
+      fetchFn: vi
+        .fn()
+        .mockResolvedValueOnce({ status: 302, body: { cancel }, headers: new Headers() }) as unknown as typeof fetch,
+    });
+    expect(await redirFailCancel.send([mk("session.heartbeat")])).toMatchObject({
+      ok: false,
+      status: 302,
+      action: "pause",
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+
+    const redirNullBody = new OtlpSink({ name: "r2", url: "otlp:http://127.0.0.1:9/v1/logs", tier: 0 }, 0, {
+      fetchFn: vi
+        .fn()
+        .mockResolvedValueOnce({ status: 308, body: null, headers: new Headers() }) as unknown as typeof fetch,
+    });
+    expect(await redirNullBody.send([mk("session.heartbeat")])).toMatchObject({
+      ok: false,
+      status: 308,
+      action: "pause",
+    });
   });
 
   it("caps response body reads to 64 KiB and safely handles null/array/non-object JSON bodies", async () => {

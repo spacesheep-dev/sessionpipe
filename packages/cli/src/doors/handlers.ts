@@ -62,9 +62,11 @@ export type DoorHandler = (args: Record<string, unknown>, ctx: DoorContext) => P
 
 /** Strip embedded URL credentials and sensitive query parameters before displaying or returning URLs. */
 export function redactUrl(raw: string): string {
-  if (!/^https?:\/\//i.test(raw)) return raw;
+  const isOtlp = /^otlp[:+]https?:\/\//i.test(raw);
+  const inner = isOtlp ? raw.slice(5) : raw;
+  if (!/^https?:\/\//i.test(inner)) return raw;
   try {
-    const u = new URL(raw);
+    const u = new URL(inner);
     let changed = false;
     if (u.username || u.password) {
       u.username = "";
@@ -77,7 +79,9 @@ export function redactUrl(raw: string): string {
         changed = true;
       }
     }
-    return changed ? u.toString() : raw;
+    if (!changed) return raw;
+    const cleaned = u.toString();
+    return isOtlp ? `${raw.slice(0, 5)}${cleaned.replace(/\/$/, "")}` : cleaned;
   } catch {
     return raw;
   }
@@ -85,15 +89,19 @@ export function redactUrl(raw: string): string {
 
 /** Strip inline credentials and URL secrets from configured sinks for `--json` and MCP output. */
 export function sanitizeSinks(sinks: readonly SinkConfig[]) {
-  return sinks.map((s) => ({
-    name: s.name,
-    url: redactUrl(s.url),
-    tier: s.tier,
-    ...(s.pii ? { pii: true } : {}),
-    ...(s.token_in ? { token_in: s.token_in } : {}),
-    ...(s.tools ? { tools: s.tools } : {}),
-    ...(s.paused ? { paused: s.paused } : {}),
-  }));
+  return sinks.map((s) => {
+    const headerNames = s.header_names?.length ? s.header_names : s.headers ? Object.keys(s.headers) : [];
+    return {
+      name: s.name,
+      url: redactUrl(s.url),
+      tier: s.tier,
+      ...(s.pii ? { pii: true } : {}),
+      ...(s.token_in ? { token_in: s.token_in } : {}),
+      ...(headerNames.length ? { header_names: headerNames } : {}),
+      ...(s.tools ? { tools: s.tools } : {}),
+      ...(s.paused ? { paused: s.paused } : {}),
+    };
+  });
 }
 
 /** Read events from the tail of one outbox JSONL file within a strict byte cap. */

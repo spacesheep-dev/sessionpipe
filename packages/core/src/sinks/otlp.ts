@@ -174,9 +174,16 @@ export function redactUrlCredentials(raw: string): string {
   }
 }
 
+/** Trim trailing `/` characters in linear time (avoids regex backtracking). */
+function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
+}
+
 /** Parse and validate one `--header` argument (`Name: Value` or `Name=Value`). Never echoes values in errors. */
 export function parseOtlpHeader(raw: string): { ok: true; name: string; value: string } | { ok: false; error: string } {
-  const m = /^([A-Za-z0-9-]+)\s*[:=]\s*([\s\S]*)$/.exec(raw);
+  const m = /^([A-Za-z0-9-]+)[ \t]*[:=][ \t]*([\s\S]*)$/.exec(raw);
   if (!m) return { ok: false, error: "--header takes Name: Value (ASCII header name and value)" };
   const name = (m[1] as string).toLowerCase();
   const value = m[2] as string;
@@ -196,7 +203,7 @@ export function parseOtlpUrl(raw: string): OtlpEndpoint | null {
     return null;
   }
   if (parsed.username || parsed.password) return null;
-  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  const cleanPath = trimTrailingSlashes(parsed.pathname);
   const isCleartext = parsed.protocol === "http:";
   const withPath = (p: string): string => {
     const next = new URL(parsed.href);
@@ -873,7 +880,13 @@ export class OtlpSink implements Sink {
     if (this.cfg.headers) {
       for (const [k, v] of Object.entries(this.cfg.headers)) {
         const key = k.toLowerCase();
-        if (FORBIDDEN_OTLP_HEADERS.has(key) || !HEADER_NAME_RE.test(key) || !HEADER_VALUE_RE.test(v)) continue;
+        if (
+          typeof v !== "string" ||
+          FORBIDDEN_OTLP_HEADERS.has(key) ||
+          !HEADER_NAME_RE.test(key) ||
+          !HEADER_VALUE_RE.test(v)
+        )
+          continue;
         headers[key] = v;
       }
     }
@@ -896,6 +909,9 @@ export class OtlpSink implements Sink {
         signal: ctl.signal,
       });
       if (r.status >= 300 && r.status < 400) {
+        try {
+          await r.body?.cancel();
+        } catch {}
         return {
           ok: false,
           acknowledged: 0,

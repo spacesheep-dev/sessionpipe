@@ -23,7 +23,7 @@
 | `sessionpipe titles refresh` | Where events go | cli |  | Refresh remote session titles for recent Claude Code sessions. |
 | `sessionpipe mcp` | Agents asking agents | cli |  | Serve sessionpipe's MCP-enabled tools over stdio using JSON-RPC 2.0. |
 | `sessionpipe version` |  | cli, mcp |  | Print the installed sessionpipe version. |
-| `sessionpipe sink add` | Where events go | cli |  | Add an HTTP receiver, file, or stdout sink to config.json. |
+| `sessionpipe sink add` | Where events go | cli |  | Add an HTTP receiver, OTLP collector, file, or stdout sink to config.json. |
 | `sessionpipe sink list` | Where events go | cli, mcp | yes | List every configured event sink and its privacy tier. |
 | `sessionpipe sink remove` | Where events go | cli |  | Remove a named sink from config.json and delete its stored credentials. |
 | `sessionpipe sink test` | Where events go | cli |  | Send one test heartbeat event to a named sink and report whether it succeeded. |
