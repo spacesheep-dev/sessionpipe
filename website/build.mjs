@@ -43,13 +43,13 @@ const plain = (src) => {
 const version = JSON.parse(read("packages/core/package.json")).version;
 // The sessionpipe-gui release the home page offers, with each file's size in bytes as the
 // release lists it: the one place to bump. The page prints decimal MB, as Finder does.
-const guiVersion = "0.8.13";
+const guiVersion = "0.8.16";
 const gui = {
   version: guiVersion,
   files: {
-    dmg: [`sessionpipe_${guiVersion}_universal.dmg`, 8325317],
-    deb: [`sessionpipe_${guiVersion}_amd64.deb`, 4474216],
-    appimage: [`sessionpipe_${guiVersion}_amd64.AppImage`, 83089912],
+    dmg: [`sessionpipe_${guiVersion}_universal.dmg`, 8364187],
+    deb: [`sessionpipe_${guiVersion}_amd64.deb`, 4483466],
+    appimage: [`sessionpipe_${guiVersion}_amd64.AppImage`, 83106296],
     tgz: [`sessionpipe-gui-${guiVersion}.tgz`],
   },
 };
@@ -202,6 +202,12 @@ const marks = {
   ),
   home: lineMark(
     '<path d="M4.5 10.5 12 4l7.5 6.5V19a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 19z"/><path d="M9.5 20.5v-5.5h5v5.5"/>',
+  ),
+  layers: lineMark(
+    '<path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16 8.5 4.5 8.5-4.5"/>',
+  ),
+  sliders: lineMark(
+    '<path d="M4 7h6M14 7h6M4 12h10M18 12h2M4 17h4M12 17h8"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="17" r="2"/>',
   ),
 };
 const withMarks = (text, file) =>
@@ -871,6 +877,13 @@ const guiShowcase = () => {
 // The tour on /gui/: one band per view, its words beside its window, sides alternating. A view
 // whose stills aren't in public/gui/ is left out.
 const tour = [
+  [
+    "skills",
+    [1200, 750],
+    "Manage Agent Skills across harnesses and devices",
+    "Keep one canonical library under ~/.agents/skills, organize local or Git-backed collections, link skills across Claude Code, Codex, Gemini CLI, Antigravity and Cursor, and push signed updates to every paired machine — with a fresh passkey confirm whenever a bundle carries scripts or executables.",
+    "The Skills page, demo data: collections strip, skill cards with harness badges, and the detail inspector showing local harness links and the paired-devices sync matrix.",
+  ],
   [
     "organize",
     [1200, 750],

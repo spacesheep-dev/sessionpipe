@@ -32,7 +32,9 @@ to a privacy tier per sink. A receiver is the server at a sink's URL.
   digits that the person approves with a passkey on a device where they are signed in to the
   receiver. You cannot approve it for them: tell them the digits and wait.
 - Hooks only, nothing sent anywhere: `sessionpipe install` (or `npx sessionpipe install`), then
-  `sessionpipe tail --tier 1` to watch events locally.
+  `sessionpipe top` for a live terminal dashboard or `sessionpipe tail --tier 1` to watch events locally.
+- Reusable Agent Skills across harnesses (`~/.agents/skills`): `sessionpipe skills list`,
+  `sessionpipe skills add <path-or-repo>`, `sessionpipe skills adopt <slug>`, `sessionpipe skills link <slug>`.
 - Add a destination later: `sessionpipe sink add <url> --tier <0-3> --token <t>`.
 - Check the result with `sessionpipe doctor`; read state with `sessionpipe status --json`.
 
@@ -49,6 +51,9 @@ to a privacy tier per sink. A receiver is the server at a sink's URL.
 5. Messages to sessions ("control") are signed on the person's device and checked on the
    machine. Pairing (`sessionpipe control pair`) and choosing safe, auto or inherit mode are
    the person's to do at their own terminal.
+6. Remote `skill` installs carrying `scripts/`, executable bits, or non-prompt files always
+   require a fresh passkey or device-key `confirm` on the person's device — never attempt to
+   bypass `confirm_required` or overwrite unmanaged local harness folders without asking.
 
 ## Commands
 
