@@ -427,8 +427,22 @@ describe("copilot-cli: transcript reader, facts, and backfill", () => {
       title_source: "first-ask",
     });
     expect(copilotCli.facts({ id: "bad id" }, undefined, {}, {} as never, env)).toEqual({});
+    expect(copilotCli.facts({ id: "." }, undefined, {}, {} as never, env)).toEqual({});
+    expect(copilotCli.facts({ id: ".." }, undefined, {}, {} as never, env)).toEqual({});
+    expect(hook("sessionStart", { sessionId: "." })).toBeNull();
+    expect(hook("sessionStart", { sessionId: ".." })).toBeNull();
     expect(copilotCli.facts({ id: "no-such-id" }, undefined, {}, {} as never, env)).toEqual({});
     expect(copilotCli.facts({ id: SID }, path.join(home, "missing.jsonl"), {}, {} as never, env)).toEqual({});
+    // Model names in session.start and session.model_change are capped at 128 chars.
+    const longModelFile = path.join(home, "long-model.jsonl");
+    writeFileSync(
+      longModelFile,
+      [
+        JSON.stringify({ id: "1", type: "session.start", data: { model: "a".repeat(200) } }),
+        JSON.stringify({ id: "2", type: "session.model_change", data: { newModel: "b".repeat(200) } }),
+      ].join("\n") + "\n",
+    );
+    expect(copilotCli.facts({ id: SID }, longModelFile, {}, {} as never, env).model).toBe("b".repeat(128));
     // Whitespace-only user message and non-object model_change data.
     const blankFile = path.join(home, "blank.jsonl");
     writeFileSync(

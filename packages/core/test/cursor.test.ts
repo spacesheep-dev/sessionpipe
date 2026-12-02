@@ -433,6 +433,10 @@ describe("cursor: transcript reader, facts, and backfill", () => {
         JSON.stringify({ role: "user", message: { content: 42 } }),
         JSON.stringify({
           role: "user",
+          message: { content: [{ type: "text", text: "<system_reminder>injected context</system_reminder>" }] },
+        }),
+        JSON.stringify({
+          role: "user",
           message: {
             content: [
               {
@@ -479,5 +483,24 @@ describe("cursor: transcript reader, facts, and backfill", () => {
     expect(cursor.backfill(0, { HOME: path.join(home, "nowhere") })).toEqual([]);
     // Default env works too.
     expect(Array.isArray(cursor.backfill(Date.now() + 60_000))).toBe(true);
+  });
+
+  it("handles large unclosed <user_query> in linear time and rejects dot session ids", () => {
+    const unclosed = `<user_query>${" \n\t ".repeat(5000)}tail`;
+    const line = JSON.stringify({ role: "user", message: { content: unclosed } });
+    const reply = JSON.stringify({ role: "assistant", message: { content: "ok" } });
+    const file = path.join(home, "redos.jsonl");
+    writeFileSync(file, `${line}\n${reply}\n`);
+
+    const t0 = performance.now();
+    const read = readCursor([line, reply], 0);
+    const facts = cursor.facts({ id: CID }, file, {}, {} as never);
+    const elapsed = performance.now() - t0;
+
+    expect(elapsed).toBeLessThan(50);
+    expect(read.turns[0]?.user).toBe(unclosed);
+    expect(facts.title_source).toBe("first-ask");
+    expect(hook("sessionStart", { ...common("sessionStart"), conversation_id: ".", session_id: "." })).toBeNull();
+    expect(hook("sessionStart", { ...common("sessionStart"), conversation_id: "..", session_id: ".." })).toBeNull();
   });
 });

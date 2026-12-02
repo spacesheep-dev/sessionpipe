@@ -590,7 +590,15 @@ export function readAntigravity(lines: string[], from: number): TranscriptRead {
   return pairTurns(msgs, endOf(lines));
 }
 
-const USER_QUERY = /^<user_query>\s*([\s\S]*?)\s*<\/user_query>$/;
+const USER_QUERY_OPEN = "<user_query>";
+const USER_QUERY_CLOSE = "</user_query>";
+
+/** Unwrap Cursor's `<user_query>…</user_query>` envelope in O(n) without regex backtracking. */
+export function unwrapUserQuery(s: string): string {
+  return s.startsWith(USER_QUERY_OPEN) && s.endsWith(USER_QUERY_CLOSE)
+    ? s.slice(USER_QUERY_OPEN.length, -USER_QUERY_CLOSE.length).trim()
+    : s;
+}
 
 /** Cursor agent transcript JSONL (`~/.cursor/projects/<slug>/agent-transcripts/<id>/<id>.jsonl`):
  *  `{role:"user"|"assistant", message:{content:[{type:"text",text},…]}}`, optional leading
@@ -615,7 +623,7 @@ export function readCursor(lines: string[], from: number): TranscriptRead {
     if (!raw) continue;
     const at = Date.parse(String(j.timestamp ?? "")) || Date.now();
     if (j.role === "user") {
-      const unwrapped = (USER_QUERY.exec(raw)?.[1] ?? raw).trim();
+      const unwrapped = unwrapUserQuery(raw);
       const text = deliveredWords(unwrapped).text;
       if (!text || isInjected(text)) continue;
       msgs.push({ role: "user", text, at, line: i });

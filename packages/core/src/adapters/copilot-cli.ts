@@ -56,7 +56,7 @@ export const copilotHome = (env: NodeJS.ProcessEnv = process.env): string =>
 const hooksFile = (env: NodeJS.ProcessEnv) => path.join(copilotHome(env), "hooks", "sessionpipe.json");
 const sessionStateDir = (env: NodeJS.ProcessEnv) => path.join(copilotHome(env), "session-state");
 
-const SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const SESSION_ID = /^(?!\.\.?$)[A-Za-z0-9._:-]{1,128}$/;
 const validTool = (n: unknown): n is string => typeof n === "string" && /^[A-Za-z0-9_.:-]{1,120}$/.test(n);
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 const startSource = (v: unknown): string =>
@@ -393,11 +393,11 @@ function transcriptFacts(file: string): SessionFacts {
   const start = H.find((j) => j.type === "session.start");
   const sd = start?.data && typeof start.data === "object" ? (start.data as Record<string, unknown>) : undefined;
   if (sd && typeof sd.cwd === "string" && path.isAbsolute(sd.cwd)) out.cwd = sd.cwd;
-  if (sd && typeof sd.model === "string" && sd.model) out.model = sd.model;
+  if (sd && typeof sd.model === "string" && sd.model) out.model = sd.model.slice(0, 128);
   for (const j of T) {
     if (j.type !== "session.model_change") continue;
     const d = j.data && typeof j.data === "object" ? (j.data as { newModel?: unknown }) : undefined;
-    if (typeof d?.newModel === "string" && d.newModel) out.model = d.newModel;
+    if (typeof d?.newModel === "string" && d.newModel) out.model = d.newModel.slice(0, 128);
   }
   const first = H.find((j) => j.type === "user.message");
   const fd =
