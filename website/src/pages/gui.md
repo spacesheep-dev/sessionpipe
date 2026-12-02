@@ -15,6 +15,9 @@ A separate open-source project ([repository](https://github.com/spacesheep-dev/s
 - **Search all of it.** ⌘K across every session and this machine's own agent history, sessions from before sessionpipe included, with the network down.
 - **Start a session anywhere.** Pick the machine, the agent and the folder; that machine's own sessionpipe starts it. The GUI runs nothing.
 - **Signed by you.** Every command is signed by your passkey and checked on the machine that runs the agent.
+- **Skills across harnesses & devices.** Manage one canonical `~/.agents/skills` library, group local or Git-backed collections, link across Claude Code, Codex, Gemini CLI, Antigravity and Cursor, and push signed updates to paired machines (requiring passkey confirm for `scripts/`).
+- **Configure this device in place.** Edit permission mode, allowed folders, agent-to-agent asking, Claude.ai titles and auto-updates for the machine running the GUI without leaving the app.
+- **Views & plugins.** Switch between the board, Canvas and Office views, pick a skin, or enable plugins like ping-a-human — plain folders on disk with no store or account.
 
 ## Desktop apps
 

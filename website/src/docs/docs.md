@@ -300,6 +300,39 @@ Runs a stdio Model Context Protocol (MCP) server exposing sessionpipe's proto-de
 (`status`, `doctor`, `tail`, `sink_list`, `control_status`, `pool`, `ask`, `ask_status`, and
 `version`) so coding agents can inspect sessions or delegate tasks without shelling out.
 
+### Agent Skills
+
+```sh
+sessionpipe skills [list] [--json]
+sessionpipe skills inspect <slug> [--json]
+sessionpipe skills add <path-or-git-repo> [--ref <branch>] [--subpath <dir>] [--collection <id>] [--harness <id>...] [--link] [--overwrite]
+sessionpipe skills adopt <slug> [--from <harness>] [--harness <id>...] [--collection <id>]
+sessionpipe skills link <slug> [--harness <id>...] [--force]
+sessionpipe skills unlink <slug> [--harness <id>...]
+sessionpipe skills remove <slug> [--canonical] [--force]
+sessionpipe skills collections [list|create|delete]
+sessionpipe skills sync [collection-id] [--overwrite]
+sessionpipe skills pack <slug> --out <file.tar.gz>
+sessionpipe skills unpack <file.tar.gz> <slug> [--harness <id>...] [--overwrite]
+```
+
+Manages reusable [Agent Skills](https://agentskills.io) from one canonical on-disk library
+(`~/.agents/skills/<slug>/`) with collection metadata in `~/.config/sessionpipe/skills.json`
+(respecting `XDG_CONFIG_HOME`, Windows `%APPDATA%`, `SESSIONPIPE_SKILLS_DIR`, and
+`SESSIONPIPE_SKILLS_STATE`). Projections link cleanly across Claude Code (`~/.claude/skills`),
+Codex (`~/.codex/skills`, native `~/.agents/skills`), Gemini CLI (`~/.gemini/skills`),
+Antigravity (`~/.gemini/antigravity-cli/skills`, native `~/.agents/skills`), and Cursor
+(`~/.cursor/skills`), and discover read-only `~/.claude/skills/synced/*` skills without
+modifying them.
+
+Paired machines also include a compact `skills` inventory in every control `hello` (never
+carrying local filesystem paths) and accept signed remote `skill` commands (`install`, `link`,
+`unlink`, `adopt`, `remove`) over `/files/<sha256>` ([Control spec](/protocol/control/)).
+Prompt-only bundles (`SKILL.md`, `references/`, `assets/` with no executable bits) install on a
+day grant; any bundle containing `scripts/`, executable files, or paths outside those prompt
+folders is refused (`confirm_required`) unless signed with a fresh passkey or device-key
+`confirm`.
+
 ### Self-update
 
 {{usage update}}

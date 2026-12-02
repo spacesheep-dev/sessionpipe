@@ -48,10 +48,18 @@ Detects the harnesses on your machine (Claude Code, Codex, Gemini CLI, Antigravi
 ## 2. Watch, with no server
 
 ```sh
-sessionpipe tail --tier 1
+sessionpipe top              # live terminal dashboard of every agent here
+sessionpipe tail --tier 1    # one event per line, filtered to a tier
 ```
 
-One event per line from the local outbox, filtered to a tier. This is exactly what a tier-1 sink would receive.
+`top` gives a zero-account local dashboard of every active session, permission prompt, tool call, and quota window. `tail` streams one event per line from the local outbox — exactly what a tier-1 sink would receive.
+
+You can also manage reusable Agent Skills across Claude Code, Codex, Gemini CLI, Antigravity, and Cursor from `~/.agents/skills`:
+
+```sh
+sessionpipe skills list
+sessionpipe skills add owner/skills-repo
+```
 
 ## 3. Add a sink
 
@@ -79,7 +87,7 @@ npm i -g {{gui:tgz}}
 sessionpipe-gui
 ```
 
-It serves the board on `localhost:7373`, with a QR code for your phone. The desktop app needs that Node too; on first run it starts the GUI's receiver on this machine. The app shows everything; sending from it comes later. For now you answer a prompt or send the next message from a browser, a phone's included, signed with your passkey.
+It serves the board on `localhost:7373`, with a QR code for your phone. The desktop app needs that Node too; on first run it starts the GUI's receiver on this machine, and on macOS it also sends signed prompts, permission answers, and skill updates directly via Touch ID and the Secure Enclave.
 
 ## Send to spacesheep
 
