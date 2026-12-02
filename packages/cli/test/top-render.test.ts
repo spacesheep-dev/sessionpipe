@@ -7,7 +7,7 @@ import { createTopState, reduceTopState } from "../src/top/state.js";
 
 const T0 = Date.parse("2026-12-01T12:00:00.000Z");
 
-const COLOR_UI = makeUi({ isTTY: true, columns: 100, env: { FORCE_COLOR: "1" } });
+const COLOR_UI = makeUi({ isTTY: true, columns: 100, env: { FORCE_COLOR: "1" }, platform: "darwin" });
 const ASCII_UI = makeUi({ isTTY: true, columns: 100, env: {}, platform: "win32" });
 
 function ev(overrides: Partial<Event> & { type: string }): Event {
