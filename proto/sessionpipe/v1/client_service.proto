@@ -290,7 +290,7 @@ message UninstallResponse {
 // Arguments for `sessionpipe status`.
 message StatusRequest {
   // Output structured JSON instead of terminal prose.
-  bool json = 1;
+  bool json = 1 [(sessionpipe.v1.cli_only) = true];
 }
 
 // Result of `sessionpipe status`.
@@ -302,7 +302,7 @@ message StatusResponse {
 // Arguments for `sessionpipe doctor`.
 message DoctorRequest {
   // Output structured JSON instead of terminal prose.
-  bool json = 1;
+  bool json = 1 [(sessionpipe.v1.cli_only) = true];
 }
 
 // Result of `sessionpipe doctor`.
@@ -315,16 +315,16 @@ message DoctorResponse {
 message TailRequest {
   // Filter to events for one session id or prefix.
   string session = 1;
-  // Maximum privacy tier to show (0 to 3).
+  // Maximum privacy tier to show (0 to 3 on CLI; MCP is capped at tier 1 with PII redaction).
   int32 tier = 2 [(buf.validate.field).int32 = {
     in: [0, 1, 2, 3]
   }];
   // Filter to events from one harness name.
   string harness = 3;
   // Include all historical events currently in the outbox.
-  bool all = 4;
+  bool all = 4 [(sessionpipe.v1.cli_only) = true];
   // Output raw JSON lines.
-  bool json = 5;
+  bool json = 5 [(sessionpipe.v1.cli_only) = true];
   // Maximum number of recent events to return in non-streaming calls (for example MCP).
   int32 limit = 6 [(buf.validate.field).int32 = {
     gte: 1

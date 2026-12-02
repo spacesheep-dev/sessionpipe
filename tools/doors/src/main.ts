@@ -24,6 +24,7 @@ export interface RunOptions {
 }
 
 const SCHEMAS_DIR = "schemas/v1";
+const DOCS_DIR = "website/src/generated";
 /** The generated modules and tables outside schemas/v1, and what writes each. */
 const MODULES: Record<string, (d: Descriptors) => string> = {
   "packages/core/gen/v1.ts": (d) => typesFile(d),
@@ -60,16 +61,20 @@ export function run(o: RunOptions): number {
   for (const [rel, write] of Object.entries(MODULES)) generated[rel] = write(d);
 
   const schemasDir = path.join(o.root, SCHEMAS_DIR);
-  for (const rel of [SCHEMAS_DIR, ...Object.keys(generated)]) refuseLinks(o.root, rel);
+  const docsDir = path.join(o.root, DOCS_DIR);
+  for (const rel of [SCHEMAS_DIR, DOCS_DIR, ...Object.keys(generated)]) refuseLinks(o.root, rel);
   const existing: Record<string, string> = {};
   if (existsSync(schemasDir))
     for (const f of readdirSync(schemasDir).filter((n) => n.endsWith(".json"))) {
       refuseLinks(o.root, `${SCHEMAS_DIR}/${f}`);
       existing[`${SCHEMAS_DIR}/${f}`] = readFileSync(path.join(schemasDir, f), "utf8");
     }
+  if (existsSync(docsDir))
+    for (const f of readdirSync(docsDir).filter((n) => n.endsWith(".md"))) {
+      refuseLinks(o.root, `${DOCS_DIR}/${f}`);
+      existing[`${DOCS_DIR}/${f}`] = readFileSync(path.join(docsDir, f), "utf8");
+    }
   for (const rel of Object.keys(MODULES))
-    if (existsSync(path.join(o.root, rel))) existing[rel] = readFileSync(path.join(o.root, rel), "utf8");
-  for (const rel of Object.keys(docFiles(d)))
     if (existsSync(path.join(o.root, rel))) existing[rel] = readFileSync(path.join(o.root, rel), "utf8");
 
   let drift = 0;

@@ -82,7 +82,7 @@ import {
 } from "./control/store.js";
 import { heardAgo, hostOf, isLive } from "./control/view.js";
 import { bringCurrent, type CurrentDeps } from "./current.js";
-import { sanitizeSinks } from "./doors/handlers.js";
+import { redactUrl, sanitizeSinks } from "./doors/handlers.js";
 import { helpFor, usageTable } from "./doors/table.js";
 import { isToolsMode, ToolClock, type ToolsMode, toolsMode } from "./fold.js";
 import { installLauncher, launcherPath, launcherState, removeLauncher, usesLauncher } from "./launcher.js";
@@ -391,20 +391,12 @@ async function mcpCommand(): Promise<void> {
   await mcpMain(VERSION, mcpState, {
     input: mcpStdin,
     write: (line) => mcpOut(line.trimEnd()),
-    runCliJson: async (subArgv) => {
+    statusReport: () => statusReport(),
+    doctorReport: async () => (await checkup(true)).report,
+    poolReport: async () => {
       const lines: string[] = [];
-      const errs: string[] = [];
-      let code = 0;
-      await main(subArgv, {
-        out: (s) => lines.push(String(s)),
-        /* v8 ignore start -- nested --json subcommands only fail on unexpected runtime errors */
-        err: (s) => errs.push(s),
-        exit: (c) => {
-          code = c;
-        },
-        /* v8 ignore stop */
-      });
-      return { code, stdout: lines.join("\n"), stderr: errs.join("") };
+      await poolMain(["pool", "--json"], (s) => lines.push(String(s)), distDir, {}, PLAIN);
+      return JSON.parse(lines.join("\n")) as Record<string, unknown>;
     },
   });
 }
@@ -1806,14 +1798,14 @@ async function checkup(deep: boolean): Promise<{ report: Record<string, unknown>
   for (const s of cfg.sinks) {
     (report.sinks as unknown[]).push({
       name: s.name,
-      url: s.url,
+      url: redactUrl(s.url),
       tier: s.tier,
       max_tier: s.max_tier ?? null,
       pii: !!s.pii,
       tools: toolsMode(s),
       control: !!s.control,
       paused: s.paused ?? null,
-      token: s.token_in ? `in ${s.token_in}` : s.token ? `${s.token.slice(0, 4)}…` : null,
+      token: s.token_in ? `in ${s.token_in}` : s.token ? "inline" : null,
     });
     const pending = pendingFor(s);
     // A key this shell can't read (a keychain, over ssh) is the service's to send with.
@@ -1995,21 +1987,7 @@ function hookTrouble(l: ReturnType<typeof launcherState>): string {
   return "are missing a file";
 }
 
-async function status(): Promise<void> {
-  if (!has("--json")) {
-    const c = await checkup(false);
-    say(verdict(ui, inOrder(c.todo).length));
-    say("");
-    for (const l of brief(ui, c.groups)) say(l);
-    say("");
-    for (const l of fold(
-      ui,
-      "  ",
-      c.todo.length ? "`sessionpipe doctor` says what to do about it." : "`sessionpipe doctor` looks closer.",
-    ))
-      say(commands(ui, l));
-    return;
-  }
+async function statusReport(): Promise<Record<string, unknown>> {
   const cfg = readConfig();
   const hc = hookCommand();
   const harnesses: Record<string, { file: string; state: string; note?: string }[]> = {};
@@ -2026,7 +2004,7 @@ async function status(): Promise<void> {
   for (const s of cfg.sinks)
     sinks.push({
       name: s.name,
-      url: s.url,
+      url: redactUrl(s.url),
       tier: s.tier,
       max_tier: s.max_tier ?? null,
       pii: !!s.pii,
@@ -2042,25 +2020,37 @@ async function status(): Promise<void> {
     poolCfg.on || poolCfg.accounts.length
       ? { on: poolCfg.on, port: poolCfg.port, accounts: poolCfg.accounts.length }
       : null;
-  out(
-    JSON.stringify(
-      {
-        version: VERSION,
-        machine: machineName(cfg, os.hostname()),
-        state,
-        config: configFile(),
-        harnesses,
-        sinks,
-        timing: timing(),
-        control,
-        pool,
-        update: updateState(cfg),
-        jobs: waitingJobs().count,
-      },
-      null,
-      2,
-    ),
-  );
+  return {
+    version: VERSION,
+    machine: machineName(cfg, os.hostname()),
+    state,
+    config: configFile(),
+    harnesses,
+    sinks,
+    timing: timing(),
+    control,
+    pool,
+    update: updateState(cfg),
+    jobs: waitingJobs().count,
+  };
+}
+
+async function status(): Promise<void> {
+  if (!has("--json")) {
+    const c = await checkup(false);
+    say(verdict(ui, inOrder(c.todo).length));
+    say("");
+    for (const l of brief(ui, c.groups)) say(l);
+    say("");
+    for (const l of fold(
+      ui,
+      "  ",
+      c.todo.length ? "`sessionpipe doctor` says what to do about it." : "`sessionpipe doctor` looks closer.",
+    ))
+      say(commands(ui, l));
+    return;
+  }
+  out(JSON.stringify(await statusReport(), null, 2));
 }
 
 /** Spawn the hook the way a harness does and time the whole process (issue #12:

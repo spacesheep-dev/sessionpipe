@@ -124,7 +124,7 @@ import {
   routePrompt,
   stillRecent,
 } from "./route.js";
-import { encodeLocalReply } from "./socket-door.js";
+import { decodeLocalRequest, encodeLocalReply } from "./socket-door.js";
 import {
   type Ack,
   AckOutbox,
@@ -456,6 +456,40 @@ const ASK_CHAIN_MAX = 8;
  *  nothing else bounds how many a looping model queues on one. */
 const ASKS_IN_HAND = 3;
 const ASK_HARNESS_RE = /^[a-z][a-z0-9-]{0,39}$/;
+
+/** Tolerate optional fields of an unexpected shape on `permission` and `event` lines
+ *  from older workers or hooks ("fields of another shape are as good as none"). */
+function compatLocalRequest(raw: Record<string, unknown> | undefined): LocalRequest | null {
+  if (!raw || typeof raw.session !== "string") return null;
+  const str = (k: string): Record<string, string> => (typeof raw[k] === "string" ? { [k]: raw[k] } : {});
+  const int = (k: string): Record<string, number> =>
+    typeof raw[k] === "number" && Number.isInteger(raw[k]) ? { [k]: raw[k] } : {};
+  if (raw.op === "permission" && typeof raw.attention === "string") {
+    return {
+      op: "permission",
+      session: raw.session,
+      attention: raw.attention,
+      ...str("tool"),
+      ...str("agent"),
+      ...int("at"),
+    };
+  }
+  if (raw.op === "event" && typeof raw.event === "string") {
+    return {
+      op: "event",
+      session: raw.session,
+      event: raw.event,
+      ...str("transcript"),
+      ...str("cwd"),
+      ...str("mode"),
+      ...str("agent"),
+      ...str("call"),
+      ...int("at"),
+      ...int("background"),
+    };
+  }
+  return null;
+}
 
 /** An ask's fields as the wire has them (local.ts), checked before any rule: what is
  *  wrong, in words, or null. The CLI builds them, but the socket takes any process of
@@ -1325,13 +1359,17 @@ export class ControlDaemon {
       const i = buf.indexOf("\n");
       if (i < 0) return;
       handled = true;
-      let req: LocalRequest;
-      try {
-        req = JSON.parse(buf.slice(0, i)) as LocalRequest;
-      } catch {
-        return s.destroy();
+      const decoded = decodeLocalRequest(buf.slice(0, i));
+      if (decoded.ok) return this.onRequest(decoded.request, s);
+      const raw = decoded.raw;
+      if (raw?.op === "ask") return void this.onAsk(raw as unknown as AskRequest, s);
+      if (raw?.op === "pool") {
+        this.reply(s, { op: "pool", outcome: "refused", code: "bad_fields", detail: decoded.error });
+        return;
       }
-      this.onRequest(req, s);
+      const compat = compatLocalRequest(raw);
+      if (compat) return this.onRequest(compat, s);
+      return s.destroy();
     });
   }
 
@@ -1463,8 +1501,6 @@ export class ControlDaemon {
           this.reply(s, { op: "pool", ...rest, ...(status ? { status } : {}) });
         });
         return;
-      default:
-        s.destroy();
     }
   }
 
@@ -4882,7 +4918,7 @@ export class ControlDaemon {
     let asked = false;
     const say = (r: LocalReply) => {
       try {
-        s.write(`${JSON.stringify(r)}\n`);
+        s.write(encodeLocalReply(r));
       } catch {}
     };
     const begin = () => {

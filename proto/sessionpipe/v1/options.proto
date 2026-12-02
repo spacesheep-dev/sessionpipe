@@ -67,6 +67,8 @@ extend google.protobuf.FieldOptions {
   bool positional = 53006;
   // Explicit CLI flag spelling when different from `--kebab-case`.
   string flag = 53007;
+  // Field is a CLI presentation option (`--json`, `--all`, `--quiet`) omitted from MCP tool input schemas.
+  bool cli_only = 53008;
 }
 
 extend google.protobuf.MessageOptions {

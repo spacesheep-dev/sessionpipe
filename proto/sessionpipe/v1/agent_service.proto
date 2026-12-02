@@ -7,6 +7,7 @@ package sessionpipe.v1;
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/struct.proto";
+import "sessionpipe/v1/local.proto";
 import "sessionpipe/v1/options.proto";
 
 // Delegate tasks to another local coding agent or wait for incoming session messages.
@@ -107,13 +108,13 @@ message AskRequest {
   // Absolute working directory for the delegated task (defaults to caller's cwd).
   string cwd = 3;
   // Permission ceiling narrower than the machine's mode (`read` or `safe`).
-  string permission = 4;
+  LocalAskPermission permission = 4;
   // Optional model identifier to pass to the target harness.
-  string model = 5;
+  string model = 5 [(buf.validate.field).string.max_len = 128];
   // Output structured JSON instead of plain answer text.
-  bool json = 6;
+  bool json = 6 [(sessionpipe.v1.cli_only) = true];
   // Suppress progress lines on stderr.
-  bool quiet = 7;
+  bool quiet = 7 [(sessionpipe.v1.cli_only) = true];
 }
 
 // Result of `sessionpipe ask`.

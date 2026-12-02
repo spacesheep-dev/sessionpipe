@@ -8,6 +8,7 @@ export interface DoorMcp {
   readonly read_only: boolean;
   readonly destructive: boolean;
   readonly idempotent: boolean;
+  readonly input_schema: JsonSchema;
 }
 
 export interface DoorCli {
@@ -26,6 +27,7 @@ export interface DoorField {
   readonly positional: boolean;
   readonly flag: string | null;
   readonly secret: boolean;
+  readonly cli_only: boolean;
 }
 
 export interface DoorEntry {
@@ -75,7 +77,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "machine",
@@ -83,7 +86,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "rename_machine",
@@ -91,7 +95,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "allow_downgrade",
@@ -99,7 +104,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "tier",
@@ -107,7 +113,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "mode",
@@ -115,7 +122,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "folder",
@@ -123,7 +131,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "status_line",
@@ -131,7 +140,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "no_service",
@@ -139,7 +149,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -248,7 +259,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "machine",
@@ -256,7 +268,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "rename_machine",
@@ -264,7 +277,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "allow_downgrade",
@@ -272,7 +286,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "backfill",
@@ -280,7 +295,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "sink",
@@ -288,7 +304,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "tier",
@@ -296,7 +313,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "status_line",
@@ -304,7 +322,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -410,7 +429,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "all",
@@ -418,7 +438,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "keep_state",
@@ -426,7 +447,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -488,7 +510,12 @@ export const DOORS: readonly DoorEntry[] = [
       "name": "status",
       "read_only": true,
       "destructive": false,
-      "idempotent": true
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     },
     "fields": [
       {
@@ -497,7 +524,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": true
       }
     ],
     "input_schema": {
@@ -549,7 +577,12 @@ export const DOORS: readonly DoorEntry[] = [
       "name": "doctor",
       "read_only": true,
       "destructive": false,
-      "idempotent": true
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     },
     "fields": [
       {
@@ -558,7 +591,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": true
       }
     ],
     "input_schema": {
@@ -612,7 +646,48 @@ export const DOORS: readonly DoorEntry[] = [
       "name": "tail",
       "read_only": true,
       "destructive": false,
-      "idempotent": true
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "description": "Filter to events for one session id or prefix."
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "number",
+                "const": 0
+              },
+              {
+                "type": "number",
+                "const": 1
+              },
+              {
+                "type": "number",
+                "const": 2
+              },
+              {
+                "type": "number",
+                "const": 3
+              }
+            ],
+            "description": "Maximum privacy tier to show (0 to 3 on CLI; MCP is capped at tier 1 with PII redaction)."
+          },
+          "harness": {
+            "type": "string",
+            "description": "Filter to events from one harness name."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Maximum number of recent events to return in non-streaming calls (for example MCP)."
+          }
+        },
+        "additionalProperties": false
+      }
     },
     "fields": [
       {
@@ -621,15 +696,17 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "tier",
-        "description": "Maximum privacy tier to show (0 to 3).",
+        "description": "Maximum privacy tier to show (0 to 3 on CLI; MCP is capped at tier 1 with PII redaction).",
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "harness",
@@ -637,7 +714,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "all",
@@ -645,7 +723,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": true
       },
       {
         "name": "json",
@@ -653,7 +732,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": true
       },
       {
         "name": "limit",
@@ -661,7 +741,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -690,7 +771,7 @@ export const DOORS: readonly DoorEntry[] = [
               "const": 3
             }
           ],
-          "description": "Maximum privacy tier to show (0 to 3)."
+          "description": "Maximum privacy tier to show (0 to 3 on CLI; MCP is capped at tier 1 with PII redaction)."
         },
         "harness": {
           "type": "string",
@@ -760,7 +841,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "harnesses",
@@ -768,7 +850,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -832,7 +915,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "session",
@@ -840,7 +924,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -902,7 +987,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "from_start",
@@ -910,7 +996,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "tools",
@@ -918,7 +1005,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -980,7 +1068,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1108,7 +1197,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "yes",
@@ -1116,7 +1206,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1171,7 +1262,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "days",
@@ -1179,7 +1271,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1236,7 +1329,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1326,7 +1420,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1418,7 +1513,12 @@ export const DOORS: readonly DoorEntry[] = [
       "name": "version",
       "read_only": true,
       "destructive": false,
-      "idempotent": true
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     },
     "fields": [],
     "input_schema": {
@@ -1464,7 +1564,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1558,7 +1659,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "tier",
@@ -1566,7 +1668,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "token",
@@ -1574,7 +1677,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": true
+        "secret": true,
+        "cli_only": false
       },
       {
         "name": "secret",
@@ -1582,7 +1686,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": true
+        "secret": true,
+        "cli_only": false
       },
       {
         "name": "pii",
@@ -1590,7 +1695,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "tools",
@@ -1598,7 +1704,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "name",
@@ -1606,7 +1713,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1698,7 +1806,12 @@ export const DOORS: readonly DoorEntry[] = [
       "name": "sink_list",
       "read_only": true,
       "destructive": false,
-      "idempotent": true
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     },
     "fields": [
       {
@@ -1707,7 +1820,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": true
       }
     ],
     "input_schema": {
@@ -1803,7 +1917,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1861,7 +1976,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1955,7 +2071,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2014,7 +2131,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "folder",
@@ -2022,7 +2140,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "mode",
@@ -2030,7 +2149,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "tier",
@@ -2038,7 +2158,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "token",
@@ -2046,7 +2167,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": true
+        "secret": true,
+        "cli_only": false
       },
       {
         "name": "name",
@@ -2054,7 +2176,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "no_service",
@@ -2062,7 +2185,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2162,7 +2286,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2216,7 +2341,12 @@ export const DOORS: readonly DoorEntry[] = [
       "name": "control_status",
       "read_only": true,
       "destructive": false,
-      "idempotent": true
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     },
     "fields": [],
     "input_schema": {
@@ -2312,7 +2442,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2366,7 +2497,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2452,7 +2584,12 @@ export const DOORS: readonly DoorEntry[] = [
       "name": "pool",
       "read_only": true,
       "destructive": false,
-      "idempotent": true
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     },
     "fields": [
       {
@@ -2461,7 +2598,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": true
       }
     ],
     "input_schema": {
@@ -2595,7 +2733,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": "--import",
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "login",
@@ -2603,7 +2742,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "code",
@@ -2611,7 +2751,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": true
+        "secret": true,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2673,7 +2814,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2730,7 +2872,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2787,7 +2930,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2844,7 +2988,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2902,7 +3047,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -2956,7 +3102,45 @@ export const DOORS: readonly DoorEntry[] = [
       "name": "ask",
       "read_only": false,
       "destructive": false,
-      "idempotent": false
+      "idempotent": false,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Target harness name (`codex`, `claude-code`, ...) or existing session ref (`<harness>:<id>`)."
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "Task prompt to send to the target agent (1 to 20,000 characters)."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Absolute working directory for the delegated task (defaults to caller's cwd)."
+          },
+          "permission": {
+            "type": "string",
+            "enum": [
+              "read",
+              "safe"
+            ],
+            "description": "Permission ceiling narrower than the machine's mode (`read` or `safe`)."
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Optional model identifier to pass to the target harness."
+          }
+        },
+        "required": [
+          "target",
+          "task"
+        ],
+        "additionalProperties": false
+      }
     },
     "fields": [
       {
@@ -2965,7 +3149,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "task",
@@ -2973,7 +3158,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": true,
         "positional": true,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "cwd",
@@ -2981,7 +3167,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "permission",
@@ -2989,7 +3176,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "model",
@@ -2997,7 +3185,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "json",
@@ -3005,7 +3194,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": true
       },
       {
         "name": "quiet",
@@ -3013,7 +3203,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": true
       }
     ],
     "input_schema": {
@@ -3036,10 +3227,15 @@ export const DOORS: readonly DoorEntry[] = [
         },
         "permission": {
           "type": "string",
+          "enum": [
+            "read",
+            "safe"
+          ],
           "description": "Permission ceiling narrower than the machine's mode (`read` or `safe`)."
         },
         "model": {
           "type": "string",
+          "maxLength": 128,
           "description": "Optional model identifier to pass to the target harness."
         },
         "json": {
@@ -3111,7 +3307,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "yes",
@@ -3119,7 +3316,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -3208,7 +3406,12 @@ export const DOORS: readonly DoorEntry[] = [
       "name": "ask_status",
       "read_only": true,
       "destructive": false,
-      "idempotent": true
+      "idempotent": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     },
     "fields": [],
     "input_schema": {
@@ -3258,7 +3461,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -3315,7 +3519,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -3366,7 +3571,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       },
       {
         "name": "name",
@@ -3374,7 +3580,8 @@ export const DOORS: readonly DoorEntry[] = [
         "required": false,
         "positional": false,
         "flag": null,
-        "secret": false
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {

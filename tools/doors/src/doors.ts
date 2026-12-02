@@ -21,6 +21,8 @@ export interface DoorMcp {
   read_only: boolean;
   destructive: boolean;
   idempotent: boolean;
+  /** Strict input schema with CLI-only formatting flags stripped (`additionalProperties: false`). */
+  input_schema: Record<string, unknown>;
 }
 
 export interface DoorCli {
@@ -39,6 +41,7 @@ export interface DoorField {
   positional: boolean;
   flag: string | null;
   secret: boolean;
+  cli_only: boolean;
 }
 
 export interface DoorEntry {
@@ -64,19 +67,31 @@ export interface DoorsTable {
   parents: Record<string, string>;
 }
 
-/** Attach proto field comments as JSON Schema `description` strings for MCP tool inputs. */
-function describedSchema(d: Descriptors, m: DescMessage): Record<string, unknown> {
+/** Attach proto field comments as JSON Schema `description` strings for CLI and MCP tool inputs. */
+function describedSchema(d: Descriptors, m: DescMessage, forMcp = false): Record<string, unknown> {
   const base = messageSchema(d, m);
   const notes = fileComments(m.file);
   const msgIdx = m.file.messages.indexOf(m);
   const props = base.properties as Record<string, Record<string, unknown>>;
   const enriched: Record<string, Record<string, unknown>> = {};
+  const excluded = new Set<string>();
   m.fields.forEach((f, j) => {
     const key = wireName(f);
+    if (forMcp && d.cliOnly(f)) {
+      excluded.add(key);
+      return;
+    }
     const desc = firstSentence(notes.get(`4.${msgIdx}.2.${j}`) ?? "");
     enriched[key] = desc ? { ...props[key], description: desc } : { ...props[key] };
   });
-  return { ...base, properties: enriched };
+  const out: Record<string, unknown> = { ...base, properties: enriched };
+  if (Array.isArray(out.required)) {
+    const req = (out.required as string[]).filter((k) => !excluded.has(k));
+    if (req.length) out.required = req;
+    else delete out.required;
+  }
+  if (forMcp) out.additionalProperties = false;
+  return out;
 }
 
 /** Extract CLI/MCP field metadata from a request message. */
@@ -90,6 +105,7 @@ function requestFields(d: Descriptors, m: DescMessage): DoorField[] {
     positional: d.positional(f),
     flag: d.flag(f) ?? null,
     secret: d.secret(f),
+    cli_only: d.cliOnly(f),
   }));
 }
 
@@ -130,6 +146,7 @@ export function buildDoors(d: Descriptors, files: readonly string[] = SERVICE_FI
               read_only: d.mcpReadOnly(m),
               destructive: d.mcpDestructive(m),
               idempotent: d.mcpIdempotent(m),
+              input_schema: describedSchema(d, m.input, true),
             }
           : null;
         entries.push({
@@ -194,6 +211,7 @@ export function doorsModuleFile(d: Descriptors, files: readonly string[] = SERVI
     "  readonly read_only: boolean;",
     "  readonly destructive: boolean;",
     "  readonly idempotent: boolean;",
+    "  readonly input_schema: JsonSchema;",
     "}",
     "",
     "export interface DoorCli {",
@@ -212,6 +230,7 @@ export function doorsModuleFile(d: Descriptors, files: readonly string[] = SERVI
     "  readonly positional: boolean;",
     "  readonly flag: string | null;",
     "  readonly secret: boolean;",
+    "  readonly cli_only: boolean;",
     "}",
     "",
     "export interface DoorEntry {",

@@ -107,7 +107,7 @@ message AddResponse {
 // Arguments for `sessionpipe sink list`.
 message ListRequest {
   // Output structured JSON instead of terminal prose.
-  bool json = 1;
+  bool json = 1 [(sessionpipe.v1.cli_only) = true];
 }
 
 // One sanitized sink summary returned by `sink list` (tokens and secrets stripped).

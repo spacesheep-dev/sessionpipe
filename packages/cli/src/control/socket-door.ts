@@ -4,7 +4,9 @@
 // `LOCAL_REPLY_SCHEMA`). Kept outside `local.ts` so `dist/hook.js` stays zero-dependency.
 import { type LocalReply, type LocalRequest, validateLocalReply, validateLocalRequest } from "@sessionpipe/core/schema";
 
-export type DecodeLocalResult = { ok: true; request: LocalRequest } | { ok: false; error: string; problems: string[] };
+export type DecodeLocalResult =
+  | { ok: true; request: LocalRequest }
+  | { ok: false; error: string; problems: string[]; raw?: Record<string, unknown> };
 
 /** Parse and validate one JSON line from the daemon's local socket against `local.proto`. */
 export function decodeLocalRequest(line: string): DecodeLocalResult {
@@ -15,7 +17,15 @@ export function decodeLocalRequest(line: string): DecodeLocalResult {
     return { ok: false, error: `invalid JSON: ${(e as Error).message}`, problems: ["invalid JSON"] };
   }
   const issues = validateLocalRequest(raw);
-  if (issues.length) return { ok: false, error: `invalid local socket request: ${issues[0]}`, problems: issues };
+  if (issues.length) {
+    const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
+    return {
+      ok: false,
+      error: `invalid local socket request: ${issues[0]}`,
+      problems: issues,
+      ...(obj ? { raw: obj } : {}),
+    };
+  }
   return { ok: true, request: raw as LocalRequest };
 }
 
