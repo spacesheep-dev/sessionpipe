@@ -10,7 +10,17 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { antigravity, autopilot, claudeCode, codex, devin, geminiCli, grokBuild } from "../src/adapters/index.js";
+import {
+  antigravity,
+  autopilot,
+  claudeCode,
+  codex,
+  copilotCli,
+  cursor,
+  devin,
+  geminiCli,
+  grokBuild,
+} from "../src/adapters/index.js";
 import { formatJson } from "../src/adapters/json-text.js";
 import type { Adapter, HookCommand, InstallOptions } from "../src/adapters/types.js";
 import { layout, pick, randomShape, rng } from "./helpers/json-layout.js";
@@ -35,7 +45,18 @@ const JSON_ADAPTERS: [Adapter, string, InstallOptions][] = [
   [devin, ".config/devin/config.json", {}],
   [grokBuild, ".grok/hooks/sessionpipe.json", {}],
   [autopilot, ".config/autopilot/settings.json", {}],
+  [cursor, ".cursor/hooks.json", {}],
+  [copilotCli, ".copilot/hooks/sessionpipe.json", {}],
 ];
+
+/** Harnesses whose hooks file carries a required top-level `"version": 1`. */
+const VERSIONED = new Set(["cursor", "copilot-cli"]);
+const withVersion = (text: string): string =>
+  text === "{}"
+    ? '{"version": 1}'
+    : text.replace(/^(\uFEFF?\{)(\r?\n)?/, (_m, open: string, nl?: string) =>
+        nl ? `${open}${nl}${/^( +|\t+)/m.exec(text)?.[1] ?? "  "}"version": 1,${nl}` : `${open}"version": 1, `,
+      );
 
 let home: string;
 const envIn = (h: string): NodeJS.ProcessEnv => ({
@@ -47,6 +68,8 @@ const envIn = (h: string): NodeJS.ProcessEnv => ({
   // Devin's config is under %APPDATA% on Windows: the same folder there.
   APPDATA: path.join(h, ".config"),
   GROK_HOME: path.join(h, ".grok"),
+  CURSOR_CONFIG_DIR: path.join(h, ".cursor"),
+  COPILOT_HOME: path.join(h, ".copilot"),
 });
 beforeEach(() => {
   home = mkdtempSync(path.join(os.tmpdir(), "sp-layout-"));
@@ -81,8 +104,9 @@ const CASES: Record<string, string> = {
 
 describe("install then uninstall leaves a JSON config byte-identical (#205)", () => {
   for (const [a, rel, opts] of JSON_ADAPTERS)
-    for (const [name, before] of Object.entries(CASES))
+    for (const [name, raw] of Object.entries(CASES))
       it(`${a.name}: ${name}`, () => {
+        const before = VERSIONED.has(a.name) ? withVersion(raw) : raw;
         const env = envIn(home);
         const file = path.join(home, rel);
         put(file, before);
@@ -135,8 +159,10 @@ describe("install then uninstall leaves a JSON config byte-identical (#205)", ()
         ['{\n  "model": "opus",\n  "hooks": {}\n}\n', '{\n  "model": "opus"\n}\n'],
         [`{ "hooks": { "Other": [1], ${JSON.stringify(ev)}: [] } }`, '{ "hooks": { "Other": [1] } }'],
       ];
-      for (const [before, after] of cases) {
-        put(file, before!);
+      for (const [rawBefore, rawAfter] of cases) {
+        const before = VERSIONED.has(a.name) ? withVersion(rawBefore!) : rawBefore!;
+        const after = VERSIONED.has(a.name) ? withVersion(rawAfter!) : rawAfter!;
+        put(file, before);
         a.install(cmd, env, opts);
         a.uninstall(env);
         // Antigravity's entries are a group of their own: its `hooks` is anyone's key.
@@ -163,7 +189,9 @@ function config(r: () => number, a: Adapter): Record<string, unknown> {
   ];
   if (Object.keys(hooks).length) parts.push(["hooks", hooks]);
   parts.sort(() => r() - 0.5);
-  return Object.fromEntries(parts.filter(() => r() < 0.8));
+  const kept = parts.filter(() => r() < 0.8);
+  if (VERSIONED.has(a.name)) kept.splice(Math.floor(r() * (kept.length + 1)), 0, ["version", 1]);
+  return Object.fromEntries(kept);
 }
 
 describe("the text edit against the whole-file writer, over generated configs", () => {

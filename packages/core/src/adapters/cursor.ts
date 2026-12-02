@@ -17,11 +17,11 @@
 // stdout stays empty for every event: exit 0 with empty stdout is fail-open on every hook
 // (default `failClosed: false`), while invalid JSON blocks permission hooks (`preToolUse`,
 // `subagentStart`).
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
 import path from "node:path";
 import { homeDir } from "../paths.js";
 import { ends, parseLines } from "../readers/files.js";
-import { readCursor } from "../readers/transcripts.js";
+import { isInjected, readCursor, unwrapUserQuery } from "../readers/transcripts.js";
 import { editJson, OURS, readJsonFile, removeEmptied, writeBack } from "./claude-shaped.js";
 import type {
   Adapter,
@@ -66,7 +66,7 @@ const hooksFile = (env: NodeJS.ProcessEnv) => path.join(cursorConfigDir(env), "h
 export const isCursorPayload = (s: Record<string, unknown>): boolean =>
   typeof s.cursor_version === "string" && typeof s.conversation_id === "string";
 
-const SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const SESSION_ID = /^(?!\.\.?$)[A-Za-z0-9._:-]{1,128}$/;
 const VERSION = /^[0-9][0-9A-Za-z.+-]{0,63}$/;
 const EFFORT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
 const validTool = (n: unknown): n is string => typeof n === "string" && /^[A-Za-z0-9_.:-]{1,120}$/.test(n);
@@ -334,25 +334,31 @@ export const cursor: Adapter = {
         const id = path.basename(convDir);
         if (!SESSION_ID.test(id)) continue;
         const file = path.join(convDir, `${id}.jsonl`);
-        const info = transcriptFacts(file);
-        if (!info.started_at || !info.last_at || info.last_at < sinceMs) continue;
-        const { started_at, last_at, ...rest } = info;
-        out.push({ session: { id, ...rest }, started_at, last_at, transcript: file });
+        let st: Stats;
+        try {
+          st = statSync(file);
+        } catch {
+          continue;
+        }
+        if (st.mtimeMs < sinceMs) continue;
+        const mtime = Math.round(st.mtimeMs);
+        const { started_at: _s, last_at: _l, ...rest } = transcriptFacts(file, st);
+        out.push({ session: { id, ...rest }, started_at: mtime, last_at: mtime, transcript: file });
       }
     }
     return out.sort((a, b) => b.last_at - a.last_at).slice(0, 500);
   },
 };
 
-const USER_QUERY = /^<user_query>\s*([\s\S]*?)\s*<\/user_query>$/;
-
-function transcriptFacts(file: string): SessionFacts {
+function transcriptFacts(file: string, preSt?: Stats): SessionFacts {
   const out: SessionFacts = {};
-  let st: ReturnType<typeof statSync>;
-  try {
-    st = statSync(file);
-  } catch {
-    return out;
+  let st = preSt;
+  if (!st) {
+    try {
+      st = statSync(file);
+    } catch {
+      return out;
+    }
   }
   const mtime = Math.round(st.mtimeMs);
   out.started_at = mtime;
@@ -373,13 +379,12 @@ function transcriptFacts(file: string): SessionFacts {
               .map((b) => b.text)
               .join("\n")
           : "";
-    const text = (USER_QUERY.exec(raw.trim())?.[1] ?? raw).trim();
-    const line = text.split("\n").find((l) => l.trim()) ?? "";
-    if (line.trim()) {
-      out.title = cut(line.trim(), 80);
-      out.title_source = "first-ask";
-      break;
-    }
+    const text = unwrapUserQuery(raw.trim());
+    if (!text || isInjected(text)) continue;
+    const firstLine = (text.split("\n")[0] as string).trim();
+    out.title = cut(firstLine, 80);
+    out.title_source = "first-ask";
+    break;
   }
   return out;
 }

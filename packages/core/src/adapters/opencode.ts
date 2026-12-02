@@ -11,7 +11,7 @@
 // Transcripts, facts and backfill are read read-only from OpenCode's SQLite store
 // (`~/.local/share/opencode/opencode.db`, or `$XDG_DATA_HOME/opencode/opencode.db`,
 // `%LOCALAPPDATA%\opencode\opencode.db` on Windows) through `readers/sqlite.ts`.
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { homeDir } from "../paths.js";
 import { querySqlite } from "../readers/sqlite.js";
@@ -66,7 +66,7 @@ export const opencodeDataDir = (env: NodeJS.ProcessEnv = process.env): string =>
 const pluginFile = (env: NodeJS.ProcessEnv) => path.join(opencodeConfigDir(env), "plugins", "sessionpipe.js");
 const opencodeDb = (env: NodeJS.ProcessEnv) => path.join(opencodeDataDir(env), "opencode.db");
 
-const SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const SESSION_ID = /^(?!\.\.?$)[A-Za-z0-9._:-]{1,128}$/;
 const VERSION = /^[0-9][0-9A-Za-z.+-]{0,63}$/;
 const validTool = (n: unknown): n is string => typeof n === "string" && /^[A-Za-z0-9_.:-]{1,120}$/.test(n);
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
@@ -119,8 +119,22 @@ const WANT = [
   "permission.asked",
   "permission.replied",
 ];
+const WANT_V1 = new Set([
+  ...WANT,
+  "session.idle",
+  "session.error",
+  "session.compacted",
+  "message.updated",
+]);
 
 function send(event, payload) {
+  let body;
+  try {
+    body = JSON.stringify(payload);
+  } catch {
+    return;
+  }
+  if (typeof body !== "string") return;
   try {
     const p = spawn(ARGV[0], [...ARGV.slice(1), event], {
       stdio: ["pipe", "ignore", "ignore"],
@@ -128,7 +142,7 @@ function send(event, payload) {
     });
     p.on("error", () => {});
     p.stdin.on("error", () => {});
-    p.stdin.end(JSON.stringify(payload));
+    p.stdin.end(body);
     p.unref();
   } catch {}
 }
@@ -157,7 +171,12 @@ ${beforeV2}    await ctx.tool.hook("execute.after", (ev) => {
     const dir = ctx?.directory;
     return {
       event: async ({ event }) => {
-        if (event?.type) send(event.type, { ...event, directory: dir });
+        if (!event?.type || !WANT_V1.has(event.type)) return;
+        if (event.type === "message.updated") {
+          const msg = event.properties?.info ?? event.properties?.message ?? event.data?.message;
+          if (msg?.role !== "user") return;
+        }
+        send(event.type, { ...event, directory: dir });
       },
 ${beforeV1}      "tool.execute.after": async (input, output) => {
         send("tool.execute.after", { sessionID: input?.sessionID, callID: input?.callID, tool: input?.tool, output: output?.output, title: output?.title, metadata: output?.metadata, directory: dir });
@@ -166,6 +185,14 @@ ${beforeV1}      "tool.execute.after": async (input, output) => {
   },
 };
 `;
+}
+
+function isSymlink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 function readExisting(file: string): { exists: false } | { exists: true; text: string } {
@@ -184,6 +211,7 @@ export const opencode: Adapter = {
 
   install(cmd, env = process.env, opts: InstallOptions = {}): InstallReport[] {
     const file = pluginFile(env);
+    if (isSymlink(file)) return [{ file, changed: false, skipped: true, note: "symlink; not touched" }];
     const want = renderOpenCodePlugin(cmd, !!opts.lean);
     const cur = readExisting(file);
     if (cur.exists) {
@@ -196,6 +224,7 @@ export const opencode: Adapter = {
 
   uninstall(env = process.env): InstallReport[] {
     const file = pluginFile(env);
+    if (isSymlink(file)) return [{ file, changed: false, skipped: true, note: "symlink; not touched" }];
     const cur = readExisting(file);
     if (!cur.exists) return [{ file, changed: false }];
     if (!cur.text.startsWith(OPENCODE_MARKER))
@@ -217,6 +246,8 @@ export const opencode: Adapter = {
 
   installed(cmd, env = process.env, opts: InstallOptions = {}) {
     const file = pluginFile(env);
+    if (isSymlink(file))
+      return [{ file, state: "inactive", note: "plugin file is a symlink; not managed by sessionpipe" }];
     const cur = readExisting(file);
     if (!cur.exists) return [{ file, state: "missing" }];
     if (!cur.text.startsWith(OPENCODE_MARKER))
@@ -311,7 +342,7 @@ export const opencode: Adapter = {
         const perm = obj(d.permission);
         const toolCandidate = d.action ?? perm?.type;
         const tool = validTool(toolCandidate) ? toolCandidate : undefined;
-        const attention_id = (str(d.id) ?? `perm-${Date.now()}`).slice(0, 128);
+        const attention_id = (str(d.id) ?? str(perm?.id) ?? `perm-${Date.now()}`).slice(0, 128);
         events.push(
           ev("attention.needed", {
             attention_id,
@@ -416,6 +447,7 @@ export function splitRef(ref: string | undefined): { db: string; session: string
 }
 
 const MSG_LIMIT = 4000;
+const PART_LIMIT = 20_000;
 const SESSION_FIELDS = "id, parent_id, directory, title, version, model, time_created, time_updated";
 const SESSION_SQL = `SELECT ${SESSION_FIELDS} FROM session_v2 WHERE id = ? LIMIT 1`;
 const BACKFILL_SQL = `SELECT ${SESSION_FIELDS} FROM session_v2
@@ -424,9 +456,11 @@ const BACKFILL_SQL = `SELECT ${SESSION_FIELDS} FROM session_v2
 const MESSAGES_SQL = `SELECT id, type, seq, time_created, data FROM session_message
  WHERE session_id = ? AND seq >= ?
  ORDER BY seq ASC LIMIT ${MSG_LIMIT}`;
-const PARTS_SQL = `SELECT message_id, ordinal, data FROM session_part
- WHERE session_id = ? AND type = ?
- ORDER BY message_id ASC, ordinal ASC`;
+const PARTS_SQL = `SELECT p.message_id, p.ordinal, p.data
+ FROM session_part p
+ INNER JOIN session_message m ON m.id = p.message_id AND m.session_id = p.session_id
+ WHERE p.session_id = ? AND p.type = ? AND m.seq >= ? AND m.seq <= ?
+ ORDER BY m.seq ASC, p.ordinal ASC LIMIT ${PART_LIMIT}`;
 
 function parseJson(raw: unknown): Record<string, unknown> | null {
   if (typeof raw !== "string" || !raw) return null;
@@ -464,7 +498,16 @@ export function readOpenCodeSession(db: string, session: string, fromLine: numbe
   const floor = Number.isFinite(fromLine) && fromLine > 0 ? Math.floor(fromLine) : 0;
   const rows = querySqlite(db, MESSAGES_SQL, [session, floor]);
   if (!rows?.length) return { turns: [], line: fromLine };
-  const partRows = querySqlite(db, PARTS_SQL, [session, "text"]) ?? [];
+  const validRows: { row: Record<string, unknown>; seq: number }[] = [];
+  for (const row of rows) {
+    const seq = typeof row.seq === "number" ? row.seq : Number.NaN;
+    if (!Number.isFinite(seq)) continue;
+    validRows.push({ row, seq });
+  }
+  if (!validRows.length) return { turns: [], line: fromLine };
+  const minSeq = validRows[0]!.seq;
+  const maxSeq = validRows[validRows.length - 1]!.seq;
+  const partRows = querySqlite(db, PARTS_SQL, [session, "text", minSeq, maxSeq]) ?? [];
   const partsByMsg = new Map<string, string[]>();
   for (const p of partRows) {
     const mid = str(p.message_id);
@@ -476,9 +519,8 @@ export function readOpenCodeSession(db: string, session: string, fromLine: numbe
     else partsByMsg.set(mid, [text]);
   }
   const msgs: { role: "user" | "assistant"; text: string; at: number; line: number }[] = [];
-  let end = fromLine;
-  for (const row of rows) {
-    const seq = Number(row.seq);
+  let end = floor;
+  for (const { row, seq } of validRows) {
     end = Math.max(end, seq + 1);
     const role = row.type === "user" ? "user" : row.type === "assistant" ? "assistant" : null;
     if (!role) continue;

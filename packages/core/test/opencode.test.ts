@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // The OpenCode adapter: plugin module install/uninstall/status (dual V2/V1),
 // V2 + V1 event mapping, SQLite transcript/facts/backfill reading.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,6 +29,7 @@ import {
   transcriptRef,
 } from "../src/adapters/opencode.js";
 import type { HookCommand } from "../src/adapters/types.js";
+import { sqliteInProcess } from "../src/readers/sqlite.js";
 
 const cmd: HookCommand = (a) => ({
   argv: ["/usr/local/bin/node", "/opt/sessionpipe/dist/hook.js", ...a],
@@ -37,6 +49,7 @@ beforeEach(() => {
   home = mkdtempSync(path.join(os.tmpdir(), "sp-opencode-"));
   env = {
     HOME: home,
+    LOCALAPPDATA: path.join(home, ".local", "share"),
     XDG_CONFIG_HOME: path.join(home, ".config"),
     XDG_DATA_HOME: path.join(home, ".local", "share"),
   };
@@ -65,6 +78,7 @@ describe("opencode: where it lives", () => {
 
     expect(opencodeDataDir(env)).toBe(path.join(home, ".local", "share", "opencode"));
     expect(opencodeDataDir({ OPENCODE_DATA: "/data/oc" })).toBe("/data/oc");
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
     expect(opencodeDataDir({ HOME: home })).toBe(path.join(home, ".local", "share", "opencode"));
     expect(typeof opencodeDataDir()).toBe("string");
 
@@ -74,7 +88,7 @@ describe("opencode: where it lives", () => {
     vi.restoreAllMocks();
 
     expect(opencode.detect(env)).toBe(false);
-    mkdirSync(path.join(home, ".local", "share", "opencode"), { recursive: true });
+    mkdirSync(opencodeDataDir(env), { recursive: true });
     expect(opencode.detect(env)).toBe(true);
     expect(typeof opencode.detect()).toBe("boolean");
     expect(opencode.configFiles()).toHaveLength(1);
@@ -110,6 +124,27 @@ describe("opencode: plugin install / uninstall / installed", () => {
     expect(typeof v1.event).toBe("function");
     expect(typeof v1["tool.execute.before"]).toBe("function");
     expect(typeof v1["tool.execute.after"]).toBe("function");
+    expect(src).toContain("WANT_V1");
+
+    // V1 event handler filters out noisy streaming events & non-user message.updated,
+    // and send() drops unserializable payloads before spawning.
+    const probeFlag = path.join(home, "spawned");
+    const probeCmd: HookCommand = (a) => ({
+      argv: [process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(probeFlag)}, "1")`, ...a],
+      command: "probe",
+    });
+    const probePlugin = path.join(home, "probe-plugin.mjs");
+    writeFileSync(probePlugin, renderOpenCodePlugin(probeCmd));
+    const probeMod = (await import(`${pathToFileURL(probePlugin).href}?t=${Date.now()}`)) as {
+      default: { server: (ctx: unknown) => Promise<{ event: (a: { event: unknown }) => Promise<void> }> };
+    };
+    const probeV1 = await probeMod.default.server({ directory: "/proj" });
+    await probeV1.event({ event: { type: "message.part.updated", properties: { delta: "x" } } });
+    await probeV1.event({ event: { type: "message.updated", properties: { info: { role: "assistant" } } } });
+    const circular: Record<string, unknown> = { type: "session.idle" };
+    circular.self = circular;
+    await probeV1.event({ event: circular });
+    expect(existsSync(probeFlag)).toBe(false);
 
     // Lean install removes tool.execute.before.
     expect(opencode.install(cmd, env, { lean: true })[0]).toEqual({ file: pluginPath, changed: true, created: false });
@@ -131,6 +166,24 @@ describe("opencode: plugin install / uninstall / installed", () => {
     expect(opencode.uninstall(env)[0]?.skipped).toBe(true);
     expect(opencode.installed(cmd, env)[0]?.state).toBe("inactive");
     expect(readFileSync(pluginPath, "utf8")).toBe("// user custom plugin\nexport default {};\n");
+  });
+
+  it.skipIf(process.platform === "win32")("refuses to write or remove when the plugin path is a symlink", () => {
+    mkdirSync(path.dirname(pluginPath), { recursive: true });
+    const target = path.join(home, "outside.js");
+    writeFileSync(target, `${OPENCODE_MARKER}\n// decoy\n`);
+    symlinkSync(target, pluginPath);
+    expect(opencode.install(cmd, env)[0]).toMatchObject({ file: pluginPath, changed: false, skipped: true });
+    expect(opencode.uninstall(env)[0]).toMatchObject({ file: pluginPath, changed: false, skipped: true });
+    expect(opencode.installed(cmd, env)[0]?.state).toBe("inactive");
+    expect(readFileSync(target, "utf8")).toBe(`${OPENCODE_MARKER}\n// decoy\n`);
+
+    // Dangling symlink is also rejected without creating the target.
+    rmSync(pluginPath);
+    const missing = path.join(home, "dangling-target.js");
+    symlinkSync(missing, pluginPath);
+    expect(opencode.install(cmd, env)[0]).toMatchObject({ file: pluginPath, changed: false, skipped: true });
+    expect(existsSync(missing)).toBe(false);
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -257,8 +310,9 @@ describe("opencode: fromHook", () => {
         ?.data,
     ).toEqual({ attention_id: "per_1", kind: "permission", tool: "bash", message: "Run?" });
     expect(
-      hook("permission.asked", { properties: { sessionID: SID, permission: { type: "edit" } } })?.events[0]?.data,
-    ).toMatchObject({ kind: "permission", tool: "edit" });
+      hook("permission.asked", { properties: { sessionID: SID, permission: { id: "per_v1", type: "edit" } } })
+        ?.events[0]?.data,
+    ).toEqual({ attention_id: "per_v1", kind: "permission", tool: "edit" });
     expect(hook("permission.asked", { data: { sessionID: SID } })?.events[0]?.data).toMatchObject({
       kind: "permission",
     });
@@ -305,6 +359,8 @@ describe("opencode: fromHook", () => {
     expect(hook("session.idle", "not json")).toBeNull();
     expect(hook("session.idle", "null")).toBeNull();
     expect(hook("session.idle", { sessionID: "bad id" })).toBeNull();
+    expect(hook("session.idle", { sessionID: "." })).toBeNull();
+    expect(hook("session.idle", { sessionID: ".." })).toBeNull();
     expect(hook("unknown.event", { sessionID: SID })).toBeNull();
     expect(
       opencode.fromHook({ argv: ["opencode"], stdin: JSON.stringify({ sessionID: SID }), env, cwd: "/" }),
@@ -317,190 +373,164 @@ describe("opencode: fromHook", () => {
   });
 });
 
+const sqlite3Cli = (() => {
+  try {
+    execFileSync("sqlite3", ["-version"], { stdio: ["ignore", "pipe", "ignore"] });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+function execSql(file: string, stmts: string[]): boolean {
+  if (sqliteInProcess()) {
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+      DatabaseSync: new (p: string) => { exec(s: string): void; close(): void };
+    };
+    const db = new DatabaseSync(file);
+    db.exec("BEGIN");
+    for (const s of stmts) db.exec(s);
+    db.exec("COMMIT");
+    db.close();
+    return true;
+  }
+  if (!sqlite3Cli) return false;
+  execFileSync("sqlite3", [file], {
+    input: `BEGIN;\n${stmts.map((s) => `${s};`).join("\n")}\nCOMMIT;\n`,
+    stdio: ["pipe", "ignore", "ignore"],
+    timeout: 30_000,
+  });
+  return true;
+}
+
+const canMakeDb = sqliteInProcess() || sqlite3Cli;
+const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
 describe("opencode: SQLite transcript reader, facts, and backfill", () => {
   it("splits and validates <db>#<session> refs", () => {
     expect(splitRef(undefined)).toBeNull();
     expect(splitRef("nohash")).toBeNull();
     expect(splitRef("#onlyid")).toBeNull();
     expect(splitRef("/a/b#bad id")).toBeNull();
+    expect(splitRef("/a/b#.")).toBeNull();
+    expect(splitRef("/a/b#..")).toBeNull();
     expect(splitRef("/a/b#ses-1")).toEqual({ db: "/a/b", session: "ses-1" });
     expect(opencode.readTranscript("nohash", 4)).toEqual({ turns: [], line: 4 });
     expect(readOpenCodeSession("/missing.db", "bad id", 2)).toEqual({ turns: [], line: 2 });
     expect(readOpenCodeSession(path.join(home, "missing.db"), SID, 2)).toEqual({ turns: [], line: 2 });
   });
 
-  it("reads sessions, messages, parts, facts, and backfill from opencode.db", async () => {
-    const sqlite = await import("node:sqlite");
-    const dbDir = path.join(home, ".local", "share", "opencode");
-    mkdirSync(dbDir, { recursive: true });
-    const dbFile = path.join(dbDir, "opencode.db");
-    const db = new sqlite.DatabaseSync(dbFile);
-    db.exec(`
-      CREATE TABLE session_v2 (
-        id TEXT PRIMARY KEY,
-        parent_id TEXT,
-        directory TEXT NOT NULL,
-        title TEXT,
-        version TEXT NOT NULL,
-        model TEXT,
-        time_created INTEGER NOT NULL,
-        time_updated INTEGER NOT NULL,
-        time_archived INTEGER
-      );
-      CREATE TABLE session_message (
-        id TEXT PRIMARY KEY,
-        session_id TEXT NOT NULL,
-        type TEXT NOT NULL,
-        seq INTEGER NOT NULL,
-        time_created INTEGER NOT NULL,
-        data TEXT NOT NULL
-      );
-      CREATE TABLE session_part (
-        message_id TEXT NOT NULL,
-        session_id TEXT NOT NULL,
-        ordinal INTEGER NOT NULL,
-        type TEXT NOT NULL,
-        data TEXT NOT NULL
-      );
-    `);
-    const now = Date.now();
-    db.prepare(
-      "INSERT INTO session_v2 (id, parent_id, directory, title, version, model, time_created, time_updated, time_archived) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(
-      SID,
-      "ses-parent",
-      "/Users/dev/proj",
-      "word ".repeat(25).trim(),
-      "2.0.1",
-      JSON.stringify({ id: "claude-sonnet-5-5", providerID: "anthropic" }),
-      now - 5000,
-      now,
-      null,
-    );
-    // Archived, invalid id, and zero-timestamp sessions for backfill edge cases.
-    db.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
-      "ses-archived",
-      null,
-      "/p",
-      "Arch",
-      "2.0.1",
-      null,
-      now,
-      now,
-      now,
-    );
-    db.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
-      "bad id",
-      null,
-      "/p",
-      "Bad",
-      "2.0.1",
-      null,
-      now,
-      now,
-      null,
-    );
-    db.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
-      "ses-zero",
-      null,
-      "relative/path",
-      "Short",
-      "not-a-ver",
-      "not-json",
-      0,
-      now,
-      null,
-    );
-    db.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
-      "ses-empty",
-      null,
-      "relative",
-      null,
-      "not-a-ver",
-      "[]",
-      0,
-      0,
-      null,
-    );
-    db.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
-      "ses-blank-model",
-      null,
-      "relative",
-      "",
-      "not-a-ver",
-      "",
-      0,
-      0,
-      null,
-    );
+  describe.runIf(canMakeDb)("against a real SQLite database", () => {
+    it("reads sessions, messages, parts, facts, and backfill from opencode.db", () => {
+      const dbDir = opencodeDataDir(env);
+      mkdirSync(dbDir, { recursive: true });
+      const dbFile = path.join(dbDir, "opencode.db");
+      const now = Date.now();
+      const longTitle = "word ".repeat(25).trim();
+      const modelJson = JSON.stringify({ id: "claude-sonnet-5-5", providerID: "anthropic" });
+      expect(
+        execSql(dbFile, [
+          `CREATE TABLE session_v2 (
+            id TEXT PRIMARY KEY,
+            parent_id TEXT,
+            directory TEXT NOT NULL,
+            title TEXT,
+            version TEXT NOT NULL,
+            model TEXT,
+            time_created INTEGER NOT NULL,
+            time_updated INTEGER NOT NULL,
+            time_archived INTEGER
+          )`,
+          `CREATE TABLE session_message (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            time_created INTEGER NOT NULL,
+            data TEXT NOT NULL
+          )`,
+          `CREATE TABLE session_part (
+            message_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            ordinal INTEGER NOT NULL,
+            type TEXT NOT NULL,
+            data TEXT NOT NULL
+          )`,
+          `INSERT INTO session_v2 VALUES (${lit(SID)}, 'ses-parent', '/Users/dev/proj', ${lit(longTitle)}, '2.0.1', ${lit(modelJson)}, ${now - 5000}, ${now}, NULL)`,
+          `INSERT INTO session_v2 VALUES ('ses-archived', NULL, '/p', 'Arch', '2.0.1', NULL, ${now}, ${now}, ${now})`,
+          `INSERT INTO session_v2 VALUES ('bad id', NULL, '/p', 'Bad', '2.0.1', NULL, ${now}, ${now}, NULL)`,
+          `INSERT INTO session_v2 VALUES ('ses-zero', NULL, 'relative/path', 'Short', 'not-a-ver', 'not-json', 0, ${now}, NULL)`,
+          `INSERT INTO session_v2 VALUES ('ses-empty', NULL, 'relative', NULL, 'not-a-ver', '[]', 0, 0, NULL)`,
+          `INSERT INTO session_v2 VALUES ('ses-blank-model', NULL, 'relative', '', 'not-a-ver', '', 0, 0, NULL)`,
+          // Messages + parts (covering parts joining, data.text fallback, data.content fallback, system skipped, empty skipped, bad json, non-numeric seq).
+          `INSERT INTO session_message VALUES ('m1', ${lit(SID)}, 'user', 0, ${now - 4000}, ${lit(JSON.stringify({ text: "First prompt" }))})`,
+          `INSERT INTO session_message VALUES ('m2', ${lit(SID)}, 'assistant', 1, ${now - 3000}, '{}')`,
+          `INSERT INTO session_part VALUES ('m2', ${lit(SID)}, 0, 'text', ${lit(JSON.stringify({ text: "Part one" }))})`,
+          `INSERT INTO session_part VALUES ('m2', ${lit(SID)}, 1, 'text', ${lit(JSON.stringify({ text: "Part two" }))})`,
+          `INSERT INTO session_part VALUES ('m2', ${lit(SID)}, 2, 'text', ${lit(JSON.stringify({ text: "   " }))})`,
+          `INSERT INTO session_message VALUES ('m3', ${lit(SID)}, 'system', 2, ${now - 2500}, ${lit(JSON.stringify({ text: "skip system" }))})`,
+          `INSERT INTO session_message VALUES ('m4', ${lit(SID)}, 'user', 3, 0, ${lit(JSON.stringify({ content: "Second prompt" }))})`,
+          `INSERT INTO session_message VALUES ('m5', ${lit(SID)}, 'assistant', 4, ${now - 1000}, 'not-json')`,
+          `INSERT INTO session_message VALUES ('m6', ${lit(SID)}, 'assistant', 5, ${now - 500}, ${lit(JSON.stringify({ text: "Second reply" }))})`,
+          // Non-numeric seq must be skipped without poisoning cursor to NaN.
+          `INSERT INTO session_message VALUES ('m-bad-seq', ${lit(SID)}, 'user', 'bogus', ${now}, ${lit(JSON.stringify({ text: "bad seq" }))})`,
+          // Session with ONLY non-numeric seq rows returns empty without moving cursor.
+          `INSERT INTO session_message VALUES ('only-bad', 'ses-bad-seq', 'user', 'nan-val', ${now}, ${lit(JSON.stringify({ text: "ignored" }))})`,
+        ]),
+      ).toBe(true);
 
-    // Messages + parts (covering parts joining, data.text fallback, data.content fallback, system skipped, empty skipped, bad seq/json).
-    const insMsg = db.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)");
-    const insPart = db.prepare("INSERT INTO session_part VALUES (?, ?, ?, ?, ?)");
-    insMsg.run("m1", SID, "user", 0, now - 4000, JSON.stringify({ text: "First prompt" }));
-    insMsg.run("m2", SID, "assistant", 1, now - 3000, JSON.stringify({}));
-    insPart.run("m2", SID, 0, "text", JSON.stringify({ text: "Part one" }));
-    insPart.run("m2", SID, 1, "text", JSON.stringify({ text: "Part two" }));
-    insPart.run("m2", SID, 2, "text", JSON.stringify({ text: "   " }));
-    insMsg.run("m3", SID, "system", 2, now - 2500, JSON.stringify({ text: "skip system" }));
-    insMsg.run("m4", SID, "user", 3, 0, JSON.stringify({ content: "Second prompt" }));
-    insMsg.run("m5", SID, "assistant", 4, now - 1000, "not-json");
-    insMsg.run("m6", SID, "assistant", 5, now - 500, JSON.stringify({ text: "Second reply" }));
-    db.close();
+      const ref = transcriptRef(dbFile, SID);
+      const read = opencode.readTranscript(ref, 0);
+      expect(read.turns).toHaveLength(2);
+      expect(read.turns[0]).toMatchObject({ user: "First prompt", assistant: "Part one\nPart two", endLine: 1 });
+      expect(read.turns[1]).toMatchObject({ user: "Second prompt", assistant: "Second reply", endLine: 5 });
+      expect(read.line).toBe(6);
+      expect(readOpenCodeSession(dbFile, "ses-bad-seq", 2)).toEqual({ turns: [], line: 2 });
 
-    const ref = transcriptRef(dbFile, SID);
-    const read = opencode.readTranscript(ref, 0);
-    expect(read.turns).toHaveLength(2);
-    expect(read.turns[0]).toMatchObject({ user: "First prompt", assistant: "Part one\nPart two", endLine: 1 });
-    expect(read.turns[1]).toMatchObject({ user: "Second prompt", assistant: "Second reply", endLine: 5 });
-    expect(read.line).toBe(6);
+      // Incremental read from seq 3 only sees turn 2 and bounds parts to [3, 5].
+      const inc = opencode.readTranscript(ref, 3);
+      expect(inc.turns).toHaveLength(1);
+      expect(inc.turns[0]?.user).toBe("Second prompt");
+      expect(inc.line).toBe(6);
 
-    // Incremental read from seq 3 only sees turn 2.
-    const inc = opencode.readTranscript(ref, 3);
-    expect(inc.turns).toHaveLength(1);
-    expect(inc.turns[0]?.user).toBe("Second prompt");
+      // Facts from SQLite + hints fallback.
+      const facts = opencode.facts({ id: SID }, ref, { version: "1.9.0" }, {} as never, env);
+      expect(facts.cwd).toBe("/Users/dev/proj");
+      expect(facts.title_source).toBe("harness");
+      expect(facts.title?.endsWith("…")).toBe(true);
+      expect(facts.parent_id).toBe("ses-parent");
+      expect(facts.model).toBe("claude-sonnet-5-5");
+      expect(facts.harness_version).toBe("2.0.1");
+      expect(facts.started_at).toBe(now - 5000);
+      expect(facts.last_at).toBe(now);
 
-    // Facts from SQLite + hints fallback.
-    const facts = opencode.facts({ id: SID }, ref, { version: "1.9.0" }, {} as never, env);
-    expect(facts.cwd).toBe("/Users/dev/proj");
-    expect(facts.title_source).toBe("harness");
-    expect(facts.title?.endsWith("…")).toBe(true);
-    expect(facts.parent_id).toBe("ses-parent");
-    expect(facts.model).toBe("claude-sonnet-5-5");
-    expect(facts.harness_version).toBe("2.0.1");
-    expect(facts.started_at).toBe(now - 5000);
-    expect(facts.last_at).toBe(now);
+      expect(opencode.facts({ id: "bad id" }, undefined, {}, {} as never, env)).toEqual({});
+      expect(opencode.facts({ id: "ses-missing" }, undefined, {}, {} as never, env)).toEqual({});
+      expect(opencode.facts({ id: "ses-zero" }, undefined, {}, {} as never, env)).toEqual({
+        title: "Short",
+        title_source: "harness",
+        last_at: now,
+      });
+      expect(opencode.facts({ id: "ses-empty" }, undefined, {}, {} as never, env)).toEqual({});
+      expect(opencode.facts({ id: "ses-blank-model" }, undefined, {}, {} as never, env)).toEqual({});
 
-    expect(opencode.facts({ id: "bad id" }, undefined, {}, {} as never, env)).toEqual({});
-    expect(opencode.facts({ id: "ses-missing" }, undefined, {}, {} as never, env)).toEqual({});
-    expect(opencode.facts({ id: "ses-zero" }, undefined, {}, {} as never, env)).toEqual({
-      title: "Short",
-      title_source: "harness",
-      last_at: now,
+      // A DB without session_part table still reads messages via data.text fallback.
+      const noPartsDb = path.join(home, "no-parts.db");
+      expect(
+        execSql(noPartsDb, [
+          "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)",
+          `INSERT INTO session_message VALUES ('u1', ${lit(SID)}, 'user', 0, ${now}, '{"text":"hi"}')`,
+          `INSERT INTO session_message VALUES ('a1', ${lit(SID)}, 'assistant', 1, ${now}, '{"text":"yo"}')`,
+        ]),
+      ).toBe(true);
+      expect(readOpenCodeSession(noPartsDb, SID, 0).turns[0]).toMatchObject({ user: "hi", assistant: "yo" });
+
+      // Backfill returns SID only (archived, invalid id, and zero started_at filtered out).
+      const rows = opencode.backfill(now - 60_000, env);
+      expect(rows.map((r) => r.session.id)).toEqual([SID]);
+      expect(rows[0]?.transcript).toBe(ref);
+      expect(opencode.backfill(0, { OPENCODE_DATA: path.join(home, "no-db") })).toEqual([]);
+      expect(Array.isArray(opencode.backfill(Date.now() + 60_000))).toBe(true);
     });
-    expect(opencode.facts({ id: "ses-empty" }, undefined, {}, {} as never, env)).toEqual({});
-    expect(opencode.facts({ id: "ses-blank-model" }, undefined, {}, {} as never, env)).toEqual({});
-
-    // A DB without session_part table still reads messages via data.text fallback.
-    const noPartsDb = path.join(home, "no-parts.db");
-    const db2 = new sqlite.DatabaseSync(noPartsDb);
-    db2.exec(
-      "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);",
-    );
-    db2
-      .prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)")
-      .run("u1", SID, "user", 0, now, '{"text":"hi"}');
-    db2
-      .prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)")
-      .run("a1", SID, "assistant", 1, now, '{"text":"yo"}');
-    db2.close();
-    expect(readOpenCodeSession(noPartsDb, SID, 0).turns[0]).toMatchObject({ user: "hi", assistant: "yo" });
-
-    // Backfill returns SID only (archived, invalid id, and zero started_at filtered out).
-    const rows = opencode.backfill(now - 60_000, env);
-    expect(rows.map((r) => r.session.id)).toEqual([SID]);
-    expect(rows[0]?.transcript).toBe(ref);
-    expect(opencode.backfill(0, { OPENCODE_DATA: path.join(home, "no-db") })).toEqual([]);
-    expect(Array.isArray(opencode.backfill(Date.now() + 60_000))).toBe(true);
   });
 });
