@@ -92,7 +92,10 @@ beforeEach(() => {
   tmp = mkdtempSync(path.join(os.tmpdir(), "sp-ctrl-skills-"));
   home = path.join(tmp, "home");
   mkdirSync(home, { recursive: true });
-  sock = path.join(tmp, "control.sock");
+  sock =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\sp-ctrl-skills-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+      : path.join(tmp, "control.sock");
   env = {
     SESSIONPIPE_STATE: path.join(tmp, "state"),
     SESSIONPIPE_CONFIG: path.join(tmp, "config", "config.json"),
