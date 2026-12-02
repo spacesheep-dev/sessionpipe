@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "paths": {
+      "@sessionpipe/core": ["../core/dist/src/index.d.ts"]
+    }
+  },
+  "include": ["src"]
+}

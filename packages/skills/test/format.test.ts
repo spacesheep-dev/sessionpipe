@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  hashSkillFiles,
+  isSafeRelPath,
+  isValidSlug,
+  parseFrontmatter,
+  readSkillDir,
+  sha256Hex,
+} from "../src/format.js";
+import { SKILL_LIMITS } from "../src/types.js";
+
+const tmps: string[] = [];
+function makeTmp(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "sp-skills-fmt-"));
+  tmps.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe("slug and path validation", () => {
+  it("validates slugs", () => {
+    expect(isValidSlug("ux-writing")).toBe(true);
+    expect(isValidSlug("a")).toBe(true);
+    expect(isValidSlug("skill_1.2")).toBe(true);
+    expect(isValidSlug("")).toBe(false);
+    expect(isValidSlug("-bad")).toBe(false);
+    expect(isValidSlug("BadCase")).toBe(false);
+    expect(isValidSlug("a..b")).toBe(false);
+  });
+
+  it("validates safe relative POSIX paths", () => {
+    expect(isSafeRelPath("SKILL.md")).toBe(true);
+    expect(isSafeRelPath("scripts/run.sh")).toBe(true);
+    expect(isSafeRelPath("")).toBe(false);
+    expect(isSafeRelPath("/etc/passwd")).toBe(false);
+    expect(isSafeRelPath("dir/")).toBe(false);
+    expect(isSafeRelPath("a\\b")).toBe(false);
+    expect(isSafeRelPath("a/../b")).toBe(false);
+    expect(isSafeRelPath("./a")).toBe(false);
+    expect(isSafeRelPath("a//b")).toBe(false);
+    expect(isSafeRelPath("a\x00b")).toBe(false);
+    expect(isSafeRelPath("a\x7fb")).toBe(false);
+    expect(isSafeRelPath("a".repeat(SKILL_LIMITS.pathBytes + 1))).toBe(false);
+  });
+});
+
+describe("parseFrontmatter", () => {
+  it("parses quoted scalars, folded/literal blocks, comments, and metadata", () => {
+    const md = [
+      "---",
+      "# comment line",
+      "",
+      'name: "my-skill\\nline\\t\\r\\"\\\\"',
+      "description: >",
+      "  First line of",
+      "",
+      "  folded description.",
+      "license: 'Apache''s 2.0'",
+      "compatibility: |",
+      "  Node 20+",
+      "  macOS",
+      "allowed-tools: Read, Bash",
+      "metadata:",
+      "  author: team",
+      "  ignored non-kv line",
+      "  version: 1.0",
+      "not a valid mapping",
+      "---",
+      "# Body heading",
+      "Instructions here.",
+    ].join("\r\n");
+
+    const parsed = parseFrontmatter(md);
+    expect(parsed.fields.name).toBe('my-skill\nline\t\r"\\');
+    expect(parsed.fields.description).toBe("First line of folded description.");
+    expect(parsed.fields.license).toBe("Apache's 2.0");
+    expect(parsed.fields.compatibility).toBe("Node 20+\nmacOS");
+    expect(parsed.fields["allowed-tools"]).toBe("Read, Bash");
+    expect(parsed.metadata).toEqual({ author: "team", version: "1.0" });
+    expect(parsed.body).toBe("# Body heading\nInstructions here.");
+    expect(parsed.problems).toEqual(["frontmatter line 18 is not a key: value mapping"]);
+  });
+
+  it("reports missing opening or closing frontmatter fences", () => {
+    expect(parseFrontmatter("# No frontmatter").problems).toEqual(["SKILL.md is missing YAML frontmatter (---)"]);
+    expect(parseFrontmatter("---\nname: x\n").problems).toEqual(["SKILL.md frontmatter is not closed with ---"]);
+  });
+
+  it("handles literal block reaching the closing fence", () => {
+    const parsed = parseFrontmatter("---\nname: x\ndescription: |-\n  hello\n---\nbody");
+    expect(parsed.fields.description).toBe("hello");
+    expect(parsed.problems).toEqual([]);
+  });
+});
+
+describe("hashSkillFiles and readSkillDir", () => {
+  it("computes deterministic hashes independent of input order and sensitive to exec bit", () => {
+    const a = { path: "SKILL.md", size: 1, sha256: sha256Hex("a"), executable: false };
+    const b = { path: "scripts/go.sh", size: 1, sha256: sha256Hex("b"), executable: true };
+    const c = { path: "scripts/go.sh", size: 1, sha256: sha256Hex("b"), executable: false };
+    expect(hashSkillFiles([a, b])).toBe(hashSkillFiles([b, a]));
+    expect(hashSkillFiles([a, a])).toBe(hashSkillFiles([a, a]));
+    expect(hashSkillFiles([a, b])).not.toBe(hashSkillFiles([a, c]));
+  });
+
+  it("scans a full skill directory with scripts, references, assets, spacesheep.yaml, and internal symlinks", () => {
+    const root = makeTmp();
+    const skillDir = path.join(root, "design-kit");
+    mkdirSync(path.join(skillDir, "scripts"), { recursive: true });
+    mkdirSync(path.join(skillDir, "references"), { recursive: true });
+    mkdirSync(path.join(skillDir, "assets"), { recursive: true });
+    mkdirSync(path.join(skillDir, ".git"), { recursive: true });
+    mkdirSync(path.join(skillDir, "sub"), { recursive: true });
+
+    writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: design-kit\ndescription: Design guidelines\nlicense: MIT\ncompatibility: All\nallowed-tools: Read\nmetadata:\n  tier: core\n---\nUse it.\n",
+    );
+    const scriptPath = path.join(skillDir, "scripts", "check.sh");
+    writeFileSync(scriptPath, "#!/bin/sh\necho ok\n");
+    chmodSync(scriptPath, 0o755);
+    writeFileSync(path.join(skillDir, "references", "guide.md"), "# Guide\n");
+    writeFileSync(path.join(skillDir, "assets", "logo.txt"), "logo");
+    writeFileSync(path.join(skillDir, "spacesheep.yaml"), "title: Design\n");
+    writeFileSync(path.join(skillDir, ".git", "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(path.join(skillDir, ".DS_Store"), "junk");
+    writeFileSync(path.join(skillDir, "sub", "note.txt"), "hello");
+    if (process.platform !== "win32") {
+      symlinkSync(path.join(skillDir, "sub", "note.txt"), path.join(skillDir, "link-file.txt"));
+    }
+    symlinkSync(
+      path.join(skillDir, "sub"),
+      path.join(skillDir, "link-dir"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const res = readSkillDir(skillDir);
+    expect(res.problems).toEqual([]);
+    expect(res.meta).not.toBeNull();
+    expect(res.meta?.slug).toBe("design-kit");
+    expect(res.meta?.hasScripts).toBe(true);
+    expect(res.meta?.hasReferences).toBe(true);
+    expect(res.meta?.hasAssets).toBe(true);
+    expect(res.meta?.hasSpacesheepYaml).toBe(true);
+    expect(res.meta?.license).toBe("MIT");
+    expect(res.meta?.compatibility).toBe("All");
+    expect(res.meta?.allowedTools).toBe("Read");
+    expect(res.meta?.metadata).toEqual({ tier: "core" });
+    if (process.platform !== "win32") {
+      expect(res.files.some((f) => f.path === "link-file.txt")).toBe(true);
+    }
+    expect(res.files.some((f) => f.path === "link-dir/note.txt")).toBe(true);
+    expect(res.files.some((f) => f.path.includes(".git"))).toBe(false);
+  });
+
+  it("supports lowercase skill.md and reports missing/invalid directories, slugs, and fields", () => {
+    const root = makeTmp();
+    const fileAsDir = path.join(root, "not-a-dir");
+    writeFileSync(fileAsDir, "hi");
+    expect(readSkillDir(fileAsDir).problems).toContain("skill path is not a directory");
+    expect(readSkillDir(path.join(root, "missing")).problems).toContain("skill directory cannot be read");
+
+    const emptyDir = path.join(root, "BadSlug");
+    mkdirSync(emptyDir);
+    expect(readSkillDir(emptyDir).problems).toEqual(['invalid skill slug "BadSlug"', "missing SKILL.md"]);
+
+    const lowerDir = path.join(root, "lower-skill");
+    mkdirSync(lowerDir);
+    writeFileSync(
+      path.join(lowerDir, "skill.md"),
+      `---\nname: ${"x".repeat(SKILL_LIMITS.nameChars + 1)}\ndescription: ${"y".repeat(SKILL_LIMITS.descriptionChars + 1)}\n---\n`,
+    );
+    const over = readSkillDir(lowerDir);
+    expect(over.problems).toContain(`name exceeds ${SKILL_LIMITS.nameChars} characters`);
+    expect(over.problems).toContain(`description exceeds ${SKILL_LIMITS.descriptionChars} characters`);
+
+    const missingFields = path.join(root, "missing-fields");
+    mkdirSync(missingFields);
+    writeFileSync(path.join(missingFields, "SKILL.md"), "---\nlicense: MIT\n---\n");
+    const mf = readSkillDir(missingFields);
+    expect(mf.meta?.name).toBe("missing-fields");
+    expect(mf.problems).toContain("SKILL.md frontmatter missing name");
+    expect(mf.problems).toContain("SKILL.md frontmatter missing description");
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "rejects escaping symlinks, broken symlinks, unsafe paths, and enforces limits",
+    () => {
+      const root = makeTmp();
+      const outside = path.join(root, "outside.txt");
+      writeFileSync(outside, "secret");
+
+      const skillDir = path.join(root, "sec-skill");
+      mkdirSync(skillDir);
+      writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: sec-skill\ndescription: ok\n---\n");
+      symlinkSync(outside, path.join(skillDir, "escape.txt"));
+      symlinkSync(path.join(skillDir, "does-not-exist"), path.join(skillDir, "broken.txt"));
+
+      // Deep unsafe path exceeding pathBytes
+      const seg = "a".repeat(120);
+      let cur = skillDir;
+      for (let i = 0; i < 5; i++) {
+        cur = path.join(cur, seg);
+        mkdirSync(cur);
+      }
+      writeFileSync(path.join(cur, "deep.txt"), "x");
+
+      // Non-regular file (FIFO on POSIX)
+      if (process.platform !== "win32") {
+        execFileSync("mkfifo", [path.join(skillDir, "pipe")]);
+      }
+
+      const res = readSkillDir(skillDir);
+      expect(res.problems.some((p) => p.includes("symlink escapes skill directory"))).toBe(true);
+      expect(res.problems.some((p) => p.includes("broken symlink"))).toBe(true);
+      expect(res.problems.some((p) => p.includes("unsafe file path"))).toBe(true);
+      if (process.platform !== "win32") {
+        expect(res.problems.some((p) => p.includes("unsupported file type"))).toBe(true);
+      }
+    },
+  );
+
+  it("enforces file count, per-file byte, and total bundle byte limits", () => {
+    const root = makeTmp();
+    const manyDir = path.join(root, "many-files");
+    mkdirSync(manyDir);
+    writeFileSync(path.join(manyDir, "SKILL.md"), "---\nname: many-files\ndescription: ok\n---\n");
+    for (let i = 0; i < SKILL_LIMITS.files; i++) {
+      writeFileSync(path.join(manyDir, `f-${String(i).padStart(3, "0")}.txt`), "x");
+    }
+    expect(readSkillDir(manyDir).problems.some((p) => p.includes("maximum file count"))).toBe(true);
+
+    const bigFileDir = path.join(root, "big-file");
+    mkdirSync(bigFileDir);
+    writeFileSync(path.join(bigFileDir, "SKILL.md"), "---\nname: big-file\ndescription: ok\n---\n");
+    writeFileSync(path.join(bigFileDir, "huge.bin"), Buffer.alloc(SKILL_LIMITS.fileBytes + 1));
+    expect(readSkillDir(bigFileDir).problems.some((p) => p.includes(`exceeds ${SKILL_LIMITS.fileBytes}`))).toBe(true);
+
+    const bigTotalDir = path.join(root, "big-total");
+    mkdirSync(bigTotalDir);
+    writeFileSync(path.join(bigTotalDir, "SKILL.md"), "---\nname: big-total\ndescription: ok\n---\n");
+    const chunk = Buffer.alloc(SKILL_LIMITS.fileBytes);
+    for (let i = 0; i < 6; i++) writeFileSync(path.join(bigTotalDir, `part-${i}.bin`), chunk);
+    expect(readSkillDir(bigTotalDir).problems.some((p) => p.includes(`${SKILL_LIMITS.bundleBytes} bytes total`))).toBe(
+      true,
+    );
+  });
+});

@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { packSkillDir } from "../src/archive.js";
+import { canonicalSkillsDir, readSymlinkTarget, skillsStateFile } from "../src/harnesses.js";
+import {
+  adoptSkill,
+  buildSkillInventory,
+  deleteCollection,
+  discoverSkills,
+  installSkillBundle,
+  installSkillFromDir,
+  linkSkill,
+  listCollections,
+  readSkillsState,
+  removeSkill,
+  unlinkSkill,
+  upsertCollection,
+  writeSkillsState,
+} from "../src/store.js";
+import type { SkillsEnv } from "../src/types.js";
+
+const tmps: string[] = [];
+function makeHome(): { home: string; env: SkillsEnv } {
+  const home = mkdtempSync(path.join(os.tmpdir(), "sp-skills-store-"));
+  tmps.push(home);
+  return { home, env: { home, env: {} } };
+}
+
+function writeSkill(dir: string, slug: string, desc = "Test skill", withScript = false): string {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${slug}\ndescription: ${desc}\n---\nDo ${slug}.\n`);
+  if (withScript) {
+    mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    writeFileSync(path.join(dir, "scripts", "run.sh"), "#!/bin/sh\necho hi\n");
+  }
+  return dir;
+}
+
+afterEach(() => {
+  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe("state persistence and collections", () => {
+  it("handles missing, corrupt, and valid state files and collections CRUD", () => {
+    const { env } = makeHome();
+    expect(readSkillsState(env)).toEqual({ version: 1, skills: {}, collections: [] });
+
+    const stateFile = skillsStateFile(env);
+    mkdirSync(path.dirname(stateFile), { recursive: true });
+    writeFileSync(stateFile, "{bad json");
+    expect(readSkillsState(env)).toEqual({ version: 1, skills: {}, collections: [] });
+
+    writeFileSync(stateFile, JSON.stringify({ version: 99 }));
+    expect(readSkillsState(env)).toEqual({ version: 1, skills: {}, collections: [] });
+
+    expect(() => upsertCollection({ id: "Bad ID", name: "x", source: { kind: "local" }, skills: [] }, env)).toThrow(
+      "invalid collection id",
+    );
+    expect(() => upsertCollection({ id: "good", name: "   ", source: { kind: "local" }, skills: [] }, env)).toThrow(
+      "collection name is required",
+    );
+
+    const created = upsertCollection(
+      { id: "design", name: "  Design Kit ", source: { kind: "local" }, skills: ["a", "a", "Bad"] },
+      env,
+    );
+    expect(created.name).toBe("Design Kit");
+    expect(created.skills).toEqual(["a"]);
+    expect(listCollections(env)).toHaveLength(1);
+
+    const updated = upsertCollection({ ...created, name: "Design v2" }, env);
+    expect(updated.name).toBe("Design v2");
+    expect(listCollections(env)[0]?.name).toBe("Design v2");
+
+    expect(deleteCollection("missing", env)).toBe(false);
+    expect(deleteCollection("design", env)).toBe(true);
+    expect(listCollections(env)).toEqual([]);
+  });
+});
+
+describe("install, discover, link, unlink, adopt, and remove", () => {
+  it("installs from folder and bundle, projects across harnesses, detects conflicts, and builds inventory", () => {
+    const { home, env } = makeHome();
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    mkdirSync(path.join(home, ".codex"), { recursive: true });
+    mkdirSync(path.join(home, ".cursor"), { recursive: true });
+
+    upsertCollection({ id: "core", name: "Core", source: { kind: "local" }, skills: [] }, env);
+
+    const srcDir = writeSkill(path.join(home, "src", "alpha"), "alpha", "Alpha skill", true);
+    const installed = installSkillFromDir(srcDir, { ...env, collectionId: "core" });
+    expect(installed.slug).toBe("alpha");
+    expect(installed.source).toBe("managed");
+    expect(installed.hasScripts).toBe(true);
+    expect(installed.collections).toEqual(["core"]);
+    expect(installed.harnesses).toEqual(["claude-code", "codex", "cursor"]);
+    expect(installed.links.find((l) => l.harness === "claude-code")?.status).toBe("linked");
+
+    // Duplicate install without overwrite fails; with overwrite succeeds
+    expect(() => installSkillFromDir(srcDir, env)).toThrow("already exists");
+    const overwritten = installSkillFromDir(srcDir, { ...env, overwrite: true });
+    expect(overwritten.slug).toBe("alpha");
+
+    // Invalid slug / missing dir errors
+    expect(() => installSkillFromDir(srcDir, { ...env, slug: "BadSlug" })).toThrow("invalid skill slug");
+    expect(() => installSkillFromDir(path.join(home, "no-such-dir"), { ...env, slug: "good" })).toThrow(
+      "invalid skill",
+    );
+
+    // LinkOnly installs a symlink into canonical dir
+    const devDir = writeSkill(path.join(home, "dev", "beta"), "beta", "Dev beta");
+    const linked = installSkillFromDir(devDir, { ...env, linkOnly: true, harnesses: [] });
+    expect(linked.source).toBe("symlink");
+    expect(linked.linkedTarget).toBe(devDir);
+    // Codex natively reads ~/.agents/skills when installed!
+    expect(linked.links.find((l) => l.harness === "codex")?.status).toBe("native");
+
+    // Bundle install
+    const packed = packSkillDir(srcDir);
+    expect(() => installSkillBundle("BadSlug", packed.bytes, env)).toThrow("invalid skill slug");
+    expect(() => installSkillBundle("alpha", packed.bytes, env)).toThrow("already exists");
+    const gamma = installSkillBundle("gamma", packed.bytes, {
+      ...env,
+      expectedHash: packed.hash,
+      collectionId: "core",
+      harnesses: ["claude-code"],
+    });
+    expect(gamma.slug).toBe("gamma");
+    expect(gamma.collections).toEqual(["core"]);
+
+    // Overwrite bundle with empty harnesses
+    installSkillBundle("gamma", packed.bytes, { ...env, overwrite: true, harnesses: [] });
+
+    // Build inventory
+    const inv = buildSkillInventory(env);
+    expect(inv.dir).toBe(canonicalSkillsDir(env));
+    expect(inv.harnesses).toEqual(["claude-code", "codex", "cursor"]);
+    expect(inv.installed.find((s) => s.slug === "alpha")?.hasScripts).toBe(true);
+    expect(inv.installed.find((s) => s.slug === "beta")?.hasScripts).toBeUndefined();
+  });
+
+  it("handles copy fallback, switching back to symlink, unmanaged conflicts, and forced replace/unlink", () => {
+    const { home, env } = makeHome();
+    mkdirSync(path.join(home, ".claude", "skills"), { recursive: true });
+    mkdirSync(path.join(home, ".cursor", "skills"), { recursive: true });
+    const src = writeSkill(path.join(home, "src", "copy-skill"), "copy-skill", "Copy test");
+    installSkillFromDir(src, { ...env, harnesses: [] });
+
+    // Force copy fallback via failing symlink
+    const copied = linkSkill("copy-skill", ["claude-code"], {
+      ...env,
+      linkDeps: {
+        symlink: () => {
+          throw new Error("EPERM");
+        },
+      },
+    });
+    expect(copied[0]?.status).toBe("copied");
+    expect(discoverSkills(env).find((s) => s.slug === "copy-skill")?.links[0]?.status).toBe("copied");
+
+    // Re-linking without failing symlink replaces managed copy with symlink
+    const relinked = linkSkill("copy-skill", ["claude-code"], env);
+    expect(relinked[0]?.status).toBe("linked");
+    // Idempotent second call
+    expect(linkSkill("copy-skill", ["claude-code"], env)[0]?.status).toBe("linked");
+
+    // Unmanaged identical copy & conflicting copy in harnesses
+    writeSkill(path.join(home, ".cursor", "skills", "copy-skill"), "copy-skill", "Copy test");
+    expect(
+      discoverSkills(env)
+        .find((s) => s.slug === "copy-skill")
+        ?.links.find((l) => l.harness === "cursor")?.status,
+    ).toBe("unmanaged");
+    writeSkill(path.join(home, ".cursor", "skills", "copy-skill"), "copy-skill", "Edited locally");
+    expect(
+      discoverSkills(env)
+        .find((s) => s.slug === "copy-skill")
+        ?.links.find((l) => l.harness === "cursor")?.status,
+    ).toBe("conflict");
+
+    // Refuses to overwrite or unlink unmanaged copy without force
+    expect(() => linkSkill("copy-skill", ["cursor"], env)).toThrow("refusing to overwrite unmanaged skill");
+    expect(() => unlinkSkill("copy-skill", ["cursor"], env)).toThrow("refusing to remove unmanaged skill");
+    expect(linkSkill("copy-skill", ["cursor"], { ...env, force: true })[0]?.status).toBe("linked");
+    expect(unlinkSkill("copy-skill", ["cursor", "gemini-cli"], env)).toEqual(["cursor"]);
+
+    // Link/unlink validation errors
+    expect(() => linkSkill("Bad", ["claude-code"], env)).toThrow("invalid skill slug");
+    expect(() => linkSkill("missing", ["claude-code"], env)).toThrow("not in canonical library");
+    expect(() => unlinkSkill("Bad", ["claude-code"], env)).toThrow("invalid skill slug");
+  });
+
+  it("discovers harness-only skills, claude-synced skills, multi-harness unmanaged duplicates, and adopts them", () => {
+    const { home, env } = makeHome();
+    // Invalid directories in canonical and harness folders are skipped cleanly
+    mkdirSync(path.join(home, ".codex"), { recursive: true });
+    mkdirSync(path.join(home, ".agents", "skills", "empty-junk"), { recursive: true });
+    mkdirSync(path.join(home, ".claude", "skills", "empty-junk"), { recursive: true });
+    mkdirSync(path.join(home, ".claude", "skills", "synced", "broken-bucket"), { recursive: true });
+    mkdirSync(path.join(home, ".claude", "skills", "synced", "bucket1", "no-skill-md"), { recursive: true });
+    const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+    symlinkSync(path.join(home, "nowhere"), path.join(home, ".claude", "skills", "synced", "dangling"), dirLinkType);
+
+    // Claude-synced skills (one unique, one colliding with canonical, one invalid)
+    writeSkill(
+      path.join(home, ".claude", "skills", "synced", "bucket1", "synced-only"),
+      "synced-only",
+      "From claude.ai",
+    );
+    mkdirSync(path.join(home, ".claude", "skills", "synced", "bucket1", "bad-synced"), { recursive: true });
+    writeFileSync(
+      path.join(home, ".claude", "skills", "synced", "bucket1", "bad-synced", "skill.md"),
+      "not frontmatter",
+    );
+
+    // Discovered regular skill in Claude + same/conflicting copies in Gemini & Cursor (including a symlink)
+    writeSkill(path.join(home, ".claude", "skills", "solo"), "solo", "Solo v1");
+    const soloMirror = writeSkill(path.join(home, "mirrors", "solo"), "solo", "Solo v1");
+    mkdirSync(path.join(home, ".gemini", "skills"), { recursive: true });
+    symlinkSync(soloMirror, path.join(home, ".gemini", "skills", "solo"), dirLinkType);
+    writeSkill(path.join(home, ".cursor", "skills", "solo"), "solo", "Solo v2 different");
+
+    // Discovered symlinked dev skill in Claude
+    const repoSkill = writeSkill(path.join(home, "repos", "call-prep"), "call-prep", "Prep calls");
+    symlinkSync(repoSkill, path.join(home, ".claude", "skills", "call-prep"), dirLinkType);
+
+    const found = discoverSkills(env);
+    const solo = found.find((s) => s.slug === "solo")!;
+    expect(solo.source).toBe("discovered");
+    expect(solo.harnesses).toEqual(["claude-code", "gemini-cli", "cursor"]);
+    expect(solo.links.find((l) => l.harness === "gemini-cli")?.status).toBe("unmanaged");
+    expect(solo.links.find((l) => l.harness === "cursor")?.status).toBe("conflict");
+
+    const synced = found.find((s) => s.slug === "synced-only")!;
+    expect(synced.source).toBe("claude-synced");
+    expect(found.find((s) => s.slug === "call-prep")?.source).toBe("symlink");
+
+    // Duplicate claude-synced slug skipped when already discovered
+    writeSkill(path.join(home, ".claude", "skills", "synced", "bucket1", "solo"), "solo", "Duplicate synced");
+    expect(discoverSkills(env).filter((s) => s.slug === "solo")).toHaveLength(1);
+
+    // Adopt regular skill
+    upsertCollection({ id: "adopted", name: "Adopted", source: { kind: "local" }, skills: [] }, env);
+    const adoptedSolo = adoptSkill("solo", { ...env, fromHarness: "claude-code", collectionId: "adopted" });
+    expect(adoptedSolo.source).toBe("managed");
+    expect(adoptedSolo.collections).toEqual(["adopted"]);
+    expect(readSymlinkTarget(path.join(home, ".claude", "skills", "solo"))).toBe(
+      path.join(home, ".agents", "skills", "solo"),
+    );
+
+    // Adopt symlinked skill preserves original repo symlink!
+    const adoptedLink = adoptSkill("call-prep", env);
+    expect(adoptedLink.source).toBe("symlink");
+    expect(adoptedLink.linkedTarget).toBe(repoSkill);
+
+    // Adopt error cases
+    expect(() => adoptSkill("BadSlug", env)).toThrow("invalid skill slug");
+    expect(() => adoptSkill("nonexistent", env)).toThrow("not found in any searched harness");
+
+    // Remove managed skill & clean up collection
+    const removed = removeSkill("solo", { ...env, removeCanonical: true });
+    expect(removed.removedCanonical).toBe(true);
+    expect(listCollections(env).find((c) => c.id === "adopted")?.skills).toEqual([]);
+
+    // Unmanaged canonical directory refused without force, removed with force
+    const unmanagedCanon = writeSkill(path.join(home, ".agents", "skills", "manual"), "manual", "Manual");
+    expect(() => removeSkill("manual", { ...env, removeCanonical: true })).toThrow(
+      "refusing to remove unmanaged canonical skill",
+    );
+    expect(removeSkill("manual", { ...env, removeCanonical: true, force: true }).removedCanonical).toBe(true);
+    expect(existsSync(unmanagedCanon)).toBe(false);
+
+    // Remove without canonical deletion & invalid slug
+    expect(removeSkill("call-prep", env).removedCanonical).toBe(false);
+    expect(() => removeSkill("BadSlug", env)).toThrow("invalid skill slug");
+
+    // Cover writeSkillsState direct + managedCopies cleanup on unlink
+    const st = readSkillsState(env);
+    writeSkillsState(st, env);
+  });
+
+  it("handles win32 linkOnly and adopt symlink branch", () => {
+    const { home, env } = makeHome();
+    const src = writeSkill(path.join(home, "src", "win-link"), "win-link", "Win");
+    // Only test junction on platforms where symlinkSync("junction") works OR skip if non-win32 —
+    // on POSIX Node ignores the type param of symlinkSync!
+    const installed = installSkillFromDir(src, { ...env, platform: "win32", linkOnly: true, harnesses: [] });
+    expect(installed.source).toBe("symlink");
+
+    const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+    mkdirSync(path.join(home, ".claude", "skills"), { recursive: true });
+    symlinkSync(src, path.join(home, ".claude", "skills", "win-adopt"), dirLinkType);
+    const adopted = adoptSkill("win-adopt", { ...env, platform: "win32", harnesses: [] });
+    expect(adopted.source).toBe("symlink");
+
+    // Remove dangling canonical symlink & non-existent canonical skill
+    symlinkSync(path.join(home, "missing-target"), path.join(home, ".agents", "skills", "dangling"), dirLinkType);
+    expect(removeSkill("dangling", { ...env, removeCanonical: true }).removedCanonical).toBe(true);
+    expect(removeSkill("never-existed", { ...env, removeCanonical: true }).removedCanonical).toBe(false);
+
+    // Install bundle with default harnesses (no harnesses detected -> canonical only)
+    const fresh = makeHome();
+    const { bytes } = packSkillDir(src, "win-link");
+    const canonOnly = installSkillBundle("win-link", bytes, fresh.env);
+    expect(canonOnly.harnesses).toEqual([]);
+  });
+});

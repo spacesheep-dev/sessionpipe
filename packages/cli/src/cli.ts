@@ -53,6 +53,7 @@ import {
   waitNamedLock,
   writeConfig,
 } from "@sessionpipe/core";
+import { skillsMain } from "@sessionpipe/skills";
 import { askMain } from "./ask.js";
 import { connectFolders, connectTier, tierArg } from "./connect.js";
 import { aliasFile, readAliases, receiverIdOf } from "./control/aliases.js";
@@ -324,6 +325,7 @@ function selectedAdapters(): typeof ADAPTERS {
 }
 
 async function command(cmd: string): Promise<void> {
+  if (cmd === "skills") return skillsMain(typed.slice(typed.indexOf("skills") + 1), out);
   // Help wins over every command and argument, before any command can do work.
   if (has("--help") || has("-h"))
     return say(
