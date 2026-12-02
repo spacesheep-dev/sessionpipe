@@ -164,19 +164,37 @@ describe("skillsMain CLI", () => {
     expect(runCli(["add", bare], opts)[0]).toContain("Synced 1 skill(s)");
     expect(
       runCli(
-        ["add", bare, "--ref", "main", "--subpath", "pack", "--collection", "team", "--harness", "claude-code"],
+        [
+          "add",
+          bare,
+          "--ref",
+          "main",
+          "--subpath",
+          "pack",
+          "--collection",
+          "team",
+          "--harness",
+          "claude-code",
+          "--overwrite",
+        ],
         opts,
       )[0],
     ).toContain('Synced 1 skill(s) into collection "team"');
     expect(
       JSON.parse(
-        runCli(["add", bare, "--ref", "main", "--subpath", "pack", "--collection", "team2", "--json"], opts).join("\n"),
+        runCli(
+          ["add", bare, "--ref", "main", "--subpath", "pack", "--collection", "team2", "--overwrite", "--json"],
+          opts,
+        ).join("\n"),
       ).collection.id,
     ).toBe("team2");
 
     expect(runCli(["collections"], opts).join("\n")).toContain(`git:${bare}`);
-    expect(runCli(["collections", "sync", "team"], opts)[0]).toContain('Synced "team"');
-    expect(JSON.parse(runCli(["collections", "sync", "--json"], opts).join("\n")).synced).toHaveLength(3);
+    expect(runCli(["collections", "sync", "team2"], opts)[0]).toContain('Synced "team2"');
+    expect(runCli(["collections", "sync", "team", "--overwrite"], opts)[0]).toContain('Synced "team"');
+    expect(JSON.parse(runCli(["collections", "sync", "--overwrite", "--json"], opts).join("\n")).synced).toHaveLength(
+      3,
+    );
   });
 
   it("reports usage and validation errors cleanly", () => {

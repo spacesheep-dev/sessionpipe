@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { isValidSlug, readSkillDir, SKILL_IGNORED_NAMES } from "./format.js";
 import type { LinkDeps } from "./harnesses.js";
-import { installSkillFromDir, listCollections, upsertCollection } from "./store.js";
+import { installSkillFromDir, listCollections, readSkillsState, upsertCollection } from "./store.js";
 import type { DiscoveredSkill, SkillCollection, SkillHarnessId, SkillsEnv } from "./types.js";
 
 const GITHUB_SHORTHAND_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -39,26 +39,30 @@ export function normalizeGitRepo(raw: string): string {
   return s;
 }
 
+function trimChar(s: string, ch: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && s[start] === ch) start++;
+  while (end > start && s[end - 1] === ch) end--;
+  return s.slice(start, end);
+}
+
 export function deriveCollectionId(repo: string, subpath?: string): string {
-  const base = repo
-    .replace(/\.git$/i, "")
-    .replace(/\/+$/, "")
-    .split(/[/:]/)
-    .pop()!;
+  let trimmed = repo.replace(/\.git$/i, "");
+  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
+  const base = trimmed.split(/[/:]/).pop()!;
   const raw = subpath ? `${base}-${path.basename(subpath)}` : base;
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
+  const slug = trimChar(raw.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), "-").slice(0, 64);
   return isValidSlug(slug) ? slug : "git-skills";
 }
 
-function findSkillDirs(root: string): { slug: string; dir: string }[] {
+function findSkillDirs(root: string, fallbackSlug: string): { slug: string; dir: string }[] {
   const found: { slug: string; dir: string }[] = [];
   if (existsSync(path.join(root, "SKILL.md")) || existsSync(path.join(root, "skill.md"))) {
-    const slug = path.basename(root).toLowerCase();
-    if (isValidSlug(slug) && readSkillDir(root, slug).meta) {
+    const scanned = readSkillDir(root, fallbackSlug);
+    if (scanned.meta) {
+      const fromName = scanned.meta.name.trim().toLowerCase();
+      const slug = isValidSlug(fromName) ? fromName : fallbackSlug;
       return [{ slug, dir: root }];
     }
   }
@@ -121,12 +125,13 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
       throw new Error(`subpath "${opts?.subpath}" not found in repository`);
     }
 
-    const dirs = findSkillDirs(searchRoot);
+    const collectionId = opts?.collectionId ?? deriveCollectionId(repo, opts?.subpath);
+    const dirs = findSkillDirs(searchRoot, collectionId);
     if (dirs.length === 0) {
       throw new Error(`no valid SKILL.md folders found in ${repo}`);
     }
 
-    const collectionId = opts?.collectionId ?? deriveCollectionId(repo, opts?.subpath);
+    const prevState = readSkillsState(opts);
     const existing = listCollections(opts).find((c) => c.id === collectionId);
     const collection = upsertCollection(
       {
@@ -155,12 +160,13 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
 
     const installed: DiscoveredSkill[] = [];
     for (const d of dirs) {
+      const sameCollection = prevState.skills[d.slug]?.collectionId === collection.id;
       installed.push(
         installSkillFromDir(d.dir, {
           ...opts,
           slug: d.slug,
           collectionId: collection.id,
-          overwrite: opts?.overwrite ?? true,
+          overwrite: opts?.overwrite ?? sameCollection,
         }),
       );
     }

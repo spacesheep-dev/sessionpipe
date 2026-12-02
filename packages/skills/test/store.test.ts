@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -242,7 +242,7 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     writeSkill(path.join(home, ".claude", "skills", "synced", "bucket1", "solo"), "solo", "Duplicate synced");
     expect(discoverSkills(env).filter((s) => s.slug === "solo")).toHaveLength(1);
 
-    // Adopt regular skill
+    // Adopt regular skill — preserves conflicting version in cursor instead of clobbering it!
     upsertCollection({ id: "adopted", name: "Adopted", source: { kind: "local" }, skills: [] }, env);
     const adoptedSolo = adoptSkill("solo", { ...env, fromHarness: "claude-code", collectionId: "adopted" });
     expect(adoptedSolo.source).toBe("managed");
@@ -250,11 +250,26 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     expect(readSymlinkTarget(path.join(home, ".claude", "skills", "solo"))).toBe(
       path.join(home, ".agents", "skills", "solo"),
     );
+    // Cursor's conflicting copy was NOT clobbered
+    expect(adoptedSolo.links.find((l) => l.harness === "cursor")?.status).toBe("conflict");
 
-    // Adopt symlinked skill preserves original repo symlink!
+    // Re-adopting an already-adopted managed skill is idempotent and does NOT delete canonical files!
+    const reAdopted = adoptSkill("solo", { ...env, fromHarness: "claude-code" });
+    expect(reAdopted.source).toBe("managed");
+    expect(existsSync(path.join(home, ".agents", "skills", "solo", "SKILL.md"))).toBe(true);
+
+    // Adopting a different harness copy over an existing canonical skill refuses without force, succeeds with force
+    expect(() => adoptSkill("solo", { ...env, fromHarness: "cursor" })).toThrow("already exists");
+    const forcedAdopt = adoptSkill("solo", { ...env, fromHarness: "cursor", force: true });
+    expect(forcedAdopt.description).toBe("Solo v2 different");
+
+    // Adopt symlinked skill preserves original repo symlink — and re-adopting it stays a symlink to repoSkill!
     const adoptedLink = adoptSkill("call-prep", env);
     expect(adoptedLink.source).toBe("symlink");
     expect(adoptedLink.linkedTarget).toBe(repoSkill);
+    const reAdoptedLink = adoptSkill("call-prep", env);
+    expect(reAdoptedLink.source).toBe("symlink");
+    expect(reAdoptedLink.linkedTarget).toBe(repoSkill);
 
     // Adopt error cases
     expect(() => adoptSkill("BadSlug", env)).toThrow("invalid skill slug");
@@ -289,6 +304,15 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     // on POSIX Node ignores the type param of symlinkSync!
     const installed = installSkillFromDir(src, { ...env, platform: "win32", linkOnly: true, harnesses: [] });
     expect(installed.source).toBe("symlink");
+    // Overwriting an existing linkOnly canonical entry removes the prior link cleanly
+    const reinstalled = installSkillFromDir(src, {
+      ...env,
+      platform: "win32",
+      linkOnly: true,
+      overwrite: true,
+      harnesses: [],
+    });
+    expect(reinstalled.source).toBe("symlink");
 
     const dirLinkType = process.platform === "win32" ? "junction" : "dir";
     mkdirSync(path.join(home, ".claude", "skills"), { recursive: true });
@@ -306,5 +330,29 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     const { bytes } = packSkillDir(src, "win-link");
     const canonOnly = installSkillBundle("win-link", bytes, fresh.env);
     expect(canonOnly.harnesses).toEqual([]);
+
+    // Executable script permissions preserved and escaping symlinks refused on install & adopt
+    const execSrc = writeSkill(path.join(home, "src", "exec-skill"), "exec-skill", "Exec", true);
+    chmodSync(path.join(execSrc, "scripts", "run.sh"), 0o755);
+    const execInstalled = installSkillFromDir(execSrc, { ...env, harnesses: [] });
+    expect(execInstalled.hasScripts).toBe(true);
+
+    if (process.platform !== "win32") {
+      const outside = path.join(home, "secret.txt");
+      writeFileSync(outside, "top-secret");
+      const evil = writeSkill(path.join(home, "src", "evil-skill"), "evil-skill", "Evil");
+      symlinkSync(outside, path.join(evil, "leak.txt"));
+      expect(() => installSkillFromDir(evil, { ...env, harnesses: [] })).toThrow("symlink escapes skill directory");
+
+      const evilClaude = writeSkill(path.join(home, ".claude", "skills", "evil-adopt"), "evil-adopt", "Evil");
+      symlinkSync(outside, path.join(evilClaude, "leak.txt"));
+      expect(() => adoptSkill("evil-adopt", { ...env, harnesses: [] })).toThrow("cannot adopt skill");
+    }
+
+    // Adopting into harnesses that exclude foundHarness still covers otherTargets-only path
+    const onlyOther = writeSkill(path.join(home, ".claude", "skills", "only-other"), "only-other", "Other");
+    expect(existsSync(onlyOther)).toBe(true);
+    const adoptedOther = adoptSkill("only-other", { ...env, fromHarness: "claude-code", harnesses: ["cursor"] });
+    expect(adoptedOther.harnesses).toEqual(["cursor"]);
   });
 });

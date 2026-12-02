@@ -193,7 +193,7 @@ export function skillsMain(
         ...(subpath ? { subpath } : {}),
         ...(collectionId ? { collectionId } : {}),
         ...(harnesses ? { harnesses } : {}),
-        overwrite: true,
+        ...(flags.has("--overwrite") ? { overwrite: true } : {}),
       });
       if (json) out(JSON.stringify(res, null, 2));
       else
@@ -311,6 +311,7 @@ export function skillsMain(
             collectionId: c.id,
             collectionName: c.name,
             ...(c.defaultHarnesses ? { harnesses: c.defaultHarnesses } : {}),
+            ...(flags.has("--overwrite") ? { overwrite: true } : {}),
           });
         });
         if (json) out(JSON.stringify({ synced: results }, null, 2));
