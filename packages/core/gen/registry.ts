@@ -111,16 +111,16 @@ export const HARNESS_INFO: readonly HarnessMeta[] = [
   },
   {
     "name": "cursor",
-    "label": "Cursor",
+    "label": "Grok Build Agents Window (formerly Cursor)",
     "config": "~/.cursor/hooks.json",
-    "hook_kind": "planned",
-    "description": "Cursor."
+    "hook_kind": "hooks",
+    "description": "Grok Build Agents Window (formerly Cursor)."
   },
   {
     "name": "copilot-cli",
     "label": "Copilot CLI",
-    "config": "~/.copilot/hooks.json",
-    "hook_kind": "planned",
+    "config": "~/.copilot/hooks/sessionpipe.json",
+    "hook_kind": "hooks",
     "description": "Copilot CLI."
   },
   {
@@ -140,8 +140,8 @@ export const HARNESS_INFO: readonly HarnessMeta[] = [
   {
     "name": "opencode",
     "label": "OpenCode",
-    "config": "~/.config/opencode/plugins",
-    "hook_kind": "planned",
+    "config": "~/.config/opencode/plugins/sessionpipe.js",
+    "hook_kind": "plugin + sqlite",
     "description": "OpenCode."
   },
   {

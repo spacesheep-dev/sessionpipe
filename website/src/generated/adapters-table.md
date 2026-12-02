@@ -7,10 +7,10 @@
 | `gemini-cli` | Gemini CLI | hooks + json | `~/.gemini/settings.json` | Gemini CLI. |
 | `antigravity` | Antigravity | hooks + sqlite | `~/.gemini/antigravity/hooks.json` | Antigravity. |
 | `devin` | Devin CLI | hooks + sqlite | `~/.config/devin/hooks.json` | Devin CLI. |
-| `cursor` | Cursor | planned | `~/.cursor/hooks.json` | Cursor. |
-| `copilot-cli` | Copilot CLI | planned | `~/.copilot/hooks.json` | Copilot CLI. |
+| `cursor` | Grok Build Agents Window (formerly Cursor) | hooks | `~/.cursor/hooks.json` | Grok Build Agents Window (formerly Cursor). |
+| `copilot-cli` | Copilot CLI | hooks | `~/.copilot/hooks/sessionpipe.json` | Copilot CLI. |
 | `droid` | Droid | planned | `~/.factory/settings.json` | Droid. |
 | `kiro` | Kiro | planned | `~/.kiro/hooks.json` | Kiro. |
-| `opencode` | OpenCode | planned | `~/.config/opencode/plugins` | OpenCode. |
+| `opencode` | OpenCode | plugin + sqlite | `~/.config/opencode/plugins/sessionpipe.js` | OpenCode. |
 | `grok-build` | Grok Build | hooks + jsonl | `~/.grok/settings.json` | Grok Build. |
 | `autopilot` | Autopilot | hooks | `~/.autopilot/hooks.json` | Autopilot (Directionally Local). |
