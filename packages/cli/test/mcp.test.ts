@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // RFC 0001 Steps 3 & 5: proto-generated doors table, shared handlers, and the native
 // stdio MCP server (`sessionpipe mcp`).
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { configFile, makeEvent, Outbox, writeConfig } from "@sessionpipe/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
+import { ControlDaemon } from "../src/control/daemon.js";
 import { writeControl } from "../src/control/store.js";
 import {
   assertMcpHandlersComplete,
@@ -16,6 +17,8 @@ import {
   exitCodeFor,
   HANDLERS,
   invokeDoor,
+  readTailEvents,
+  redactUrl,
 } from "../src/doors/handlers.js";
 import { doorById, doorFor, helpFor, mcpDoors, usageTable } from "../src/doors/table.js";
 import { handleMcpMessage, listMcpTools, MCP_PROTOCOL_VERSION, mcpMain, serveMcp } from "../src/mcp.js";
@@ -38,7 +41,9 @@ function makeCtx(over: Partial<DoorContext> = {}): DoorContext {
     stateDir: path.join(dir, "state"),
     cwd: dir,
     env,
-    runCliJson: async (argv) => ({ code: 0, stdout: JSON.stringify({ argv }), stderr: "" }),
+    statusReport: async () => ({ version: "0.19.1", ok: true }),
+    doctorReport: async () => ({ version: "0.19.1", warnings: [] }),
+    poolReport: async () => ({ on: false, accounts: [] }),
     socketAsk: async () => null,
     socketAskMany: async () => null,
     ...over,
@@ -96,65 +101,84 @@ describe("doors table (proto → shared/doors.json → CLI & MCP)", () => {
     expect(exitCodeFor("refused")).toBe(1);
     expect(exitCodeFor("not_found")).toBe(1);
   });
+
+  it("redacts embedded URL credentials and sensitive query tokens", () => {
+    expect(redactUrl("https://alice:s3cr3t@rx.example/events?token=abc&keep=1")).toBe(
+      "https://rx.example/events?token=REDACTED&keep=1",
+    );
+    expect(redactUrl("https://rx.example/events")).toBe("https://rx.example/events");
+    expect(redactUrl("stdout")).toBe("stdout");
+    expect(redactUrl("file:/tmp/out.jsonl")).toBe("file:/tmp/out.jsonl");
+    expect(redactUrl("https://[invalid")).toBe("https://[invalid");
+  });
 });
 
 describe("shared door handlers", () => {
-  it("ClientService.Version, Status, Doctor, and error handling", async () => {
+  it("ClientService.Version, Status, Doctor, and input validation", async () => {
     const ctx = makeCtx();
     expect(await invokeDoor("ClientService.Version", {}, ctx)).toEqual({ version: "0.19.1" });
-    expect(await invokeDoor("ClientService.Status", {}, ctx)).toEqual({ report: { argv: ["status", "--json"] } });
-    expect(await invokeDoor("ClientService.Doctor", {}, ctx)).toEqual({ report: { argv: ["doctor", "--json"] } });
-
-    const badExit = makeCtx({ runCliJson: async () => ({ code: 1, stdout: "", stderr: "boom\n" }) });
-    await expect(invokeDoor("ClientService.Status", {}, badExit)).rejects.toMatchObject({
-      code: "unavailable",
-      message: "boom",
-    });
-
-    const emptyErr = makeCtx({ runCliJson: async () => ({ code: 2, stdout: "", stderr: "" }) });
-    await expect(invokeDoor("ClientService.Doctor", {}, emptyErr)).rejects.toMatchObject({
-      code: "unavailable",
-      message: "doctor failed with exit 2",
-    });
-
-    const badJson = makeCtx({ runCliJson: async () => ({ code: 0, stdout: "not-json", stderr: "" }) });
-    await expect(invokeDoor("ClientService.Status", {}, badJson)).rejects.toMatchObject({
-      code: "internal",
-      message: "status returned non-JSON output",
-    });
+    expect(await invokeDoor("ClientService.Status", {}, ctx)).toEqual({ report: { version: "0.19.1", ok: true } });
+    expect(await invokeDoor("ClientService.Doctor", {}, ctx)).toEqual({ report: { version: "0.19.1", warnings: [] } });
 
     await expect(invokeDoor("NoSuch.Door", {}, ctx)).rejects.toMatchObject({ code: "not_found" });
     await expect(invokeDoor("ClientService.Tail", { tier: 99 }, ctx)).rejects.toMatchObject({
       code: "invalid_argument",
     });
+    // CLI-only flags and unknown extra properties are rejected by strict MCP input schema
+    await expect(invokeDoor("ClientService.Status", { json: true }, ctx)).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+    await expect(invokeDoor("ClientService.Tail", { all: true }, ctx)).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
   });
 
-  it("ClientService.Tail reads, filters by harness/session/tier, and bounds results", async () => {
+  it("ClientService.Tail defaults to tier 1, refuses tier > 1, redacts PII, and reads from tail", async () => {
     const ctx = makeCtx();
     const ob = new Outbox(ctx.stateDir);
     const e1 = makeEvent(
-      { type: "session.start", harnessEvent: "SessionStart", data: { cwd: "/work" } },
-      { harness: { name: "claude-code" }, session: { id: "sess-1", seq: 1 }, now: 1700000001000 },
+      { type: "session.started", harnessEvent: "SessionStart", data: { source: "startup" } },
+      {
+        harness: { name: "claude-code" },
+        session: { id: "sess-1", seq: 1, title: "review for alice@example.com" },
+        now: 1700000001000,
+      },
     );
     const e2 = makeEvent(
-      { type: "turn.start", harnessEvent: "UserPromptSubmit", data: { prompt: "hello secret" } },
+      { type: "turn.started", harnessEvent: "UserPromptSubmit", data: { prompt: "contact alice@example.com" } },
       { harness: { name: "claude-code" }, session: { id: "sess-1", seq: 2 }, now: 1700000002000 },
     );
     const e2b = makeEvent(
-      { type: "tool.started", harnessEvent: "PreToolUse", data: { tool: "Bash" } },
+      {
+        type: "tool.started",
+        harnessEvent: "PreToolUse",
+        data: { tool: "Bash", input: "secret cmd" },
+      },
       { harness: { name: "claude-code" }, session: { id: "sess-1", seq: 3 }, now: 1700000002500 },
     );
     const e3 = makeEvent(
-      { type: "session.start", harnessEvent: "SessionStart", data: {} },
+      { type: "session.started", harnessEvent: "SessionStart", data: { source: "startup" } },
       { harness: { name: "codex" }, session: { id: "sess-2", seq: 1 }, now: 1700000003000 },
     );
     ob.append({ harness: "claude-code", session: "sess-1" }, [e1, e2, e2b]);
     ob.append({ harness: "codex", session: "sess-2" }, [e3]);
 
+    // Default tier is 1: tier 2/3 fields (prompt, tool input) are stripped and PII is redacted
     const all = await invokeDoor("ClientService.Tail", {}, ctx);
-    expect((all.events as unknown[]).length).toBe(4);
+    const events = all.events as { type: string; session: { title?: string }; data: Record<string, unknown> }[];
+    expect(events.length).toBe(4);
+    expect(events.find((e) => e.type === "session.started" && e.session.title)?.session.title).toBe(
+      "review for [email]",
+    );
+    expect(events.find((e) => e.type === "turn.started")?.data.prompt).toBeUndefined();
+    const toolEv = events.find((e) => e.type === "tool.started");
+    expect(toolEv?.data.input).toBeUndefined();
 
-    // At tier 0, `tool.started` (tier 1) is filtered out by filterEvent
+    // Tier > 1 is refused over MCP
+    await expect(invokeDoor("ClientService.Tail", { tier: 2 }, ctx)).rejects.toMatchObject({ code: "refused" });
+    await expect(invokeDoor("ClientService.Tail", { tier: 3 }, ctx)).rejects.toMatchObject({ code: "refused" });
+
+    // Tier 0 filters out tier-1 events (`tool.started`)
     const byHarness = await invokeDoor(
       "ClientService.Tail",
       { harness: "claude-code", session: "sess-1", tier: 0, limit: 1 },
@@ -164,16 +188,50 @@ describe("shared door handlers", () => {
 
     const none = await invokeDoor("ClientService.Tail", { session: "other" }, ctx);
     expect(none.events).toEqual([]);
+
+    // Empty, corrupt, and >256 KiB outbox files: reads from tail (newest events) and skips partial leading line
+    const bigCtx = makeCtx();
+    const bigOb = new Outbox(bigCtx.stateDir);
+    const bigRef = { harness: "claude-code", session: "big-sess" };
+    const filler = "x".repeat(4000);
+    const bulk = Array.from({ length: 80 }, (_, i) =>
+      makeEvent(
+        { type: "tool.started", harnessEvent: "PreToolUse", data: { tool: `T${i}`, input: filler } },
+        { harness: { name: "claude-code" }, session: { id: "big-sess", seq: i + 1 }, now: 1700000000000 + i * 1000 },
+      ),
+    );
+    bigOb.append(bigRef, bulk);
+    // Add an empty file, a file with corrupt lines, and a single >256 KiB line with no newline
+    const emptyRef = { harness: "claude-code", session: "empty-sess" };
+    bigOb.append(emptyRef, [e1]);
+    writeFileSync(bigOb.file(emptyRef), "");
+    const corruptRef = { harness: "claude-code", session: "corrupt-sess" };
+    bigOb.append(corruptRef, [e1]);
+    writeFileSync(bigOb.file(corruptRef), "\n{bad-json\nnull\n");
+    const singleLongRef = { harness: "claude-code", session: "long-line-sess" };
+    bigOb.append(singleLongRef, [e1]);
+    writeFileSync(bigOb.file(singleLongRef), "a".repeat(300 * 1024));
+
+    const tailLatest = await invokeDoor("ClientService.Tail", { session: "big-sess", limit: 3 }, bigCtx);
+    const latestTools = (tailLatest.events as { data: { tool: string } }[]).map((e) => e.data.tool);
+    expect(latestTools).toEqual(["T77", "T78", "T79"]);
+    expect((await invokeDoor("ClientService.Tail", { session: "empty-sess" }, bigCtx)).events).toEqual([]);
+    expect((await invokeDoor("ClientService.Tail", { session: "corrupt-sess" }, bigCtx)).events).toEqual([]);
+    expect((await invokeDoor("ClientService.Tail", { session: "long-line-sess" }, bigCtx)).events).toEqual([]);
+
+    // Missing file and non-regular directory entries are safely skipped by readTailEvents
+    expect(readTailEvents(path.join(bigCtx.stateDir, "does-not-exist.jsonl"), 1024)).toEqual([]);
+    expect(readTailEvents(bigCtx.stateDir, 1024)).toEqual([]);
   });
 
-  it("SinkService.List returns configured sinks without secrets", async () => {
+  it("SinkService.List returns configured sinks without secrets or URL credentials", async () => {
     const ctx = makeCtx();
     writeConfig(
       {
         sinks: [
           {
             name: "rx",
-            url: "https://rx.example/events",
+            url: "https://user:pass@rx.example/events?api_key=xyz",
             tier: 2,
             pii: true,
             token: "secret-tok",
@@ -193,7 +251,7 @@ describe("shared door handlers", () => {
       sinks: [
         {
           name: "rx",
-          url: "https://rx.example/events",
+          url: "https://rx.example/events?api_key=REDACTED",
           tier: 2,
           pii: true,
           token_in: "keychain",
@@ -208,7 +266,7 @@ describe("shared door handlers", () => {
   it("ControlService.Status, PoolService.Status, and AgentService.AskStatus handle running and offline daemon", async () => {
     const offline = makeCtx();
     expect(await invokeDoor("ControlService.Status", {}, offline)).toEqual({ running: false });
-    expect(await invokeDoor("PoolService.Status", {}, offline)).toEqual({ status: { argv: ["pool", "--json"] } });
+    expect(await invokeDoor("PoolService.Status", {}, offline)).toEqual({ status: { on: false, accounts: [] } });
     expect(await invokeDoor("AgentService.AskStatus", {}, offline)).toEqual({
       status: { enabled: false, daemon_running: false, agents: [], folders: [] },
     });
@@ -250,7 +308,6 @@ describe("shared door handlers", () => {
       },
     });
 
-    // Daemon without `ask` field falls back to `start` keys
     const legacy = makeCtx({
       socketAsk: async () => ({ op: "status", status: { start: { "claude-code": {} } } }),
     });
@@ -259,7 +316,7 @@ describe("shared door handlers", () => {
     });
   });
 
-  it("AgentService.Ask delegates to daemon socket and maps answers, refusals, failures, and offline", async () => {
+  it("AgentService.Ask sets `from`, resolves relative `cwd`, validates target/permission, and maps daemon replies", async () => {
     const seen: unknown[] = [];
     const ctx = makeCtx({
       socketAskMany: async (_sock, req, onReply) => {
@@ -268,36 +325,52 @@ describe("shared door handlers", () => {
         return { op: "answer", ask_id: "a1", session: "codex:1", text: "all green", ms: 42 };
       },
     });
-    ctx.env.SESSIONPIPE_ASK_CHAIN = "claude-code:parent, ";
+    ctx.env.CLAUDE_CODE_SESSION_ID = "parent-sess";
+    ctx.env.SESSIONPIPE_ASK_CHAIN = "claude-code:root, ";
     const res = await invokeDoor(
       "AgentService.Ask",
-      { target: "codex:1", task: "run tests", cwd: "/repo", permission: "read", model: "gpt-5" },
+      { target: "codex:1", task: "run tests", cwd: "sub/dir", permission: "read", model: "gpt-5" },
       ctx,
     );
     expect(res).toEqual({ ask_id: "a1", session: "codex:1", text: "all green", ms: 42 });
     expect(seen[0]).toMatchObject({
       op: "ask",
+      from: "claude-code:parent-sess",
       harness: "codex",
       session: "codex:1",
       text: "run tests",
-      cwd: "/repo",
-      chain: ["claude-code:parent"],
+      cwd: path.resolve(ctx.cwd, "sub/dir"),
+      chain: ["claude-code:root"],
       permission: "read",
       model: "gpt-5",
     });
 
-    // Harness-only target (no colon) and whitespace validation
+    // Harness-only target (no colon) and invalid targets / permissions
     const bare = await invokeDoor("AgentService.Ask", { target: "codex", task: "hello" }, ctx);
     expect(bare.ask_id).toBe("a1");
     await expect(invokeDoor("AgentService.Ask", { target: " ", task: "x" }, ctx)).rejects.toMatchObject({
       code: "invalid_argument",
     });
+    await expect(
+      invokeDoor("AgentService.Ask", { target: "bad:ref with space", task: "x" }, ctx),
+    ).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+    await expect(invokeDoor("AgentService.Ask", { target: "BAD!", task: "x" }, ctx)).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+    await expect(
+      invokeDoor("AgentService.Ask", { target: "codex", task: "x", permission: "auto" }, ctx),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(
+      invokeDoor("AgentService.Ask", { target: "codex", task: "x", quiet: true }, ctx),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
 
-    // Also exercise default real socketAsk / socketAskMany fallbacks against a nonexistent socket
+    // Real socket fallback against nonexistent socket
     const realSock = makeCtx({ socketAsk: undefined, socketAskMany: undefined });
     realSock.env.SESSIONPIPE_SOCKET = path.join(realSock.stateDir, "no-such.sock");
     expect(await invokeDoor("ControlService.Status", {}, realSock)).toEqual({ running: false });
-    expect(await invokeDoor("PoolService.Status", {}, realSock)).toEqual({ status: { argv: ["pool", "--json"] } });
+    expect(await invokeDoor("PoolService.Status", {}, realSock)).toEqual({ status: { on: false, accounts: [] } });
     expect(await invokeDoor("AgentService.AskStatus", {}, realSock)).toEqual({
       status: { enabled: false, daemon_running: false, agents: [], folders: [] },
     });
@@ -324,31 +397,136 @@ describe("shared door handlers", () => {
       message: "crashed",
     });
   });
+
+  it("AgentService.Ask integration against a real ControlDaemon enforces `from`, loop detection, and depth", async () => {
+    const ctx = makeCtx({ socketAsk: undefined, socketAskMany: undefined });
+    const sock = path.join(ctx.stateDir, "control.sock");
+    const selfId = "11111111-1111-4111-8111-111111111111";
+    const parentId = "22222222-2222-4222-8222-222222222222";
+    const claudeDir = path.join(ctx.cwd, ".claude");
+    const projDir = path.join(claudeDir, "projects", ctx.cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(projDir, { recursive: true });
+    writeFileSync(
+      path.join(projDir, `${selfId}.jsonl`),
+      `${JSON.stringify({ type: "user", cwd: ctx.cwd, message: { content: "hi" } })}\n`,
+    );
+    ctx.env.SESSIONPIPE_SOCKET = sock;
+    ctx.env.CLAUDE_CODE_SESSION_ID = selfId;
+    const daemon = new ControlDaemon(
+      { name: "m", mode: "safe", folders: [ctx.cwd], receivers: [], ask: true },
+      ctx.stateDir,
+      sock,
+      {
+        now: () => 1700000000000,
+        fetch: async () => new Response("{}", { status: 200 }),
+        log: () => {},
+        claudeDirs: () => [claudeDir],
+        claude: () => ({
+          bin: "claude",
+          caps: { hasMode: true, modes: ["default", "dontAsk"], promptsNone: false, fork: true },
+        }),
+        codex: () => "codex",
+        run: async () => ({ code: 0, stdout: "", stderr: "" }),
+      },
+    );
+    await daemon.start();
+    try {
+      // Self-ask triggers loop detection because `from` is stamped from CLAUDE_CODE_SESSION_ID
+      const loopReply = await handleMcpMessage(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "ask", arguments: { target: `claude-code:${selfId}`, task: "loop me" } },
+        }),
+        ctx,
+      );
+      const loopErr = JSON.parse((loopReply!.result as { content: [{ text: string }] }).content[0].text);
+      expect(loopErr).toMatchObject({ code: "refused" });
+      expect(loopErr.message).toMatch(/^loop:/);
+
+      // Depth-2 chain is refused by daemon depth cap
+      ctx.env.SESSIONPIPE_ASK_CHAIN = `claude-code:${parentId},codex:b2`;
+      const depthReply = await handleMcpMessage(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "ask", arguments: { target: "codex", task: "too deep" } },
+        }),
+        ctx,
+      );
+      const depthErr = JSON.parse((depthReply!.result as { content: [{ text: string }] }).content[0].text);
+      expect(depthErr).toMatchObject({ code: "refused" });
+      expect(depthErr.message).toMatch(/^depth:/);
+    } finally {
+      await daemon.stop();
+    }
+  });
 });
 
 describe("stdio MCP door (sessionpipe mcp)", () => {
-  it("lists proto-generated tools with schemas and annotations", () => {
+  it("lists proto-generated tools with strict inputSchema, outputSchema, and annotations", () => {
     const tools = listMcpTools();
     const askTool = tools.find((t) => t.name === "ask");
-    expect(askTool?.inputSchema).toMatchObject({ type: "object", required: ["target", "task"] });
+    expect(askTool?.inputSchema).toMatchObject({
+      type: "object",
+      required: ["target", "task"],
+      additionalProperties: false,
+    });
+    const askProps = askTool?.inputSchema.properties as Record<string, unknown>;
+    expect(askProps.json).toBeUndefined();
+    expect(askProps.quiet).toBeUndefined();
+    expect(askProps.permission).toMatchObject({ type: "string", enum: ["read", "safe"] });
+    expect(askTool?.outputSchema).toMatchObject({ type: "object", required: ["ask_id", "session", "text", "ms"] });
+
     const statusTool = tools.find((t) => t.name === "status");
     expect(statusTool?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true });
+    expect((statusTool!.inputSchema.properties as Record<string, unknown>).json).toBeUndefined();
   });
 
-  it("handles initialize, ping, notifications, tools/list, tools/call, and JSON-RPC errors", async () => {
+  it("handles initialize negotiation, notifications, ping, tools/list, tools/call, and JSON-RPC 2.0 errors", async () => {
     const ctx = makeCtx();
-    expect(await handleMcpMessage("{bad", ctx)).toMatchObject({ error: { code: -32700 } });
-    expect(await handleMcpMessage(JSON.stringify({ id: 1 }), ctx)).toMatchObject({ error: { code: -32600 } });
+    expect(await handleMcpMessage("{bad", ctx)).toMatchObject({ id: null, error: { code: -32700 } });
+    expect(await handleMcpMessage("[]", ctx)).toMatchObject({ id: null, error: { code: -32600 } });
+    expect(await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", id: {}, method: "ping" }), ctx)).toMatchObject({
+      id: null,
+      error: { code: -32600 },
+    });
+    // Missing jsonrpc:"2.0" or method preserves valid id on -32600
+    expect(await handleMcpMessage(JSON.stringify({ id: 1, method: "ping" }), ctx)).toMatchObject({
+      id: 1,
+      error: { code: -32600 },
+    });
+    expect(await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", id: "x" }), ctx)).toMatchObject({
+      id: "x",
+      error: { code: -32600 },
+    });
+
+    // Notifications (no `id`) MUST NEVER receive a response — even for ping / initialize / tools/*
     expect(
       await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), ctx),
     ).toBeNull();
-    expect(await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", method: "notifications/unknown" }), ctx)).toBeNull();
+    expect(await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", method: "ping" }), ctx)).toBeNull();
+    expect(await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", method: "initialize" }), ctx)).toBeNull();
+    expect(await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", method: "tools/list" }), ctx)).toBeNull();
 
-    const init = await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }), ctx);
-    expect(init?.result).toMatchObject({
+    // Protocol version negotiation
+    const initDefault = await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }), ctx);
+    expect(initDefault?.result).toMatchObject({
       protocolVersion: MCP_PROTOCOL_VERSION,
       serverInfo: { name: "sessionpipe", version: "0.19.1" },
     });
+    const init202503 = await handleMcpMessage(
+      JSON.stringify({ jsonrpc: "2.0", id: 11, method: "initialize", params: { protocolVersion: "2025-03-26" } }),
+      ctx,
+    );
+    expect(init202503?.result).toMatchObject({ protocolVersion: "2025-03-26" });
+    const initUnknown = await handleMcpMessage(
+      JSON.stringify({ jsonrpc: "2.0", id: 12, method: "initialize", params: { protocolVersion: "1999-01-01" } }),
+      ctx,
+    );
+    expect(initUnknown?.result).toMatchObject({ protocolVersion: MCP_PROTOCOL_VERSION });
 
     expect(await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", id: "p", method: "ping" }), ctx)).toEqual({
       jsonrpc: "2.0",
@@ -365,7 +543,7 @@ describe("stdio MCP door (sessionpipe mcp)", () => {
     );
     expect(called?.result).toMatchObject({ structuredContent: { version: "0.19.1" }, isError: false });
 
-    // Invalid params (missing params, non-object arguments) & unknown tool
+    // Invalid params & unknown tool
     expect(await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", id: 40, method: "tools/call" }), ctx)).toMatchObject(
       { error: { code: -32602 } },
     );
@@ -375,11 +553,6 @@ describe("stdio MCP door (sessionpipe mcp)", () => {
         ctx,
       ),
     ).toMatchObject({ error: { code: -32602 } });
-    expect(await handleMcpMessage(JSON.stringify({ jsonrpc: "2.0", method: "ping" }), ctx)).toEqual({
-      jsonrpc: "2.0",
-      id: null,
-      result: {},
-    });
     expect(
       await handleMcpMessage(
         JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "nope" } }),
@@ -387,26 +560,40 @@ describe("stdio MCP door (sessionpipe mcp)", () => {
       ),
     ).toMatchObject({ error: { code: -32602 } });
 
-    // CallError maps to isError: true
+    // CallError maps to isError: true without invalid structuredContent
     const errCall = await handleMcpMessage(
       JSON.stringify({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "ask", arguments: {} } }),
       ctx,
     );
-    expect(errCall?.result).toMatchObject({ isError: true, structuredContent: { code: "invalid_argument" } });
+    const errRes = errCall!.result as { isError: boolean; structuredContent?: unknown; content: [{ text: string }] };
+    expect(errRes.isError).toBe(true);
+    expect(errRes.structuredContent).toBeUndefined();
+    expect(JSON.parse(errRes.content[0].text)).toMatchObject({ code: "invalid_argument" });
 
-    // Unexpected non-CallError throws internal isError: true
+    // Unexpected Error and non-Error throw
     const boomCtx = makeCtx({
-      runCliJson: async () => {
+      statusReport: async () => {
         throw new Error("unexpected boom");
+      },
+      doctorReport: async () => {
+        throw "plain string boom";
       },
     });
     const boomCall = await handleMcpMessage(
       JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "status", arguments: {} } }),
       boomCtx,
     );
-    expect(boomCall?.result).toMatchObject({
-      isError: true,
-      structuredContent: { code: "internal", message: "unexpected boom" },
+    expect(JSON.parse((boomCall!.result as { content: [{ text: string }] }).content[0].text)).toEqual({
+      code: "internal",
+      message: "unexpected boom",
+    });
+    const strBoom = await handleMcpMessage(
+      JSON.stringify({ jsonrpc: "2.0", id: 70, method: "tools/call", params: { name: "doctor", arguments: {} } }),
+      boomCtx,
+    );
+    expect(JSON.parse((strBoom!.result as { content: [{ text: string }] }).content[0].text)).toEqual({
+      code: "internal",
+      message: "plain string boom",
     });
 
     // Unknown method with id
@@ -415,7 +602,83 @@ describe("stdio MCP door (sessionpipe mcp)", () => {
     );
   });
 
-  it("streams newline-delimited JSON-RPC via serveMcp, mcpMain, and CLI `sessionpipe mcp` + `sink list --json`", async () => {
+  it("streams bounded, concurrent JSON-RPC via serveMcp, mcpMain, and CLI `sessionpipe mcp`", async () => {
+    // 1. Concurrent dispatch: slow `status` does NOT block `ping`
+    let releaseSlow!: () => void;
+    const slowGate = new Promise<void>((r) => {
+      releaseSlow = r;
+    });
+    const order: (string | number)[] = [];
+    const concurrentCtx = makeCtx({
+      statusReport: async () => {
+        await slowGate;
+        return { ok: true };
+      },
+    });
+    const stream = new PassThrough();
+    const done = serveMcp(
+      stream,
+      (line) => {
+        const msg = JSON.parse(line);
+        order.push(msg.id);
+        if (msg.id === "fast-ping") releaseSlow();
+      },
+      concurrentCtx,
+    );
+    stream.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: "slow-status", method: "tools/call", params: { name: "status" } })}\n`,
+    );
+    stream.write(`${JSON.stringify({ jsonrpc: "2.0", id: "fast-ping", method: "ping" })}\n`);
+    stream.end();
+    await done;
+    expect(order).toEqual(["fast-ping", "slow-status"]);
+
+    // 2. Oversized lines (both newline-terminated and EOF-terminated) & chunked Buffer splitting
+    const oversizedOut: string[] = [];
+    const chunked = Readable.from([
+      Buffer.from("a".repeat(120)),
+      Buffer.from(`${"a".repeat(80)}\n`),
+      Buffer.from('{"jsonrpc":"2.0",'),
+      Buffer.from('"id":1,"method":"ping"}\n'),
+      Buffer.from("\n"),
+      Buffer.from("b".repeat(200)),
+    ]);
+    await serveMcp(chunked, (l) => oversizedOut.push(l), makeCtx(), 100);
+    expect(oversizedOut.map((l) => JSON.parse(l))).toEqual([
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: line exceeds 100 bytes" } },
+      { jsonrpc: "2.0", id: 1, result: {} },
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: line exceeds 100 bytes" } },
+    ]);
+
+    // 3. Concurrency cap backpressure (>16 simultaneously in-flight calls) + trailing line without newline
+    const manyOut: string[] = [];
+    const gates: (() => void)[] = [];
+    const capCtx = makeCtx({
+      statusReport: () =>
+        new Promise((resolve) => {
+          gates.push(() => resolve({ ok: true }));
+          if (gates.length >= 16) {
+            setImmediate(() => {
+              while (gates.length) gates.shift()!();
+            });
+          }
+        }),
+    });
+    const manyLines = Array.from({ length: 18 }, (_, i) =>
+      JSON.stringify({ jsonrpc: "2.0", id: i, method: "tools/call", params: { name: "status" } }),
+    ).join("\n");
+    const capRun = serveMcp(Readable.from([manyLines]), (l) => manyOut.push(l), capCtx);
+    const flushTimer = setInterval(() => {
+      while (gates.length) gates.shift()!();
+    }, 10);
+    try {
+      await capRun;
+    } finally {
+      clearInterval(flushTimer);
+    }
+    expect(manyOut).toHaveLength(18);
+
+    // 4. mcpMain smoke check
     const out: string[] = [];
     const input = Readable.from([
       "\n",
@@ -425,15 +688,20 @@ describe("stdio MCP door (sessionpipe mcp)", () => {
     await mcpMain("0.19.1", makeCtx().stateDir, {
       input,
       write: (l) => out.push(l),
-      runCliJson: async () => ({ code: 0, stdout: "{}", stderr: "" }),
+      statusReport: async () => ({}),
+      doctorReport: async () => ({}),
+      poolReport: async () => ({}),
     });
     expect(out).toHaveLength(1);
     expect(JSON.parse(out[0]!)).toMatchObject({ id: 1, result: { structuredContent: { version: "0.19.1" } } });
 
-    // End-to-end through `cli.ts main(["mcp"])` and nested `status --json` + `sink list --json`
+    // 5. End-to-end through `cli.ts main(["mcp"])` calling status, doctor, and pool without clobbering globals
+    const prevExit = process.exitCode;
     const cliLines: string[] = [];
     const cliInput = Readable.from([
       `${JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "status", arguments: {} } })}\n`,
+      `${JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "doctor", arguments: {} } })}\n`,
+      `${JSON.stringify({ jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "pool", arguments: {} } })}\n`,
     ]);
     await main(["mcp"], {
       out: (s = "") => cliLines.push(s),
@@ -441,22 +709,15 @@ describe("stdio MCP door (sessionpipe mcp)", () => {
       exit: () => {},
       stdin: cliInput,
     });
-    expect(cliLines).toHaveLength(1);
-    expect(JSON.parse(cliLines[0]!).result.isError).toBe(false);
+    expect(cliLines).toHaveLength(3);
+    for (const line of cliLines) expect(JSON.parse(line).result.isError).toBe(false);
+    expect(process.exitCode).toBe(prevExit);
 
     // `sessionpipe sink list --json`
     const sinkOut: string[] = [];
     await main(["sink", "list", "--json"], { out: (s = "") => sinkOut.push(s), err: () => {}, exit: () => {} });
     expect(JSON.parse(sinkOut.join("\n"))).toHaveProperty("sinks");
 
-    // Direct serveMcp check + CallError class name
     expect(new CallError("refused", "nope").name).toBe("CallError");
-    const sOut: string[] = [];
-    await serveMcp(
-      Readable.from([`${JSON.stringify({ jsonrpc: "2.0", id: 99, method: "ping" })}\n`]),
-      (l) => sOut.push(l),
-      makeCtx(),
-    );
-    expect(JSON.parse(sOut[0]!)).toEqual({ jsonrpc: "2.0", id: 99, result: {} });
   });
 });

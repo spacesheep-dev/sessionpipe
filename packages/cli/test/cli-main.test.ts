@@ -1634,7 +1634,7 @@ describe.skipIf(process.platform === "win32")("doctor", () => {
     expect(j).toMatchObject({
       version: VERSION,
       sinks: [
-        { name: "rx", token: "tok_…" },
+        { name: "rx", token: "inline" },
         { name: "kc", token: "in keychain" },
         { name: "out", token: null },
       ],

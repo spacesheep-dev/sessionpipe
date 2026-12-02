@@ -31,7 +31,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "machine",
@@ -39,7 +40,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "rename_machine",
@@ -47,7 +49,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "allow_downgrade",
@@ -55,7 +58,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "tier",
@@ -63,7 +67,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "mode",
@@ -71,7 +76,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "folder",
@@ -79,7 +85,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "status_line",
@@ -87,7 +94,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "no_service",
@@ -95,7 +103,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -204,7 +213,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "machine",
@@ -212,7 +222,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "rename_machine",
@@ -220,7 +231,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "allow_downgrade",
@@ -228,7 +240,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "backfill",
@@ -236,7 +249,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "sink",
@@ -244,7 +258,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "tier",
@@ -252,7 +267,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "status_line",
@@ -260,7 +276,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -366,7 +383,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "all",
@@ -374,7 +392,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "keep_state",
@@ -382,7 +401,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -444,7 +464,12 @@
         "name": "status",
         "read_only": true,
         "destructive": false,
-        "idempotent": true
+        "idempotent": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
       },
       "fields": [
         {
@@ -453,7 +478,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": true
         }
       ],
       "input_schema": {
@@ -505,7 +531,12 @@
         "name": "doctor",
         "read_only": true,
         "destructive": false,
-        "idempotent": true
+        "idempotent": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
       },
       "fields": [
         {
@@ -514,7 +545,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": true
         }
       ],
       "input_schema": {
@@ -568,7 +600,48 @@
         "name": "tail",
         "read_only": true,
         "destructive": false,
-        "idempotent": true
+        "idempotent": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "description": "Filter to events for one session id or prefix."
+            },
+            "tier": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "const": 0
+                },
+                {
+                  "type": "number",
+                  "const": 1
+                },
+                {
+                  "type": "number",
+                  "const": 2
+                },
+                {
+                  "type": "number",
+                  "const": 3
+                }
+              ],
+              "description": "Maximum privacy tier to show (0 to 3 on CLI; MCP is capped at tier 1 with PII redaction)."
+            },
+            "harness": {
+              "type": "string",
+              "description": "Filter to events from one harness name."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "description": "Maximum number of recent events to return in non-streaming calls (for example MCP)."
+            }
+          },
+          "additionalProperties": false
+        }
       },
       "fields": [
         {
@@ -577,15 +650,17 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "tier",
-          "description": "Maximum privacy tier to show (0 to 3).",
+          "description": "Maximum privacy tier to show (0 to 3 on CLI; MCP is capped at tier 1 with PII redaction).",
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "harness",
@@ -593,7 +668,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "all",
@@ -601,7 +677,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": true
         },
         {
           "name": "json",
@@ -609,7 +686,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": true
         },
         {
           "name": "limit",
@@ -617,7 +695,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -646,7 +725,7 @@
                 "const": 3
               }
             ],
-            "description": "Maximum privacy tier to show (0 to 3)."
+            "description": "Maximum privacy tier to show (0 to 3 on CLI; MCP is capped at tier 1 with PII redaction)."
           },
           "harness": {
             "type": "string",
@@ -716,7 +795,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "harnesses",
@@ -724,7 +804,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -788,7 +869,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "session",
@@ -796,7 +878,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -858,7 +941,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "from_start",
@@ -866,7 +950,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "tools",
@@ -874,7 +959,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -936,7 +1022,8 @@
           "required": false,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1064,7 +1151,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "yes",
@@ -1072,7 +1160,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1127,7 +1216,8 @@
           "required": false,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "days",
@@ -1135,7 +1225,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1192,7 +1283,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1282,7 +1374,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1374,7 +1467,12 @@
         "name": "version",
         "read_only": true,
         "destructive": false,
-        "idempotent": true
+        "idempotent": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
       },
       "fields": [],
       "input_schema": {
@@ -1420,7 +1518,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1514,7 +1613,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "tier",
@@ -1522,7 +1622,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "token",
@@ -1530,7 +1631,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": true
+          "secret": true,
+          "cli_only": false
         },
         {
           "name": "secret",
@@ -1538,7 +1640,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": true
+          "secret": true,
+          "cli_only": false
         },
         {
           "name": "pii",
@@ -1546,7 +1649,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "tools",
@@ -1554,7 +1658,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "name",
@@ -1562,7 +1667,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1654,7 +1760,12 @@
         "name": "sink_list",
         "read_only": true,
         "destructive": false,
-        "idempotent": true
+        "idempotent": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
       },
       "fields": [
         {
@@ -1663,7 +1774,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": true
         }
       ],
       "input_schema": {
@@ -1759,7 +1871,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1817,7 +1930,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1911,7 +2025,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -1970,7 +2085,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "folder",
@@ -1978,7 +2094,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "mode",
@@ -1986,7 +2103,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "tier",
@@ -1994,7 +2112,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "token",
@@ -2002,7 +2121,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": true
+          "secret": true,
+          "cli_only": false
         },
         {
           "name": "name",
@@ -2010,7 +2130,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "no_service",
@@ -2018,7 +2139,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2118,7 +2240,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2172,7 +2295,12 @@
         "name": "control_status",
         "read_only": true,
         "destructive": false,
-        "idempotent": true
+        "idempotent": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
       },
       "fields": [],
       "input_schema": {
@@ -2268,7 +2396,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2322,7 +2451,8 @@
           "required": false,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2408,7 +2538,12 @@
         "name": "pool",
         "read_only": true,
         "destructive": false,
-        "idempotent": true
+        "idempotent": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
       },
       "fields": [
         {
@@ -2417,7 +2552,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": true
         }
       ],
       "input_schema": {
@@ -2551,7 +2687,8 @@
           "required": false,
           "positional": false,
           "flag": "--import",
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "login",
@@ -2559,7 +2696,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "code",
@@ -2567,7 +2705,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": true
+          "secret": true,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2629,7 +2768,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2686,7 +2826,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2743,7 +2884,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2800,7 +2942,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2858,7 +3001,8 @@
           "required": false,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -2912,7 +3056,45 @@
         "name": "ask",
         "read_only": false,
         "destructive": false,
-        "idempotent": false
+        "idempotent": false,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Target harness name (`codex`, `claude-code`, ...) or existing session ref (`<harness>:<id>`)."
+            },
+            "task": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 20000,
+              "description": "Task prompt to send to the target agent (1 to 20,000 characters)."
+            },
+            "cwd": {
+              "type": "string",
+              "description": "Absolute working directory for the delegated task (defaults to caller's cwd)."
+            },
+            "permission": {
+              "type": "string",
+              "enum": [
+                "read",
+                "safe"
+              ],
+              "description": "Permission ceiling narrower than the machine's mode (`read` or `safe`)."
+            },
+            "model": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "Optional model identifier to pass to the target harness."
+            }
+          },
+          "required": [
+            "target",
+            "task"
+          ],
+          "additionalProperties": false
+        }
       },
       "fields": [
         {
@@ -2921,7 +3103,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "task",
@@ -2929,7 +3112,8 @@
           "required": true,
           "positional": true,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "cwd",
@@ -2937,7 +3121,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "permission",
@@ -2945,7 +3130,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "model",
@@ -2953,7 +3139,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "json",
@@ -2961,7 +3148,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": true
         },
         {
           "name": "quiet",
@@ -2969,7 +3157,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": true
         }
       ],
       "input_schema": {
@@ -2992,10 +3181,15 @@
           },
           "permission": {
             "type": "string",
+            "enum": [
+              "read",
+              "safe"
+            ],
             "description": "Permission ceiling narrower than the machine's mode (`read` or `safe`)."
           },
           "model": {
             "type": "string",
+            "maxLength": 128,
             "description": "Optional model identifier to pass to the target harness."
           },
           "json": {
@@ -3067,7 +3261,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "yes",
@@ -3075,7 +3270,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -3164,7 +3360,12 @@
         "name": "ask_status",
         "read_only": true,
         "destructive": false,
-        "idempotent": true
+        "idempotent": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
       },
       "fields": [],
       "input_schema": {
@@ -3214,7 +3415,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -3271,7 +3473,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {
@@ -3322,7 +3525,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         },
         {
           "name": "name",
@@ -3330,7 +3534,8 @@
           "required": false,
           "positional": false,
           "flag": null,
-          "secret": false
+          "secret": false,
+          "cli_only": false
         }
       ],
       "input_schema": {

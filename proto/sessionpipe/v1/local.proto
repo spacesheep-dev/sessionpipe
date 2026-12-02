@@ -238,15 +238,30 @@ message LocalAskRequest {
   // Existing `<harness>:<id>` to continue instead of starting a fresh session.
   string session = 4;
   // Task prompt text (1 to 20,000 characters).
-  string text = 5 [(google.api.field_behavior) = REQUIRED];
+  string text = 5 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 20000
+    }
+  ];
   // Absolute working directory for the delegated task.
-  string cwd = 6 [(google.api.field_behavior) = REQUIRED];
+  string cwd = 6 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 1024
+    }
+  ];
   // Ancestor session chain, outermost first (from `SESSIONPIPE_ASK_CHAIN`).
-  repeated string chain = 7 [(google.api.field_behavior) = REQUIRED];
+  repeated string chain = 7 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).repeated.max_items = 8
+  ];
   // Optional permission ceiling narrower than the machine's mode.
   LocalAskPermission permission = 8;
   // Optional model identifier to pass to the target harness.
-  string model = 9;
+  string model = 9 [(buf.validate.field).string.max_len = 128];
   // Caller process id, if reported.
   int32 pid = 10;
 }

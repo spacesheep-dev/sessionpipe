@@ -77,6 +77,7 @@ const EXTENSIONS = {
   secret: "sessionpipe.v1.secret",
   positional: "sessionpipe.v1.positional",
   flag: "sessionpipe.v1.flag",
+  cliOnly: "sessionpipe.v1.cli_only",
   open: "sessionpipe.v1.open",
   strict: "sessionpipe.v1.strict",
   either: "sessionpipe.v1.either",
@@ -178,6 +179,9 @@ export class Descriptors {
   }
   flag(f: DescField): string | undefined {
     return this.get<string>(f.proto.options, "flag");
+  }
+  cliOnly(f: DescField): boolean {
+    return this.get<boolean>(f.proto.options, "cliOnly") ?? false;
   }
   open(m: DescMessage): boolean {
     return this.get<boolean>(m.proto.options, "open") ?? false;

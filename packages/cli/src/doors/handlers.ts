@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared door handlers (RFC 0001 §4): one handler per `Service.Method`, never told which
 // door (CLI, MCP, socket) called it. Returns typed JSON payloads or throws `CallError`.
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import path from "node:path";
 import {
   ASK_CHAIN_ENV,
   configFile,
@@ -12,10 +14,19 @@ import {
   type SinkConfig,
   type Tier,
 } from "@sessionpipe/core";
+import { parseSessionRef } from "@sessionpipe/core/control";
 import { problems } from "@sessionpipe/core/schema";
 import { type AskRequest, ask, askMany, socketPath } from "../control/local.js";
 import { askOn, readControl } from "../control/store.js";
+import { waitSession } from "../control/wait.js";
 import { doorById, mcpDoors } from "./table.js";
+
+const HARNESS_RE = /^[a-z][a-z0-9-]{0,39}$/;
+/** Maximum bytes read from the tail of each outbox file on a bounded `tail` call. */
+const TAIL_MAX_BYTES = 256 * 1024;
+/** Maximum newest session files scanned on a bounded `tail` call. */
+const TAIL_MAX_SESSIONS = 25;
+const SENSITIVE_QUERY_RE = /^(?:token|access_token|api_?key|key|secret|password|auth)$/i;
 
 /** Structured refusal thrown by a door handler and mapped per door. */
 export class CallError extends Error {
@@ -35,46 +46,48 @@ export function exitCodeFor(code: ErrorCode): number {
   return 1;
 }
 
-export interface CliCapture {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
 export interface DoorContext {
   version: string;
   stateDir: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
-  runCliJson: (argv: string[]) => Promise<CliCapture>;
+  statusReport: () => Promise<Record<string, unknown>>;
+  doctorReport: () => Promise<Record<string, unknown>>;
+  poolReport: () => Promise<Record<string, unknown>>;
   socketAsk?: typeof ask | undefined;
   socketAskMany?: typeof askMany | undefined;
 }
 
 export type DoorHandler = (args: Record<string, unknown>, ctx: DoorContext) => Promise<Record<string, unknown>>;
 
-/** Parse JSON returned by an internal `--json` CLI capture, throwing CallError on failure. */
-async function cliJson(ctx: DoorContext, argv: string[], label: string): Promise<Record<string, unknown>> {
-  const res = await ctx.runCliJson(argv);
-  if (res.code !== 0) throw new CallError("unavailable", res.stderr.trim() || `${label} failed with exit ${res.code}`);
+/** Strip embedded URL credentials and sensitive query parameters before displaying or returning URLs. */
+export function redactUrl(raw: string): string {
+  if (!/^https?:\/\//i.test(raw)) return raw;
   try {
-    return JSON.parse(res.stdout) as Record<string, unknown>;
+    const u = new URL(raw);
+    let changed = false;
+    if (u.username || u.password) {
+      u.username = "";
+      u.password = "";
+      changed = true;
+    }
+    for (const k of [...u.searchParams.keys()]) {
+      if (SENSITIVE_QUERY_RE.test(k)) {
+        u.searchParams.set(k, "REDACTED");
+        changed = true;
+      }
+    }
+    return changed ? u.toString() : raw;
   } catch {
-    throw new CallError("internal", `${label} returned non-JSON output`);
+    return raw;
   }
 }
 
-function parseAskTarget(target: string): { harness: string; session?: string } {
-  const idx = target.indexOf(":");
-  if (idx > 0 && idx < target.length - 1) return { harness: target.slice(0, idx), session: target };
-  return { harness: target };
-}
-
-/** Strip inline credentials from configured sinks for `--json` and MCP output. */
+/** Strip inline credentials and URL secrets from configured sinks for `--json` and MCP output. */
 export function sanitizeSinks(sinks: readonly SinkConfig[]) {
   return sinks.map((s) => ({
     name: s.name,
-    url: s.url,
+    url: redactUrl(s.url),
     tier: s.tier,
     ...(s.pii ? { pii: true } : {}),
     ...(s.token_in ? { token_in: s.token_in } : {}),
@@ -83,31 +96,77 @@ export function sanitizeSinks(sinks: readonly SinkConfig[]) {
   }));
 }
 
+/** Read events from the tail of one outbox JSONL file within a strict byte cap. */
+export function readTailEvents(file: string, maxBytes: number): Event[] {
+  let fd: number;
+  try {
+    fd = openSync(file, "r");
+  } catch {
+    return [];
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size <= 0) return [];
+    const size = st.size;
+    const start = Math.max(0, size - maxBytes);
+    const buf = Buffer.alloc(size - start);
+    const got = readSync(fd, buf, 0, buf.length, start);
+    let text = buf.subarray(0, got).toString("utf8");
+    if (start > 0) {
+      const nl = text.indexOf("\n");
+      if (nl < 0) return [];
+      text = text.slice(nl + 1);
+    }
+    const events: Event[] = [];
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as Event;
+        if (parsed && typeof parsed === "object" && typeof parsed.time === "string") events.push(parsed);
+      } catch {}
+    }
+    return events;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Registered handlers keyed by proto `Service.Method`. */
 export const HANDLERS: Readonly<Record<string, DoorHandler>> = {
   "ClientService.Version": async (_args, ctx) => ({ version: ctx.version }),
 
   "ClientService.Status": async (_args, ctx) => ({
-    report: await cliJson(ctx, ["status", "--json"], "status"),
+    report: await ctx.statusReport(),
   }),
 
   "ClientService.Doctor": async (_args, ctx) => ({
-    report: await cliJson(ctx, ["doctor", "--json"], "doctor"),
+    report: await ctx.doctorReport(),
   }),
 
   "ClientService.Tail": async (args, ctx) => {
     const ob = new Outbox(ctx.stateDir);
-    const tier = (typeof args.tier === "number" ? args.tier : 2) as Tier;
+    const tier = (typeof args.tier === "number" ? args.tier : 1) as Tier;
+    if (tier > 1) {
+      throw new CallError(
+        "refused",
+        "MCP tail is capped at tier 1 (metadata and tool names); run `sessionpipe tail --tier 2` at the terminal for prompts or tool output",
+      );
+    }
     const harness = typeof args.harness === "string" && args.harness ? args.harness : undefined;
     const session = typeof args.session === "string" && args.session ? args.session : undefined;
     const limit = typeof args.limit === "number" ? args.limit : 50;
+    const refs = ob
+      .sessions()
+      .filter((ref) => {
+        if (harness && ref.harness !== harness) return false;
+        if (session && ref.session !== session && !ref.session.startsWith(session)) return false;
+        return true;
+      })
+      .slice(0, TAIL_MAX_SESSIONS);
     const matched: Event[] = [];
-    for (const ref of ob.sessions()) {
-      if (harness && ref.harness !== harness) continue;
-      if (session && ref.session !== session && !ref.session.startsWith(session)) continue;
-      const { events } = ob.read(ref, 0, 500);
-      for (const ev of events) {
-        const filtered = filterEvent(ev, tier, false);
+    for (const ref of refs) {
+      for (const ev of readTailEvents(ob.file(ref), TAIL_MAX_BYTES)) {
+        const filtered = filterEvent(ev, tier, true);
         if (filtered) matched.push(filtered);
       }
     }
@@ -130,7 +189,7 @@ export const HANDLERS: Readonly<Record<string, DoorHandler>> = {
     const sock = socketPath(ctx.stateDir, ctx.env);
     const rep = await (ctx.socketAsk ?? ask)(sock, { op: "pool", action: "status" }, 3000);
     if (rep?.op === "pool" && rep.status !== undefined) return { status: rep.status };
-    return { status: await cliJson(ctx, ["pool", "--json"], "pool") };
+    return { status: await ctx.poolReport() };
   },
 
   "AgentService.AskStatus": async (_args, ctx) => {
@@ -163,17 +222,29 @@ export const HANDLERS: Readonly<Record<string, DoorHandler>> = {
     const target = (args.target as string).trim();
     const task = (args.task as string).trim();
     if (!target || !task) throw new CallError("invalid_argument", "target and task are required");
-    const parsed = parseAskTarget(target);
+    let harness = target;
+    let session: string | undefined;
+    if (target.includes(":")) {
+      const ref = parseSessionRef(target);
+      if (!ref) throw new CallError("invalid_argument", `${target} is not a valid <harness>:<id> session reference`);
+      harness = ref.harness;
+      session = target;
+    } else if (!HARNESS_RE.test(target)) {
+      throw new CallError("invalid_argument", `${target} is not a valid agent harness name`);
+    }
     const rawChain = (ctx.env[ASK_CHAIN_ENV] ?? "")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    const from = waitSession(undefined, ctx.env) ?? undefined;
+    const cwd = path.resolve(ctx.cwd, typeof args.cwd === "string" && args.cwd ? args.cwd : ".");
     const req: AskRequest = {
       op: "ask",
-      harness: parsed.harness,
-      ...(parsed.session ? { session: parsed.session } : {}),
+      harness,
+      ...(from ? { from } : {}),
+      ...(session ? { session } : {}),
       text: task,
-      cwd: typeof args.cwd === "string" && args.cwd ? args.cwd : ctx.cwd,
+      cwd,
       chain: rawChain,
       ...(args.permission === "read" || args.permission === "safe" ? { permission: args.permission } : {}),
       ...(typeof args.model === "string" && args.model ? { model: args.model } : {}),
@@ -212,7 +283,8 @@ export async function invokeDoor(
   const door = doorById(id);
   const handler = HANDLERS[id];
   if (!door || !handler) throw new CallError("not_found", `unknown door: ${id}`);
-  const issues = problems(door.input_schema, args);
+  const schema = door.mcp ? door.mcp.input_schema : /* v8 ignore next */ door.input_schema;
+  const issues = problems(schema, args);
   if (issues.length) throw new CallError("invalid_argument", issues.join("; "));
   return handler(args, ctx);
 }

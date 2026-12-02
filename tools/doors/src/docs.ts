@@ -9,7 +9,13 @@ import { type Descriptors, eventTypes, fileComments, firstSentence, harnessInfos
 const GENERATED_BANNER =
   "<!-- GENERATED from proto/sessionpipe/v1/*.proto by tools/doors; do not edit. Run `npm run schemas`. -->";
 
-const cell = (s: string): string => s.replace(/\|/g, "\\|").replace(/\n+/g, " ").trim();
+const escapeHtmlOutsideCode = (s: string): string =>
+  s
+    .split(/(`[^`]*`)/g)
+    .map((part, i) => (i % 2 === 1 ? part : part.replace(/</g, "&lt;").replace(/>/g, "&gt;")))
+    .join("");
+
+const cell = (s: string): string => escapeHtmlOutsideCode(s).replace(/\|/g, "\\|").replace(/\n+/g, " ").trim();
 
 /** `website/src/generated/protocol-events.md`: event vocabulary table from events.proto. */
 export function protocolEventsDoc(d: Descriptors): string {

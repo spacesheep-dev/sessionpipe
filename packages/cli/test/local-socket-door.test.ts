@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Gate 9 (RFC 0001 §6) + Step 4: every 0.13–0.19 local daemon socket request and reply
 // line matches `proto/sessionpipe/v1/local.proto` and round-trips through the typed door.
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { ControlDaemon } from "../src/control/daemon.js";
 import type { LocalReply, LocalRequest } from "../src/control/local.js";
 import { checkLocalReply, decodeLocalRequest, encodeLocalReply } from "../src/control/socket-door.js";
+
+const tmp = mkdtempSync(path.join(os.tmpdir(), "sp-sock-door-"));
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 describe("local daemon socket door (proto/sessionpipe/v1/local.proto)", () => {
   const validRequests: LocalRequest[] = [
@@ -61,6 +69,11 @@ describe("local daemon socket door (proto/sessionpipe/v1/local.proto)", () => {
 
     const missingField = decodeLocalRequest(JSON.stringify({ op: "stop", session: "claude-code:abc" }));
     expect(missingField.ok).toBe(false);
+    if (!missingField.ok) expect(missingField.raw).toEqual({ op: "stop", session: "claude-code:abc" });
+
+    const nonObject = decodeLocalRequest("[]");
+    expect(nonObject.ok).toBe(false);
+    if (!nonObject.ok) expect(nonObject.raw).toBeUndefined();
   });
 
   const validReplies: LocalReply[] = [
@@ -102,5 +115,47 @@ describe("local daemon socket door (proto/sessionpipe/v1/local.proto)", () => {
       expect(checkLocalReply(JSON.parse(line))).toEqual([]);
     }
     expect(checkLocalReply({ op: "nope" }).length).toBeGreaterThan(0);
+  });
+
+  it("wires decodeLocalRequest into ControlDaemon.onConn for pool refusals and malformed rejection", async () => {
+    const dir = mkdtempSync(path.join(tmp, "d-"));
+    const sock = path.join(dir, "control.sock");
+    const daemon = new ControlDaemon({ name: "m", mode: "safe", folders: [], receivers: [] }, dir, sock, {
+      now: () => 1700000000000,
+      fetch: async () => new Response("{}", { status: 200 }),
+      log: () => {},
+      claudeDirs: () => [],
+      claude: () => null,
+      run: async () => ({ code: 0, stdout: "", stderr: "" }),
+    });
+    await daemon.start();
+    const rawLine = (payload: string): Promise<string> =>
+      new Promise((resolve) => {
+        let out = "";
+        const c = net.connect(sock, () => c.write(`${payload}\n`));
+        c.on("data", (d) => {
+          out += d.toString("utf8");
+        });
+        c.on("close", () => resolve(out));
+        c.on("error", () => resolve(out));
+      });
+    try {
+      // Malformed pool op receives structured bad_fields refusal
+      const poolResp = await rawLine(JSON.stringify({ op: "pool", action: "bogus" }));
+      expect(JSON.parse(poolResp)).toMatchObject({ op: "pool", outcome: "refused", code: "bad_fields" });
+
+      // Legacy mixed valid + wrong-typed optional fields on `event` are tolerated
+      const compatResp = await rawLine(
+        JSON.stringify({ op: "event", session: "claude-code:1", event: "Stop", cwd: "/tmp", at: 123, background: "0" }),
+      );
+      expect(JSON.parse(compatResp)).toEqual({ op: "ok" });
+
+      // Invalid JSON, unknown op, and malformed permission/event are closed without reply
+      expect(await rawLine("{bad")).toBe("");
+      expect(await rawLine(JSON.stringify({ op: "bogus" }))).toBe("");
+      expect(await rawLine(JSON.stringify({ op: "permission", session: "claude-code:1" }))).toBe("");
+    } finally {
+      await daemon.stop();
+    }
   });
 });

@@ -232,21 +232,37 @@ describe("doors and generated docs", () => {
 
     const d = compile(
       "enum HarnessName { HARNESS_NAME_UNSPECIFIED = 0; HARNESS_NAME_TINY = 1; }\n" +
+        "// Raw <tag> outside `<code_tag>`.\n" +
         "message Empty { option (sessionpipe.v1.tier) = 0; }\n" +
-        "message EventData { Empty empty = 1; }\n" +
-        "message PingRequest { string bare = 1; }\n" +
+        "message Bare { option (sessionpipe.v1.tier) = 0; }\n" +
+        "message EventData { Empty empty = 1; Bare bare = 2; }\n" +
+        "message PingRequest { string bare = 1; bool json = 2 [(google.api.field_behavior) = REQUIRED, (sessionpipe.v1.cli_only) = true]; }\n" +
         "message PingResponse {}\n" +
-        'service TinyService { rpc Ping(PingRequest) returns (PingResponse) { option (sessionpipe.v1.cli_name) = "ping"; option (sessionpipe.v1.cli_usage) = "ping"; } }',
+        'service TinyService { rpc Ping(PingRequest) returns (PingResponse) { option (sessionpipe.v1.doors) = DOOR_CLI; option (sessionpipe.v1.doors) = DOOR_MCP; option (sessionpipe.v1.cli_name) = "ping"; option (sessionpipe.v1.cli_usage) = "ping"; } }',
     );
     const doorEnum = d.registry.getEnum("sessionpipe.v1.Door")!;
     expect(() => enumWordByNumber(doorEnum, d, 0)).toThrow(/no wire word/);
     expect(() => enumWordByNumber(doorEnum, d, 99)).toThrow(/no wire word/);
 
     const table = buildDoors(d, ["test"]);
-    expect(table.doors[0]?.doors).toEqual(["cli"]);
-    expect(table.doors[0]?.input_schema).toMatchObject({ properties: { bare: { type: "string" } } });
-    expect(protocolEventsDoc(d)).toContain("| `empty` | 0 | _none_ |");
+    expect(table.doors[0]?.doors).toEqual(["cli", "mcp"]);
+    expect(table.doors[0]?.input_schema).toMatchObject({
+      properties: { bare: { type: "string" } },
+      required: ["json"],
+    });
+    expect(table.doors[0]?.mcp?.input_schema).toEqual({
+      type: "object",
+      properties: { bare: { type: "string" } },
+      additionalProperties: false,
+    });
+    expect(protocolEventsDoc(d)).toContain("| `empty` | 0 | _none_ | Raw &lt;tag&gt; outside `<code_tag>`. |");
     expect(adaptersTableDoc(d)).toContain("| `tiny` | tiny |  |  |  |");
+
+    const cliOnlyDefault = compile(
+      "message BRequest {}\nmessage BResponse {}\n" +
+        'service BareService { rpc B(BRequest) returns (BResponse) { option (sessionpipe.v1.cli_name) = "b"; option (sessionpipe.v1.cli_usage) = "b"; } }',
+    );
+    expect(buildDoors(cliOnlyDefault, ["test"]).doors[0]?.doors).toEqual(["cli"]);
 
     const missing = compile(
       "message ARequest {}\nmessage AResponse {}\nservice BadService { rpc A(ARequest) returns (AResponse); }",

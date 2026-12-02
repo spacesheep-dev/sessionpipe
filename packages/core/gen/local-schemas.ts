@@ -250,12 +250,17 @@ export const LOCAL_REQUEST_SCHEMA: JsonSchema = {
           "type": "string"
         },
         "text": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
         },
         "cwd": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
         },
         "chain": {
+          "maxItems": 8,
           "type": "array",
           "items": {
             "type": "string"
@@ -269,7 +274,8 @@ export const LOCAL_REQUEST_SCHEMA: JsonSchema = {
           ]
         },
         "model": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 128
         },
         "pid": {
           "type": "integer",

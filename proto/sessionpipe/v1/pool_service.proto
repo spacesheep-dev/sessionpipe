@@ -112,7 +112,7 @@ service PoolService {
 // Arguments for `sessionpipe pool`.
 message PoolServiceStatusRequest {
   // Output structured JSON instead of terminal prose.
-  bool json = 1;
+  bool json = 1 [(sessionpipe.v1.cli_only) = true];
 }
 
 // Result of `sessionpipe pool`.
