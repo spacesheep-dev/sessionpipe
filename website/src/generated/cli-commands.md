@@ -9,6 +9,7 @@
 | `sessionpipe uninstall` | Set up | cli |  | Remove sessionpipe hook entries from harness configurations, leaving other settings untouched. |
 | `sessionpipe status` | Check | cli, mcp | yes | Show a concise summary of installed harnesses, sinks, outbox, control daemon, and updates. |
 | `sessionpipe doctor` | Check | cli, mcp | yes | Run full machine diagnostics across hooks, sinks, secrets, control daemon, and installed copies. |
+| `sessionpipe top` | Check | cli | yes | Show a live local terminal dashboard of coding-agent sessions across every harness. |
 | `sessionpipe tail` | Check | cli, mcp | yes | Stream or inspect local events from the machine's outbox as they happen. |
 | `sessionpipe backfill` | Where events go | cli |  | Queue recent historical sessions from installed harnesses into the local outbox. |
 | `sessionpipe forget` | Where events go | cli |  | Delete one session from the local outbox and send a delete notice to every sink. |

@@ -559,5 +559,26 @@ describe("renderTop", () => {
     const narrowTicker = renderTop(tickerOnly, COLOR_UI, { width: 40, height: 15, interactive: true });
     for (const line of narrowTicker.split("\n")) expect(cols(line)).toBeLessThanOrEqual(40);
     expect(plain(narrowTicker)).toContain("permission: ok?");
+
+    // Defensive render guard: status=permission with missing attention never crashes banner
+    const brokenPerm = createTopState({ machine: "m", version: "1", now: T0 });
+    brokenPerm.sessions.set("claude-code:x", {
+      key: "claude-code:x",
+      harness: "claude-code",
+      id: "x",
+      status: "permission",
+      live: true,
+      registryLive: false,
+      project: "p",
+      startedAt: T0,
+      lastAt: T0,
+      turns: 0,
+      recentTools: [],
+      toolCount: 0,
+      filesChanged: [],
+      subagents: 0,
+      recentEvents: [],
+    });
+    expect(plain(renderTop(brokenPerm, PLAIN, { width: 80, interactive: false }))).not.toContain("! PERMISSION");
   });
 });

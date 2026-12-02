@@ -82,6 +82,7 @@ describe("projectName and extractUsage", () => {
     expect(projectName("C:\\work\\my-app\\")).toBe("my-app");
     expect(projectName(undefined, "https://github.com/org/repo.git")).toBe("repo");
     expect(projectName(undefined, "git@github.com:org/tool.git/")).toBe("tool");
+    expect(projectName(undefined, "https://github.com/org/.git")).toBe("—");
     expect(projectName(undefined, "///")).toBe("—");
     expect(projectName()).toBe("—");
   });
@@ -1042,5 +1043,75 @@ describe("reduceTopState", () => {
       ],
     });
     expect(s.sessions.get("claude-code:s-perm")?.status).toBe("running");
+  });
+
+  it("handles missing event id, malformed limits.observed windows, session.started during permission, and out-of-range registry timestamps", () => {
+    let s = createTopState({ machine: "mbp", version: "0.19.1", now: T0 });
+    // Malformed events missing `id` and containing bad limits.observed windows
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0,
+      events: [
+        {
+          ...ev({ type: "attention.needed", session: { id: "m1", seq: 1 }, data: { kind: "permission" } }),
+          id: undefined as unknown as string,
+        },
+        {
+          ...ev({ type: "turn.ended", session: { id: "m2", seq: 1 }, data: { reason: "error" } }),
+          id: undefined as unknown as string,
+        },
+        ev({
+          type: "limits.observed",
+          session: { id: "m1", seq: 2 },
+          data: {
+            windows: [
+              null,
+              42,
+              { id: 123 },
+              { id: "bad", used_percent: Number.NaN },
+              { id: "five_hour", used_percent: 55 },
+            ],
+          },
+        }),
+        ev({
+          type: "limits.observed",
+          session: { id: "m2", seq: 2 },
+          data: { windows: [null, { bad: true }] },
+        }),
+      ],
+    });
+    expect(s.sessions.get("claude-code:m1")?.status).toBe("permission");
+    expect(s.sessions.get("claude-code:m1")?.limits).toEqual([{ id: "five_hour", used_percent: 55 }]);
+    expect(s.sessions.get("claude-code:m2")?.limits).toBeUndefined();
+
+    // session.started arriving while in permission or attention resets status cleanly to idle (never leaves permission without attention)
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0 + 100,
+      events: [
+        ev({ type: "session.started", session: { id: "m1", seq: 3 } }),
+        ev({ type: "session.started", session: { id: "m2", seq: 3 } }),
+      ],
+    });
+    expect(s.sessions.get("claude-code:m1")?.status).toBe("idle");
+    expect(s.sessions.get("claude-code:m1")?.attention).toBeUndefined();
+    expect(s.sessions.get("claude-code:m2")?.status).toBe("idle");
+
+    // Out-of-range numeric startedAt/lastAt in registry never throw RangeError in snapshotJson
+    s = reduceTopState(s, {
+      type: "registry",
+      now: T0 + 200,
+      rows: [
+        { harness: "claude-code", id: "bad-ts", live: true, startedAt: 1e20, lastAt: -1e20 },
+        { harness: "claude-code", id: "only-last", live: true, startedAt: Number.NaN, lastAt: T0 + 150 },
+        { harness: "claude-code", id: "only-start", live: true, startedAt: T0 + 120, lastAt: Number.NaN },
+        { harness: "claude-code", id: "m1", live: true, startedAt: 1e20, lastAt: 1e20 },
+      ],
+    });
+    expect(() => snapshotJson(s)).not.toThrow();
+    const snap = snapshotJson(s) as { sessions: { id: string; started_at: string; last_at: string }[] };
+    expect(snap.sessions.find((r) => r.id === "bad-ts")?.started_at).toBe(new Date(T0 + 200).toISOString());
+    expect(snap.sessions.find((r) => r.id === "only-last")?.started_at).toBe(new Date(T0 + 150).toISOString());
+    expect(snap.sessions.find((r) => r.id === "only-start")?.last_at).toBe(new Date(T0 + 120).toISOString());
   });
 });

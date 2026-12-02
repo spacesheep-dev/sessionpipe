@@ -3,7 +3,7 @@
 // NO_COLOR, FORCE_COLOR, --no-color, ASCII fallback, and dynamic terminal dimensions
 // down to narrow viewports (e.g. 40x12) without line wrapping.
 import { clean, cols, pad, span, tint, type Ui } from "../style.js";
-import { availableHarnesses, selectedSession, statusCounts, visibleSessions } from "./state.js";
+import { availableHarnesses, safeIso, selectedSession, statusCounts, visibleSessions } from "./state.js";
 import type { SessionRow, SessionStatus, TokenUsage, TopState } from "./types.js";
 
 export interface RenderOptions {
@@ -144,7 +144,7 @@ function renderHeader(state: TopState, ui: Ui, width: number): string[] {
     ? `filter: ${tint(ui, "cyan", safeStr(state.harnessFilter))}`
     : `filter: ${tint(ui, "dim", harnesses.length ? `all (${harnesses.join(", ")})` : "all")}`;
   const metaLeft = `${filterPart} ${tint(ui, "dim", "·")} sort: ${state.sortBy} ${tint(ui, "dim", "·")} ${state.showEnded ? "all" : "active only"}`;
-  const clockRight = tint(ui, "dim", new Date(state.now).toISOString().slice(11, 19));
+  const clockRight = tint(ui, "dim", safeIso(state.now).slice(11, 19));
 
   const rule = tint(ui, "dim", (ui.unicode ? "─" : "-").repeat(width));
   return [
@@ -155,7 +155,7 @@ function renderHeader(state: TopState, ui: Ui, width: number): string[] {
 }
 
 function renderAttentionBanner(sessions: readonly SessionRow[], state: TopState, ui: Ui, width: number): string[] {
-  const urgent = sessions.filter((s) => s.status === "permission" || s.status === "attention");
+  const urgent = sessions.filter((s) => (s.status === "permission" || s.status === "attention") && s.attention);
   if (!urgent.length) return [];
   const compact = width < 52;
   const lines: string[] = [];
