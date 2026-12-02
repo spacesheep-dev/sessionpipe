@@ -47,18 +47,18 @@ enum HarnessName {
     (sessionpipe.v1.harness_config) = "~/.config/devin/hooks.json",
     (sessionpipe.v1.harness_hook_kind) = "hooks + sqlite"
   ];
-  // Cursor.
+  // Grok Build Agents Window (formerly Cursor).
   HARNESS_NAME_CURSOR = 6 [
-    (sessionpipe.v1.harness_label) = "Cursor",
+    (sessionpipe.v1.harness_label) = "Grok Build Agents Window (formerly Cursor)",
     (sessionpipe.v1.harness_config) = "~/.cursor/hooks.json",
-    (sessionpipe.v1.harness_hook_kind) = "planned"
+    (sessionpipe.v1.harness_hook_kind) = "hooks"
   ];
   // Copilot CLI.
   HARNESS_NAME_COPILOT_CLI = 7 [
     (sessionpipe.v1.word) = "copilot-cli",
     (sessionpipe.v1.harness_label) = "Copilot CLI",
-    (sessionpipe.v1.harness_config) = "~/.copilot/hooks.json",
-    (sessionpipe.v1.harness_hook_kind) = "planned"
+    (sessionpipe.v1.harness_config) = "~/.copilot/hooks/sessionpipe.json",
+    (sessionpipe.v1.harness_hook_kind) = "hooks"
   ];
   // Droid.
   HARNESS_NAME_DROID = 8 [
@@ -75,8 +75,8 @@ enum HarnessName {
   // OpenCode.
   HARNESS_NAME_OPENCODE = 10 [
     (sessionpipe.v1.harness_label) = "OpenCode",
-    (sessionpipe.v1.harness_config) = "~/.config/opencode/plugins",
-    (sessionpipe.v1.harness_hook_kind) = "planned"
+    (sessionpipe.v1.harness_config) = "~/.config/opencode/plugins/sessionpipe.js",
+    (sessionpipe.v1.harness_hook_kind) = "plugin + sqlite"
   ];
   // Grok Build.
   HARNESS_NAME_GROK_BUILD = 11 [
