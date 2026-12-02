@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // RFC 0001 Steps 3 & 5: proto-generated doors table, shared handlers, and the native
 // stdio MCP server (`sessionpipe mcp`).
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -400,7 +401,8 @@ describe("shared door handlers", () => {
 
   it("AgentService.Ask integration against a real ControlDaemon enforces `from`, loop detection, and depth", async () => {
     const ctx = makeCtx({ socketAsk: undefined, socketAskMany: undefined });
-    const sock = path.join(ctx.stateDir, "control.sock");
+    const sock =
+      process.platform === "win32" ? `\\\\.\\pipe\\sp-mcp-${randomUUID()}` : path.join(ctx.stateDir, "control.sock");
     const selfId = "11111111-1111-4111-8111-111111111111";
     const parentId = "22222222-2222-4222-8222-222222222222";
     const claudeDir = path.join(ctx.cwd, ".claude");
