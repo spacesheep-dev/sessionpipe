@@ -13,6 +13,7 @@ export interface AttentionInfo {
   message?: string;
   agentId?: string;
   at: number;
+  source?: "event" | "daemon" | undefined;
 }
 
 export interface ToolActivity {

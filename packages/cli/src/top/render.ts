@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure ANSI terminal renderer for `sessionpipe top`, built on style.ts. Respects
-// NO_COLOR, FORCE_COLOR, --no-color, ASCII fallback, and dynamic terminal dimensions.
+// NO_COLOR, FORCE_COLOR, --no-color, ASCII fallback, and dynamic terminal dimensions
+// down to narrow viewports (e.g. 40x12) without line wrapping.
 import { clean, cols, pad, span, tint, type Ui } from "../style.js";
 import { availableHarnesses, selectedSession, statusCounts, visibleSessions } from "./state.js";
 import type { SessionRow, SessionStatus, TokenUsage, TopState } from "./types.js";
@@ -14,9 +15,12 @@ export interface RenderOptions {
   interactive?: boolean;
 }
 
+/** Sanitize untrusted text: strip escape/control/bidi sequences and replace tabs with spaces. */
+const safeStr = (text: string): string => clean(text).replace(/\t/g, " ");
+
 /** Truncate cleaned text to at most `max` display columns. */
 export function fit(text: string, max: number, unicode: boolean): string {
-  const safe = clean(text);
+  const safe = safeStr(text);
   if (max <= 0) return "";
   const chars = [...safe];
   if (chars.length <= max) return safe;
@@ -25,11 +29,17 @@ export function fit(text: string, max: number, unicode: boolean): string {
   return `${chars.slice(0, max - 3).join("")}...`;
 }
 
-/** Right-align `right` against `left` within `width` columns. */
-function spread(left: string, right: string, width: number): string {
+/** Keep a single rendered line within `width` columns when plain text overflows. */
+function fitLine(line: string, width: number, unicode: boolean): string {
+  if (cols(line) <= width) return line;
+  return fit(line, width, unicode);
+}
+
+/** Right-align `right` against `left` within `width` columns, clamping `left` when tight. */
+function spread(left: string, right: string, width: number, unicode: boolean): string {
   const gap = width - cols(left) - cols(right);
   if (gap >= 2) return `${left}${" ".repeat(gap)}${right}`;
-  return left;
+  return fitLine(left, width, unicode);
 }
 
 /** Format a token count compactly (e.g. `420`, `12.4k`, `1.2M`). */
@@ -55,7 +65,7 @@ export function formatUsage(u: TokenUsage): string {
 
 /** Shorten verbose model IDs gracefully when column width is tight. */
 export function shortModel(model: string, max: number, unicode: boolean): string {
-  const safe = clean(model);
+  const safe = safeStr(model);
   if ([...safe].length <= max) return safe;
   const trimmed = safe.replace(/^claude-/, "").replace(/-\d{8}$/, "");
   return fit(trimmed, max, unicode);
@@ -80,30 +90,31 @@ function sessionActivity(row: SessionRow, ui: Ui, max: number): string {
   const usageTag = row.usage ? formatUsage(row.usage) : "";
   const suffix = usageTag ? ` · ${usageTag}` : "";
   if (row.status === "permission" && row.attention) {
-    const tool = row.attention.tool ? `${clean(row.attention.tool)}: ` : "";
-    const msg = row.attention.message ? `"${clean(row.attention.message)}"` : "approval needed";
+    const tool = row.attention.tool ? `${safeStr(row.attention.tool)}: ` : "";
+    const msg = row.attention.message ? `"${safeStr(row.attention.message)}"` : "approval needed";
     return tint(ui, "yellow", fit(`${tool}${msg}`, max, ui.unicode));
   }
   if (row.status === "attention" && row.attention) {
-    const msg = row.attention.message ? clean(row.attention.message) : row.attention.kind;
-    return tint(ui, "yellow", fit(`${row.attention.kind}: ${msg}`, max, ui.unicode));
+    const kind = safeStr(row.attention.kind);
+    const msg = row.attention.message ? safeStr(row.attention.message) : kind;
+    return tint(ui, "yellow", fit(`${kind}: ${msg}`, max, ui.unicode));
   }
   const sub = row.subagents > 0 ? ` (+${row.subagents} sub)` : "";
   if (row.status === "running") {
     if (row.currentTool) {
       const icon = ui.unicode ? "▶" : ">";
-      return tint(ui, "green", fit(`${icon} ${clean(row.currentTool)}${sub}${suffix}`, max, ui.unicode));
+      return tint(ui, "green", fit(`${icon} ${safeStr(row.currentTool)}${sub}${suffix}`, max, ui.unicode));
     }
     const base = row.lastPrompt
-      ? `turn #${row.turns || 1}: "${clean(row.lastPrompt)}"`
+      ? `turn #${row.turns || 1}: "${safeStr(row.lastPrompt)}"`
       : row.title
-        ? clean(row.title)
+        ? safeStr(row.title)
         : `turn #${row.turns || 1}`;
     return fit(`${base}${sub}${suffix}`, max, ui.unicode);
   }
   const info =
     row.title ??
-    (row.lastPrompt ? `"${clean(row.lastPrompt)}"` : undefined) ??
+    (row.lastPrompt ? `"${safeStr(row.lastPrompt)}"` : undefined) ??
     (row.turns > 0 ? `${row.turns} turn${row.turns === 1 ? "" : "s"}` : undefined) ??
     (row.toolCount > 0 ? `${row.toolCount} tool${row.toolCount === 1 ? "" : "s"}` : "ready");
   const text = fit(`${info}${suffix}`, max, ui.unicode);
@@ -118,7 +129,7 @@ function sessionTime(row: SessionRow, now: number): string {
 function renderHeader(state: TopState, ui: Ui, width: number): string[] {
   const counts = statusCounts(state);
   const daemonBadge = state.daemon?.running ? tint(ui, "green", "daemon on") : tint(ui, "dim", "local");
-  const titleLeft = `${tint(ui, "bold", "sessionpipe top")} ${tint(ui, "dim", "·")} ${clean(state.machine)} ${tint(ui, "dim", "·")} ${daemonBadge}`;
+  const titleLeft = `${tint(ui, "bold", "sessionpipe top")} ${tint(ui, "dim", "·")} ${safeStr(state.machine)} ${tint(ui, "dim", "·")} ${daemonBadge}`;
 
   const badges: string[] = [];
   if (counts.permission > 0) badges.push(tint(ui, "bold", tint(ui, "yellow", `! ${counts.permission} perm`)));
@@ -128,67 +139,81 @@ function renderHeader(state: TopState, ui: Ui, width: number): string[] {
   badges.push(tint(ui, "dim", `${counts.total} total`));
   const summaryRight = badges.join(tint(ui, "dim", " · "));
 
-  const harnesses = availableHarnesses(state);
+  const harnesses = availableHarnesses(state).map(safeStr);
   const filterPart = state.harnessFilter
-    ? `filter: ${tint(ui, "cyan", clean(state.harnessFilter))}`
+    ? `filter: ${tint(ui, "cyan", safeStr(state.harnessFilter))}`
     : `filter: ${tint(ui, "dim", harnesses.length ? `all (${harnesses.join(", ")})` : "all")}`;
   const metaLeft = `${filterPart} ${tint(ui, "dim", "·")} sort: ${state.sortBy} ${tint(ui, "dim", "·")} ${state.showEnded ? "all" : "active only"}`;
   const clockRight = tint(ui, "dim", new Date(state.now).toISOString().slice(11, 19));
 
   const rule = tint(ui, "dim", (ui.unicode ? "─" : "-").repeat(width));
   return [
-    spread(titleLeft, summaryRight, width),
-    spread(fitLine(metaLeft, width, ui.unicode), clockRight, width),
+    spread(titleLeft, summaryRight, width, ui.unicode),
+    spread(fitLine(metaLeft, width, ui.unicode), clockRight, width, ui.unicode),
     rule,
   ];
-}
-
-/** Keep a single rendered line within `width` columns when plain text overflows. */
-function fitLine(line: string, width: number, unicode: boolean): string {
-  if (cols(line) <= width) return line;
-  return fit(line, width, unicode);
 }
 
 function renderAttentionBanner(sessions: readonly SessionRow[], state: TopState, ui: Ui, width: number): string[] {
   const urgent = sessions.filter((s) => s.status === "permission" || s.status === "attention");
   if (!urgent.length) return [];
+  const compact = width < 52;
   const lines: string[] = [];
   for (const s of urgent.slice(0, 2)) {
     const att = s.attention!;
-    const label = s.status === "permission" ? "PERMISSION" : "ATTENTION ";
-    const tool = att.tool ? ` ${clean(att.tool)}` : "";
-    const msg = att.message ? `: "${clean(att.message)}"` : "";
+    const label = compact
+      ? s.status === "permission"
+        ? "PERM"
+        : "WAIT"
+      : s.status === "permission"
+        ? "PERMISSION"
+        : "ATTENTION ";
+    const prefix = compact ? `! ${label} ` : `! ${label}  `;
+    const tool = att.tool ? ` ${safeStr(att.tool)}` : "";
+    const msg = att.message ? `: "${safeStr(att.message)}"` : "";
     const age = span(Math.max(0, state.now - att.at));
-    const body = fit(`${s.harness} · ${s.project}${tool}${msg} (${age})`, Math.max(10, width - 14), ui.unicode);
-    lines.push(`${tint(ui, "bold", tint(ui, "yellow", `! ${label}`))}  ${tint(ui, "yellow", body)}`);
+    const room = Math.max(4, width - prefix.length);
+    const body = fit(`${safeStr(s.harness)} · ${safeStr(s.project)}${tool}${msg} (${age})`, room, ui.unicode);
+    lines.push(
+      `${tint(ui, "bold", tint(ui, "yellow", `! ${label}`))}${compact ? " " : "  "}${tint(ui, "yellow", body)}`,
+    );
   }
   if (urgent.length > 2) {
-    lines.push(tint(ui, "yellow", `  +${urgent.length - 2} more waiting for input`));
+    lines.push(
+      tint(
+        ui,
+        "yellow",
+        `  ${fit(`+${urgent.length - 2} more waiting for input`, Math.max(4, width - 2), ui.unicode)}`,
+      ),
+    );
   }
   lines.push(tint(ui, "dim", (ui.unicode ? "─" : "-").repeat(width)));
   return lines;
 }
 
 function renderEmptyState(state: TopState, ui: Ui, width: number): string[] {
+  const room = Math.max(4, width - 2);
   const lines: string[] = [""];
   if (state.harnessFilter) {
     lines.push(
-      `  ${fit(`No sessions for "${clean(state.harnessFilter)}". Press f or 0 to show all harnesses.`, width - 2, ui.unicode)}`,
+      `  ${fit(`No sessions for "${safeStr(state.harnessFilter)}". Press f or 0 to show all harnesses.`, room, ui.unicode)}`,
     );
     return lines;
   }
   if (!state.showEnded && state.sessions.size > 0) {
     lines.push(
-      `  ${fit(`No active sessions (${state.sessions.size} ended hidden). Press a to show all.`, width - 2, ui.unicode)}`,
+      `  ${fit(`No active sessions (${state.sessions.size} ended hidden). Press a to show all.`, room, ui.unicode)}`,
     );
     return lines;
   }
-  const detected = state.harnessesDetected.length ? state.harnessesDetected.join(", ") : "none detected yet";
-  lines.push(`  ${tint(ui, "bold", "No coding-agent sessions found yet.")}`);
-  lines.push(`  ${tint(ui, "dim", fit(`Detected harnesses: ${detected}`, width - 2, ui.unicode))}`);
+  const detected = state.harnessesDetected.length
+    ? state.harnessesDetected.map(safeStr).join(", ")
+    : "none detected yet";
+  lines.push(`  ${tint(ui, "bold", fit("No coding-agent sessions found yet.", room, ui.unicode))}`);
+  lines.push(`  ${tint(ui, "dim", fit(`Detected harnesses: ${detected}`, room, ui.unicode))}`);
   if (!state.harnessesHooked.length) {
     lines.push(
-      `  ${fit("Start an agent, or run `sessionpipe install` to stream live tool & permission hooks.", width - 2, ui.unicode)}`,
+      `  ${fit("Start an agent, or run `sessionpipe install` to stream live tool & permission hooks.", room, ui.unicode)}`,
     );
   }
   return lines;
@@ -205,24 +230,36 @@ function renderTable(
   if (!sessions.length) return renderEmptyState(state, ui, width);
 
   const showModel = width >= 78;
-  const colState = 7;
-  const colHarness = 11;
-  const colProject = width >= 110 ? 20 : 14;
+  const showHarness = width >= 50;
+  const gap = width >= 61 ? 2 : 1;
+  const colState = 6;
+  const colHarness = showHarness ? (width >= 61 ? 11 : 7) : 0;
+  const colProject =
+    width >= 110 ? 20 : width >= 78 ? 14 : width >= 61 ? 12 : width >= 50 ? 10 : Math.max(6, Math.min(10, width - 26));
   const colModel = showModel ? (width >= 110 ? 16 : 12) : 0;
-  const colAge = 7;
-  const gaps = showModel ? 10 : 8; // 2-space gaps between columns + 2-char lead
-  const colActivity = Math.max(12, width - 2 - colState - colHarness - colProject - colModel - colAge - gaps);
+  const colAge = 6;
+  const fixed =
+    2 +
+    colState +
+    gap +
+    (showHarness ? colHarness + gap : 0) +
+    colProject +
+    gap +
+    (showModel ? colModel + gap : 0) +
+    gap +
+    colAge;
+  const colActivity = Math.max(4, width - fixed);
 
   const headerParts = [
     "  ",
-    pad("STATE", colState + 2),
-    pad("HARNESS", colHarness + 2),
-    pad("PROJECT", colProject + 2),
-    ...(showModel ? [pad("MODEL", colModel + 2)] : []),
-    pad("ACTIVITY", colActivity + 2),
+    pad("STATE", colState + gap),
+    ...(showHarness ? [pad(fit("HARNESS", colHarness, ui.unicode), colHarness + gap)] : []),
+    pad(fit("PROJECT", colProject, ui.unicode), colProject + gap),
+    ...(showModel ? [pad("MODEL", colModel + gap)] : []),
+    pad(fit("ACTIVITY", colActivity, ui.unicode), colActivity + gap),
     "AGE".padStart(colAge),
   ];
-  const lines: string[] = [tint(ui, "dim", headerParts.join(""))];
+  const lines: string[] = [tint(ui, "dim", fitLine(headerParts.join(""), width, ui.unicode))];
 
   const selectedIdx = sessions.findIndex((s) => s.key === state.selectedKey);
   const effectiveIdx = selectedIdx >= 0 ? selectedIdx : 0;
@@ -240,43 +277,55 @@ function renderTable(
     const row = sessions[i]!;
     const isSelected = interactive && i === effectiveIdx;
     const lead = isSelected ? tint(ui, "cyan", pointer) : "  ";
-    const badge = pad(stateBadge(ui, row.status), colState + 2);
-    const harnessCell = pad(fit(row.harness, colHarness, ui.unicode), colHarness + 2);
-    const projRaw = row.branch && colProject >= 18 ? `${row.project} (${row.branch})` : row.project;
-    const projectCell = pad(fit(projRaw, colProject, ui.unicode), colProject + 2);
+    const badge = pad(stateBadge(ui, row.status), colState + gap);
+    const harnessCell = showHarness ? pad(fit(row.harness, colHarness, ui.unicode), colHarness + gap) : "";
+    const projRaw =
+      row.branch && colProject >= 18 ? `${safeStr(row.project)} (${safeStr(row.branch)})` : safeStr(row.project);
+    const projectCell = pad(fit(projRaw, colProject, ui.unicode), colProject + gap);
     const modelCell = showModel
-      ? pad(row.model ? shortModel(row.model, colModel, ui.unicode) : tint(ui, "dim", "—"), colModel + 2)
+      ? pad(row.model ? shortModel(row.model, colModel, ui.unicode) : tint(ui, "dim", "—"), colModel + gap)
       : "";
-    const activityCell = pad(sessionActivity(row, ui, colActivity), colActivity + 2);
-    const ageText = sessionTime(row, state.now).padStart(colAge);
+    const activityCell = pad(sessionActivity(row, ui, colActivity), colActivity + gap);
+    const ageText = fit(sessionTime(row, state.now), colAge, ui.unicode).padStart(colAge);
     const ageCell = row.status === "running" ? tint(ui, "green", ageText) : tint(ui, "dim", ageText);
-    const body = `${badge}${isSelected ? tint(ui, "bold", harnessCell) : harnessCell}${isSelected ? tint(ui, "bold", projectCell) : projectCell}${modelCell}${activityCell}${ageCell}`;
-    lines.push(`${lead}${body}`);
+    const body = `${badge}${isSelected && showHarness ? tint(ui, "bold", harnessCell) : harnessCell}${isSelected ? tint(ui, "bold", projectCell) : projectCell}${modelCell}${activityCell}${ageCell}`;
+    lines.push(fitLine(`${lead}${body}`, width, ui.unicode));
   }
 
   if (interactive && sessions.length > maxRows) {
-    lines.push(tint(ui, "dim", `  showing ${start + 1}-${end} of ${sessions.length}`));
+    lines.push(
+      tint(
+        ui,
+        "dim",
+        `  ${fit(`showing ${start + 1}-${end} of ${sessions.length}`, Math.max(4, width - 2), ui.unicode)}`,
+      ),
+    );
   }
   return lines;
 }
 
 function renderDetail(row: SessionRow, state: TopState, ui: Ui, width: number, maxLines: number): string[] {
   const rule = tint(ui, "dim", (ui.unicode ? "─" : "-").repeat(width));
-  const title = `${tint(ui, "bold", "SESSION DETAIL")} ${tint(ui, "dim", "·")} ${clean(row.harness)}:${fit(row.id, 18, ui.unicode)} ${tint(ui, "dim", "·")} ${stateBadge(ui, row.status)}${row.pid ? tint(ui, "dim", ` · pid ${row.pid}`) : ""}`;
-  const lines: string[] = [rule, title];
+  const valRoom = Math.max(4, width - 11);
+  const titleLine = fitLine(
+    `${tint(ui, "bold", "SESSION DETAIL")} ${tint(ui, "dim", "·")} ${safeStr(row.harness)}:${fit(row.id, 18, ui.unicode)} ${tint(ui, "dim", "·")} ${stateBadge(ui, row.status)}${row.pid ? tint(ui, "dim", ` · pid ${row.pid}`) : ""}`,
+    width,
+    ui.unicode,
+  );
+  const lines: string[] = [rule, titleLine];
 
   const loc = [
-    row.cwd ? clean(row.cwd) : row.project,
-    row.branch ? `branch ${clean(row.branch)}` : "",
-    row.repo ? clean(row.repo) : "",
+    row.cwd ? safeStr(row.cwd) : safeStr(row.project),
+    row.branch ? `branch ${safeStr(row.branch)}` : "",
+    row.repo ? safeStr(row.repo) : "",
   ]
     .filter(Boolean)
     .join(" · ");
-  lines.push(`  ${tint(ui, "dim", "folder")}   ${fit(loc, Math.max(10, width - 11), ui.unicode)}`);
+  lines.push(`  ${tint(ui, "dim", "folder")}   ${fit(loc, valRoom, ui.unicode)}`);
 
   const meta = [
-    row.model ? clean(row.model) : "model unknown",
-    row.effort ? `effort ${clean(row.effort)}` : "",
+    row.model ? safeStr(row.model) : "model unknown",
+    row.effort ? `effort ${safeStr(row.effort)}` : "",
     `${row.turns} turn${row.turns === 1 ? "" : "s"}`,
     `${row.toolCount} tool${row.toolCount === 1 ? "" : "s"}`,
     row.subagents > 0 ? `${row.subagents} subagent${row.subagents === 1 ? "" : "s"}` : "",
@@ -284,16 +333,16 @@ function renderDetail(row: SessionRow, state: TopState, ui: Ui, width: number, m
   ]
     .filter(Boolean)
     .join(" · ");
-  lines.push(`  ${tint(ui, "dim", "session")}  ${fit(meta, Math.max(10, width - 11), ui.unicode)}`);
+  lines.push(`  ${tint(ui, "dim", "session")}  ${fit(meta, valRoom, ui.unicode)}`);
 
   if (row.title) {
-    lines.push(`  ${tint(ui, "dim", "title")}    ${fit(row.title, Math.max(10, width - 11), ui.unicode)}`);
+    lines.push(`  ${tint(ui, "dim", "title")}    ${fit(row.title, valRoom, ui.unicode)}`);
   }
   if (row.attention) {
-    const tool = row.attention.tool ? `${clean(row.attention.tool)} — ` : "";
-    const msg = row.attention.message ? clean(row.attention.message) : "waiting for response";
+    const tool = row.attention.tool ? `${safeStr(row.attention.tool)} — ` : "";
+    const msg = row.attention.message ? safeStr(row.attention.message) : "waiting for response";
     lines.push(
-      `  ${tint(ui, "bold", tint(ui, "yellow", "waiting"))}  ${tint(ui, "yellow", fit(`${row.attention.kind}: ${tool}${msg}`, Math.max(10, width - 11), ui.unicode))}`,
+      `  ${tint(ui, "bold", tint(ui, "yellow", "waiting"))}  ${tint(ui, "yellow", fit(`${safeStr(row.attention.kind)}: ${tool}${msg}`, valRoom, ui.unicode))}`,
     );
   }
   if (row.usage) {
@@ -304,14 +353,14 @@ function renderDetail(row: SessionRow, state: TopState, ui: Ui, width: number, m
       ...(u.cacheRead ? [`cache ${formatTokens(u.cacheRead)}`] : []),
       ...(u.costUsd !== undefined ? [formatCost(u.costUsd)] : []),
     ];
-    lines.push(`  ${tint(ui, "dim", "usage")}    ${fit(parts.join(" · "), Math.max(10, width - 11), ui.unicode)}`);
+    lines.push(`  ${tint(ui, "dim", "usage")}    ${fit(parts.join(" · "), valRoom, ui.unicode)}`);
   }
   if (row.limits?.length) {
-    const winText = row.limits.map((w) => `${clean(w.id)} ${Math.round(w.used_percent)}%`).join(" · ");
-    lines.push(`  ${tint(ui, "dim", "limits")}   ${fit(winText, Math.max(10, width - 11), ui.unicode)}`);
+    const winText = row.limits.map((w) => `${safeStr(w.id)} ${Math.round(w.used_percent)}%`).join(" · ");
+    lines.push(`  ${tint(ui, "dim", "limits")}   ${fit(winText, valRoom, ui.unicode)}`);
   }
   if (row.lastPrompt) {
-    lines.push(`  ${tint(ui, "dim", "prompt")}   ${fit(row.lastPrompt, Math.max(10, width - 11), ui.unicode)}`);
+    lines.push(`  ${tint(ui, "dim", "prompt")}   ${fit(row.lastPrompt, valRoom, ui.unicode)}`);
   }
   if (row.recentTools.length) {
     const chips = row.recentTools
@@ -328,24 +377,23 @@ function renderDetail(row: SessionRow, state: TopState, ui: Ui, width: number, m
             : ui.unicode
               ? "✓"
               : "+";
-        return `${mark} ${clean(t.tool)}${t.ms !== undefined ? ` (${Math.round(t.ms)}ms)` : ""}`;
+        return `${mark} ${safeStr(t.tool)}${t.ms !== undefined ? ` (${Math.round(t.ms)}ms)` : ""}`;
       })
       .join(", ");
-    lines.push(`  ${tint(ui, "dim", "tools")}    ${fit(chips, Math.max(10, width - 11), ui.unicode)}`);
+    lines.push(`  ${tint(ui, "dim", "tools")}    ${fit(chips, valRoom, ui.unicode)}`);
   }
   if (row.filesChanged.length) {
-    lines.push(
-      `  ${tint(ui, "dim", "files")}    ${fit(row.filesChanged.slice(-4).join(", "), Math.max(10, width - 11), ui.unicode)}`,
-    );
+    lines.push(`  ${tint(ui, "dim", "files")}    ${fit(row.filesChanged.slice(-4).join(", "), valRoom, ui.unicode)}`);
   }
 
   const remaining = Math.max(0, maxLines - lines.length);
   if (remaining >= 2 && row.recentEvents.length) {
-    lines.push(`  ${tint(ui, "dim", "recent events:")}`);
+    lines.push(`  ${tint(ui, "dim", fit("recent events:", Math.max(4, width - 2), ui.unicode))}`);
     const take = row.recentEvents.slice(-(remaining - 1)).reverse();
     for (const ev of take) {
+      const time = fit(ev.time, 8, ui.unicode);
       lines.push(
-        `    ${tint(ui, "dim", ev.time)}  ${fit(`${ev.type}  ${ev.summary}`, Math.max(10, width - 14), ui.unicode)}`,
+        `    ${tint(ui, "dim", time)}  ${fit(`${safeStr(ev.type)}  ${safeStr(ev.summary)}`, Math.max(4, width - 14), ui.unicode)}`,
       );
     }
   }
@@ -360,36 +408,56 @@ function renderTicker(state: TopState, ui: Ui, width: number, maxLines: number):
         ui,
         "dim",
         fit(
-          `${sel.harness} · ${sel.project}${sel.title ? ` · ${sel.title}` : ""}`,
-          Math.max(10, width - 18),
+          `${safeStr(sel.harness)} · ${safeStr(sel.project)}${sel.title ? ` · ${safeStr(sel.title)}` : ""}`,
+          Math.max(4, width - 14),
           ui.unicode,
         ),
       )
     : "";
-  const lines: string[] = [rule, spread(tint(ui, "bold", "LIVE EVENTS"), selNote, width)];
+  const lines: string[] = [rule, spread(tint(ui, "bold", "LIVE EVENTS"), selNote, width, ui.unicode)];
 
   const filtered = state.ticker.filter((e) => !state.harnessFilter || e.harness === state.harnessFilter);
   const room = Math.max(1, maxLines - 2);
   if (!filtered.length) {
-    lines.push(tint(ui, "dim", "  No live events yet — events stream here automatically as agents run."));
-    return lines;
+    lines.push(
+      tint(
+        ui,
+        "dim",
+        `  ${fit("No live events yet — events stream here automatically as agents run.", Math.max(4, width - 2), ui.unicode)}`,
+      ),
+    );
+    return lines.slice(0, maxLines);
   }
+  const wide = width >= 56;
   for (const ev of filtered.slice(-room).reverse()) {
-    const sid = fit(ev.session, 8, ui.unicode);
-    const harness = pad(fit(ev.harness, 11, ui.unicode), 13);
-    const summaryMax = Math.max(10, width - 35);
-    const summary =
-      ev.type === "attention.needed"
-        ? tint(ui, "yellow", fit(ev.summary, summaryMax, ui.unicode))
-        : fit(ev.summary, summaryMax, ui.unicode);
-    lines.push(`  ${tint(ui, "dim", ev.time)}  ${tint(ui, "cyan", harness)}${tint(ui, "dim", pad(sid, 10))}${summary}`);
+    const time = fit(ev.time, 8, ui.unicode);
+    if (wide) {
+      const harness = pad(fit(ev.harness, 11, ui.unicode), 13);
+      const sid = pad(fit(ev.session, 8, ui.unicode), 10);
+      const summaryMax = Math.max(4, width - 35);
+      const summary =
+        ev.type === "attention.needed"
+          ? tint(ui, "yellow", fit(ev.summary, summaryMax, ui.unicode))
+          : fit(ev.summary, summaryMax, ui.unicode);
+      lines.push(`  ${tint(ui, "dim", time)}  ${tint(ui, "cyan", harness)}${tint(ui, "dim", sid)}${summary}`);
+    } else {
+      const harness = pad(fit(ev.harness, 7, ui.unicode), 8);
+      const summaryMax = Math.max(4, width - 19);
+      const summary =
+        ev.type === "attention.needed"
+          ? tint(ui, "yellow", fit(ev.summary, summaryMax, ui.unicode))
+          : fit(ev.summary, summaryMax, ui.unicode);
+      lines.push(`  ${tint(ui, "dim", time)} ${tint(ui, "cyan", harness)}${summary}`);
+    }
   }
-  return lines;
+  return lines.slice(0, maxLines);
 }
 
 function renderHelp(ui: Ui, width: number): string[] {
+  const keyW = width >= 56 ? 24 : 16;
+  const descW = Math.max(4, width - keyW - 2);
   const rows: readonly [string, string][] = [
-    ["↑ / ↓  or  j / k", "Move session selection"],
+    [ui.unicode ? "↑ / ↓  or  j / k" : "j / k", "Move session selection"],
     ["g / G  or  Home / End", "Jump to first / last session"],
     ["Enter / Space / d", "Toggle session detail view"],
     ["f / Tab  (0 to reset)", "Cycle harness filter"],
@@ -400,9 +468,11 @@ function renderHelp(ui: Ui, width: number): string[] {
   ];
   return [
     "",
-    `  ${tint(ui, "bold", "Keyboard shortcuts")}`,
+    `  ${tint(ui, "bold", fit("Keyboard shortcuts", Math.max(4, width - 2), ui.unicode))}`,
     "",
-    ...rows.map(([k, desc]) => `  ${tint(ui, "cyan", pad(k, 24))}${fit(desc, Math.max(10, width - 26), ui.unicode)}`),
+    ...rows.map(
+      ([k, desc]) => `  ${tint(ui, "cyan", pad(fit(k, keyW - 1, ui.unicode), keyW))}${fit(desc, descW, ui.unicode)}`,
+    ),
   ];
 }
 
@@ -416,9 +486,9 @@ function renderFooter(state: TopState, ui: Ui, width: number): string {
 
 /** Render one full frame of `sessionpipe top`. Pure function: no I/O. */
 export function renderTop(state: TopState, ui: Ui, opts: RenderOptions = {}): string {
-  const width = Math.max(48, opts.width ?? (Number.isFinite(ui.width) ? ui.width : 100));
+  const width = Math.max(30, opts.width ?? (Number.isFinite(ui.width) ? ui.width : 100));
   const interactive = opts.interactive ?? false;
-  const height = Math.max(12, opts.height ?? 28);
+  const height = Math.max(10, opts.height ?? 28);
 
   const sessions = visibleSessions(state);
   const header = renderHeader(state, ui, width);
@@ -446,19 +516,22 @@ export function renderTop(state: TopState, ui: Ui, opts: RenderOptions = {}): st
 
   const fixedTop = header.length + banner.length;
   const footerLines = 1;
-  const available = Math.max(6, height - fixedTop - footerLines);
+  const available = Math.max(4, height - fixedTop - footerLines);
   const lowerBudget = state.expanded
-    ? Math.max(8, Math.floor(available * 0.55))
-    : Math.max(4, Math.min(8, Math.floor(available * 0.35)));
-  const tableBudget = Math.max(3, available - lowerBudget);
+    ? Math.max(4, Math.floor(available * 0.55))
+    : Math.max(3, Math.min(8, Math.floor(available * 0.35)));
+  const tableBudget = Math.max(2, available - lowerBudget);
   const maxSessionRows = Math.max(1, tableBudget - 2);
 
   const tableLines = renderTable(sessions, state, ui, width, maxSessionRows, true);
   const sel = selectedSession(state);
+  const lowerRoom = Math.max(0, available - tableLines.length);
   const lowerLines =
-    state.expanded && sel
-      ? renderDetail(sel, state, ui, width, Math.max(4, available - tableLines.length))
-      : renderTicker(state, ui, width, Math.max(3, available - tableLines.length));
+    lowerRoom < 3
+      ? []
+      : state.expanded && sel
+        ? renderDetail(sel, state, ui, width, lowerRoom)
+        : renderTicker(state, ui, width, lowerRoom);
 
   const body = padHeight([...header, ...banner, ...tableLines, ...lowerLines], height - 1);
   body.push(renderFooter(state, ui, width));

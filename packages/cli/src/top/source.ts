@@ -2,7 +2,7 @@
 // Local data collector for `sessionpipe top`. Reads directly from the local outbox,
 // live harness session registries, recent adapter sessions, and (when running) the
 // local control daemon socket. Makes zero network requests and writes nothing.
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   ADAPTERS,
@@ -13,21 +13,24 @@ import {
   Outbox,
   processAlive,
   readConfig,
+  redactSecrets,
   tilde,
 } from "@sessionpipe/core";
 import type { Status } from "../control/daemon.js";
 import { ask, socketPath } from "../control/local.js";
 import type { DaemonInfo, LiveRegistryRow } from "./types.js";
 
-/** Initial scan reads at most this many trailing bytes of any single outbox file so a
- *  multi-hundred-MB session never stalls `sessionpipe top` on startup. */
-const INITIAL_TAIL_BYTES = 256 * 1024;
-/** Maximum outbox files tracked on startup. */
+/** Initial scan (and any newly-seen or truncated session) reads at most this many trailing
+ *  bytes so a multi-hundred-MB session never stalls or OOMs `sessionpipe top`. */
+export const INITIAL_TAIL_BYTES = 256 * 1024;
+/** Maximum size of a harness live-registry JSON file before it is skipped (64 KB). */
+export const MAX_REGISTRY_BYTES = 64 * 1024;
+/** Maximum outbox files tracked per poll. */
 const MAX_OUTBOX_SESSIONS = 60;
 /** Default lookback window for adapter backfill discovery (24 hours). */
 const DEFAULT_WINDOW_MS = 24 * 60 * 60_000;
-/** How often adapter backfill scans run in live mode (every 5 s; outbox + live pids run every tick). */
-const BACKFILL_EVERY_MS = 5_000;
+/** How often adapter backfill refreshes in live mode (60 s; outbox + live pids run every tick). */
+const BACKFILL_EVERY_MS = 60_000;
 
 export interface TopPollResult {
   events: Event[];
@@ -46,6 +49,28 @@ export interface TopSourceDeps {
   windowMs?: number;
   maxSessions?: number;
   backfillEveryMs?: number;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+const redactOpt = (v: unknown): string | undefined => {
+  if (typeof v !== "string") return undefined;
+  const trimmed = v.trim();
+  return trimmed ? redactSecrets(trimmed) : undefined;
+};
+
+const stringList = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+
+/** Validate a parsed outbox event shape defensively so corrupt/null lines never crash top. */
+export function normalizeEvent(raw: unknown): Event | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.type !== "string" || !raw.type) return null;
+  if (!isRecord(raw.harness) || typeof raw.harness.name !== "string" || !raw.harness.name) return null;
+  if (!isRecord(raw.session) || typeof raw.session.id !== "string" || !raw.session.id) return null;
+  const data = isRecord(raw.data) ? raw.data : {};
+  const time = typeof raw.time === "string" ? raw.time : "";
+  return { ...(raw as unknown as Event), time, data };
 }
 
 /** Find the first byte offset at or after `from` that starts a whole JSONL line. */
@@ -72,7 +97,9 @@ export function alignToNextLine(file: string, from: number): number {
   }
 }
 
-/** Read live Claude Code process registries (`<configDir>/sessions/<pid>.json`). */
+/** Read live Claude Code process registries (`<configDir>/sessions/<pid>.json`).
+ *  Uses `lstatSync` + a 64 KB size cap to skip symlinks, FIFOs, and oversized files,
+ *  and redacts secrets from all ingested fields. */
 export function readClaudeLiveRegistry(
   dirs: readonly string[],
   pidAlive: (pid: number) => boolean = processAlive,
@@ -88,32 +115,38 @@ export function readClaudeLiveRegistry(
     }
     for (const n of names) {
       const file = path.join(sessionsDir, n);
-      let raw: Record<string, unknown>;
       let mtimeMs: number;
+      let parsed: unknown;
       try {
-        raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-        mtimeMs = statSync(file).mtimeMs;
+        const st = lstatSync(file);
+        if (!st.isFile() || st.size > MAX_REGISTRY_BYTES) continue;
+        mtimeMs = st.mtimeMs;
+        parsed = JSON.parse(readFileSync(file, "utf8"));
       } catch {
         continue;
       }
-      const id = typeof raw.sessionId === "string" && raw.sessionId ? raw.sessionId : null;
+      if (!isRecord(parsed)) continue;
+      const id = typeof parsed.sessionId === "string" && parsed.sessionId ? parsed.sessionId : null;
       if (!id) continue;
-      const pid = Number(raw.pid ?? n.slice(0, -5));
+      const pid = Number(parsed.pid ?? n.slice(0, -5));
       if (!Number.isInteger(pid) || pid <= 0 || !pidAlive(pid)) continue;
       const startedAt =
-        typeof raw.startedAt === "number"
-          ? raw.startedAt
-          : typeof raw.startedAt === "string" && Number.isFinite(Date.parse(raw.startedAt))
-            ? Date.parse(raw.startedAt)
+        typeof parsed.startedAt === "number"
+          ? parsed.startedAt
+          : typeof parsed.startedAt === "string" && Number.isFinite(Date.parse(parsed.startedAt))
+            ? Date.parse(parsed.startedAt)
             : mtimeMs;
+      const cwd = typeof parsed.cwd === "string" && parsed.cwd ? redactSecrets(tilde(parsed.cwd)) : undefined;
+      const title = redactOpt(parsed.name);
+      const status = redactOpt(parsed.status);
       out.push({
         harness: "claude-code",
         id,
         live: true,
         pid,
-        ...(typeof raw.cwd === "string" && raw.cwd ? { cwd: tilde(raw.cwd) } : {}),
-        ...(typeof raw.name === "string" && raw.name.trim() ? { title: raw.name.trim() } : {}),
-        ...(typeof raw.status === "string" && raw.status ? { status: raw.status } : {}),
+        ...(cwd ? { cwd } : {}),
+        ...(title ? { title } : {}),
+        ...(status ? { status } : {}),
         startedAt,
         lastAt: mtimeMs,
       });
@@ -140,22 +173,32 @@ export async function queryDaemonStatus(state: string, env: NodeJS.ProcessEnv = 
   const sock = socketPath(state, env);
   if (process.platform !== "win32" && !existsSync(sock)) return null;
   const reply = await ask(sock, { op: "status" }, 250);
-  return reply?.op === "status" ? (reply.status as Status) : null;
+  return reply?.op === "status" && isRecord(reply.status) ? (reply.status as unknown as Status) : null;
 }
 
-function mapDaemonStatus(st: Status | null): DaemonInfo | null {
-  if (!st) return null;
+/** Defensively map an untrusted daemon status payload into `DaemonInfo`. */
+export function mapDaemonStatus(st: unknown): DaemonInfo | null {
+  if (!isRecord(st)) return null;
+  const rawAtts = Array.isArray(st.attentions) ? st.attentions : [];
+  const attentions = rawAtts
+    .filter(
+      (a): a is { session: string; id: string } =>
+        isRecord(a) && typeof a.session === "string" && typeof a.id === "string",
+    )
+    .map((a) => ({ session: a.session, id: a.id }));
   return {
     running: true,
-    pid: st.pid,
-    version: st.version,
-    busy: st.busy,
-    midTurn: st.mid_turn,
-    waiting: st.waiting,
-    attentions: st.attentions,
-    sdk: st.sdk,
+    ...(typeof st.pid === "number" ? { pid: st.pid } : {}),
+    ...(typeof st.version === "string" ? { version: st.version } : {}),
+    ...(typeof st.busy === "string" || st.busy === null ? { busy: st.busy } : {}),
+    midTurn: stringList(st.mid_turn),
+    waiting: stringList(st.waiting),
+    attentions,
+    sdk: stringList(st.sdk),
   };
 }
+
+const yieldTurn = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 /** Stateful incremental collector for `sessionpipe top`. */
 export class TopSource {
@@ -170,7 +213,6 @@ export class TopSource {
   private readonly windowMs: number;
   private readonly maxSessions: number;
   private readonly backfillEveryMs: number;
-  private initialized = false;
   private lastBackfillAt = 0;
   private cachedBackfill: LiveRegistryRow[] = [];
 
@@ -190,52 +232,73 @@ export class TopSource {
   /** Poll outbox deltas, live registries, recent harness sessions, and daemon status. */
   async poll(now = Date.now()): Promise<TopPollResult> {
     const events = this.readOutboxDelta();
-    const registry = this.readRegistry(now);
-    const daemon = mapDaemonStatus(await this.getDaemonStatus());
+    const registry = await this.readRegistry(now);
+    let rawDaemon: unknown = null;
+    try {
+      rawDaemon = await this.getDaemonStatus();
+    } catch {
+      rawDaemon = null;
+    }
+    const daemon = mapDaemonStatus(rawDaemon);
     return { events, registry, daemon };
   }
 
   private readOutboxDelta(): Event[] {
-    const refs = this.outbox.sessions().slice(0, this.maxSessions);
+    let refs: ReturnType<Outbox["sessions"]>;
+    try {
+      refs = this.outbox.sessions().slice(0, this.maxSessions);
+    } catch {
+      return [];
+    }
     const batch: Event[] = [];
     for (const ref of refs) {
       const k = `${ref.harness}/${ref.session}`;
+      const file = this.outbox.file(ref);
+      let size = 0;
+      try {
+        const st = statSync(file);
+        if (!st.isFile()) continue;
+        size = st.size;
+      } catch {
+        continue;
+      }
       let from = this.offsets.get(k);
-      if (from === undefined) {
-        if (!this.initialized) {
-          const file = this.outbox.file(ref);
-          let size = 0;
-          try {
-            size = statSync(file).size;
-          } catch {
-            continue;
-          }
-          from = size > INITIAL_TAIL_BYTES ? alignToNextLine(file, size - INITIAL_TAIL_BYTES) : 0;
-        } else {
-          from = 0;
-        }
+      // Bound any newly-seen session or truncated/rotated file to INITIAL_TAIL_BYTES.
+      if (from === undefined || size < from) {
+        from = size > INITIAL_TAIL_BYTES ? alignToNextLine(file, size - INITIAL_TAIL_BYTES) : 0;
       }
       for (;;) {
-        const { events, offset } = this.outbox.read(ref, from, 500);
-        from = offset;
-        batch.push(...events);
-        if (events.length < 500) break;
+        let got: { events: Event[]; offset: number };
+        try {
+          got = this.outbox.read(ref, from, 500);
+        } catch {
+          break;
+        }
+        from = got.offset;
+        for (const raw of got.events) {
+          const valid = normalizeEvent(raw);
+          if (valid) batch.push(valid);
+        }
+        if (got.events.length < 500) break;
       }
       this.offsets.set(k, from);
     }
-    this.initialized = true;
     return batch.sort((a, b) => a.time.localeCompare(b.time));
   }
 
-  private readRegistry(now: number): LiveRegistryRow[] {
+  private async readRegistry(now: number): Promise<LiveRegistryRow[]> {
     const byKey = new Map<string, LiveRegistryRow>();
-    // 1. Refresh recent sessions from detected adapters periodically (local files only).
+    // 1. Refresh recent sessions from detected adapters periodically, yielding between
+    //    adapters so disk scans never block keyboard input or redraws.
     if (!this.lastBackfillAt || now - this.lastBackfillAt >= this.backfillEveryMs) {
       this.lastBackfillAt = now;
       const since = now - this.windowMs;
       const rows: LiveRegistryRow[] = [];
+      let scanned = 0;
       for (const a of this.adapters) {
         if (!a.detect(this.env)) continue;
+        if (scanned > 0) await yieldTurn();
+        scanned++;
         let found: ReturnType<Adapter["backfill"]>;
         try {
           found = a.backfill(since, this.env);
@@ -244,15 +307,20 @@ export class TopSource {
         }
         for (const r of found) {
           const live = a.name === "codex" ? this.isThreadLocked(r.session.id, this.env) : false;
+          const cwd = r.session.cwd ? redactSecrets(tilde(r.session.cwd)) : undefined;
+          const repo = redactOpt(r.session.repo);
+          const branch = redactOpt(r.session.branch);
+          const model = redactOpt(r.session.model);
+          const title = redactOpt(r.session.title);
           rows.push({
             harness: a.name,
             id: r.session.id,
             live,
-            ...(r.session.cwd ? { cwd: tilde(r.session.cwd) } : {}),
-            ...(r.session.repo ? { repo: r.session.repo } : {}),
-            ...(r.session.branch ? { branch: r.session.branch } : {}),
-            ...(r.session.model ? { model: r.session.model } : {}),
-            ...(r.session.title ? { title: r.session.title } : {}),
+            ...(cwd ? { cwd } : {}),
+            ...(repo ? { repo } : {}),
+            ...(branch ? { branch } : {}),
+            ...(model ? { model } : {}),
+            ...(title ? { title } : {}),
             startedAt: r.started_at,
             lastAt: r.last_at,
             ...(r.turns !== undefined ? { turns: r.turns } : {}),
@@ -263,7 +331,7 @@ export class TopSource {
     }
     for (const r of this.cachedBackfill) byKey.set(`${r.harness}:${r.id}`, r);
 
-    // 2. Live Claude Code process registry (runs every tick, very fast).
+    // 2. Live Claude Code process registry (runs every tick, fast bounded reads).
     const claudeLive = readClaudeLiveRegistry(this.getClaudeDirs(this.env), this.pidAlive);
     for (const r of claudeLive) {
       const key = `${r.harness}:${r.id}`;
