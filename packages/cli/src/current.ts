@@ -129,6 +129,10 @@ export interface CurrentDeps {
 }
 
 const LOOK_MS = 500;
+/** Consecutive `null` status answers required before deciding a running service stopped. */
+const MISS_LIMIT = 4;
+/** How long a receiver must stay in an error state before `update` stops waiting on it. */
+const ERROR_SETTLE_MS = 5000;
 
 type Receiver = Status["receivers"][number];
 /** The service has had an answer from this receiver since it started, and nothing is
@@ -405,13 +409,62 @@ export async function bringCurrent(d: CurrentDeps, o: { installed?: boolean } = 
     } else d.say({ mark: "ok", text: `the background service runs sessionpipe ${target}` });
 
     // --- 4. a look: it has heard from its receivers ----------------------------------------
-    heard = await d.status();
+    let misses = 0;
+    const pollHeard = async (): Promise<Status | null> => {
+      const s = await d.status();
+      misses = s ? 0 : misses + 1;
+      return s;
+    };
+    heard = await pollHeard();
+    while (!heard && misses < MISS_LIMIT) {
+      await d.sleep(LOOK_MS);
+      heard = await pollHeard();
+    }
     if (heard && !heard.receivers.every(hears)) {
       d.say({
         mark: "info",
         text: `waiting for ${hosts(heard.receivers.filter((r) => !hears(r)))} to answer the background service…`,
       });
-      heard = await until(d, d.heardMs ?? 40_000, d.status, (s) => !s || s.receivers.every(hears));
+      const errorSince = new Map<string, number>();
+      const settled = (s: Status): boolean => {
+        const now = d.now();
+        return s.receivers.every((r) => {
+          const key = `${r.url}\0${r.machine}`;
+          if (hears(r)) {
+            errorSince.delete(key);
+            return true;
+          }
+          if (!r.last_error) {
+            errorSince.delete(key);
+            return false;
+          }
+          const since = errorSince.get(key) ?? now;
+          errorSince.set(key, since);
+          return now - since >= ERROR_SETTLE_MS;
+        });
+      };
+      // Keep the last non-null snapshot across a single transient miss, and stop waiting
+      // once every receiver has either answered or stayed in an error state for 5 s.
+      let lastSeen: Status = heard;
+      const end = d.now() + (d.heardMs ?? 40_000);
+      for (;;) {
+        const s = await pollHeard();
+        if (s) {
+          lastSeen = s;
+          if (settled(s)) {
+            heard = s;
+            break;
+          }
+        } else if (misses >= MISS_LIMIT) {
+          heard = null;
+          break;
+        }
+        if (d.now() >= end) {
+          heard = lastSeen;
+          break;
+        }
+        await d.sleep(LOOK_MS);
+      }
     }
     if (!heard)
       return {

@@ -680,8 +680,9 @@ describe("stdio MCP door (sessionpipe mcp)", () => {
     }
     expect(manyOut).toHaveLength(18);
 
-    // 4. mcpMain smoke check
+    // 4. mcpMain smoke check + interactive TTY stderr hint (never printed on piped stdin)
     const out: string[] = [];
+    const pipedErr: string[] = [];
     const input = Readable.from([
       "\n",
       `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
@@ -690,12 +691,28 @@ describe("stdio MCP door (sessionpipe mcp)", () => {
     await mcpMain("0.19.1", makeCtx().stateDir, {
       input,
       write: (l) => out.push(l),
+      err: (l) => pipedErr.push(l),
+      stdinTty: false,
       statusReport: async () => ({}),
       doctorReport: async () => ({}),
       poolReport: async () => ({}),
     });
     expect(out).toHaveLength(1);
+    expect(pipedErr).toEqual([]);
     expect(JSON.parse(out[0]!)).toMatchObject({ id: 1, result: { structuredContent: { version: "0.19.1" } } });
+
+    const ttyOut: string[] = [];
+    const ttyErr: string[] = [];
+    await main(["mcp"], {
+      out: (s = "") => ttyOut.push(s),
+      err: (s) => ttyErr.push(s),
+      exit: () => {},
+      stdin: Readable.from([]),
+      stdinTty: true,
+    });
+    expect(ttyOut).toEqual([]);
+    expect(ttyErr).toHaveLength(1);
+    expect(ttyErr[0]).toContain("sessionpipe mcp: listening for JSON-RPC 2.0 on stdio");
 
     // 5. End-to-end through `cli.ts main(["mcp"])` calling status, doctor, and pool without clobbering globals
     const prevExit = process.exitCode;

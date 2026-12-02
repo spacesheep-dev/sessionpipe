@@ -982,4 +982,33 @@ describe("what a headless run's end means (outcome)", () => {
       }),
     );
   });
+
+  it("uses wait=1 on the first poll for fast startup confirmation, then wait=25 once connected, and aborts with a clear message", async () => {
+    const waits: string[] = [];
+    const reasons: unknown[] = [];
+    poll.mockImplementationOnce(async (u) => {
+      waits.push(new URL(String(u)).searchParams.get("wait") ?? "");
+      return new Response(null, { status: 204 });
+    });
+    poll.mockImplementationOnce(
+      (u, init) =>
+        new Promise((_resolve, reject) => {
+          waits.push(new URL(String(u)).searchParams.get("wait") ?? "");
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              reasons.push(init.signal?.reason);
+              reject(init.signal?.reason ?? new Error("aborted"));
+            },
+            { once: true },
+          );
+        }),
+    );
+    await start();
+    expect(waits).toEqual(["1", "25"]);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(reasons[0]).toBeInstanceOf(Error);
+    expect((reasons[0] as Error).message).toBe("poll timed out after 35 s");
+    expect(state().last_error).toBe("poll timed out after 35 s");
+  });
 });

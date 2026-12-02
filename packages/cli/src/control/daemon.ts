@@ -1661,7 +1661,7 @@ export class ControlDaemon {
       this.aborts.add(ctl);
       // A poll held past wait + 10 s is a dead connection (a laptop that slept, a
       // network that changed): give up on it and ask again.
-      const t = setTimeout(() => ctl.abort(), POLL_ABORT_MS);
+      const t = setTimeout(() => ctl.abort(new Error("poll timed out after 35 s")), POLL_ABORT_MS);
       // The abort is what ends the request, and it can end nothing (NeverEnded). So ten
       // seconds after it this round is over whether or not its request is, the answer
       // or the reading of it: what is left is left behind, and the next round asks on
@@ -1679,7 +1679,9 @@ export class ControlDaemon {
       try {
         const u = new URL(r.control);
         u.searchParams.set("machine", r.machine);
-        u.searchParams.set("wait", "25");
+        // First poll after start uses a 1 s wait so a healthy receiver confirms quickly
+        // (e.g. during `sessionpipe update`); steady-state polls hold for 25 s.
+        u.searchParams.set("wait", st.last === null ? "1" : "25");
         const asked = this.deps.now();
         const res = await Promise.race([
           this.deps.fetch(u, { headers: { authorization: `Bearer ${r.token}` }, signal: ctl.signal }),

@@ -207,9 +207,13 @@ export interface Io {
   errTty?: boolean;
   /** Optional stdin stream for `sessionpipe mcp` (defaults to `process.stdin`). */
   stdin?: NodeJS.ReadableStream;
+  /** True when stdin is an interactive terminal (`process.stdin.isTTY`). */
+  stdinTty?: boolean;
 }
 
 let stdinStream: NodeJS.ReadableStream = process.stdin;
+let stdinIsTty = false;
+let errOut: (s: string) => void = print;
 
 const processIo = (): Io => ({
   out: print,
@@ -218,6 +222,7 @@ const processIo = (): Io => ({
   tty: !!process.stdout.isTTY,
   columns: process.stdout.columns,
   errTty: !!process.stderr.isTTY,
+  stdinTty: !!process.stdin.isTTY,
 });
 
 /** What these commands write is read by a program, so it is never coloured or folded:
@@ -250,6 +255,8 @@ export async function main(argv: string[], io: Io = processIo()): Promise<void> 
   out = people ? (s = "") => write(paint(ui, s)) : io.out;
   say = write;
   stdinStream = io.stdin ?? process.stdin;
+  stdinIsTty = !!io.stdinTty;
+  errOut = io.err;
   state = stateDir();
   try {
     await command(args[0] ?? "help");
@@ -407,11 +414,15 @@ function help(): void {
 
 async function mcpCommand(): Promise<void> {
   const mcpOut = out;
+  const mcpErr = errOut;
   const mcpState = state;
   const mcpStdin = stdinStream;
+  const mcpStdinTty = stdinIsTty;
   await mcpMain(VERSION, mcpState, {
     input: mcpStdin,
     write: (line) => mcpOut(line.trimEnd()),
+    err: mcpErr,
+    stdinTty: mcpStdinTty,
     statusReport: () => statusReport(),
     doctorReport: async () => (await checkup(true)).report,
     poolReport: async () => {

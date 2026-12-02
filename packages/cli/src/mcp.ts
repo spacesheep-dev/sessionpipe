@@ -226,10 +226,17 @@ export async function serveMcp(
 export interface McpMainIo {
   input: NodeJS.ReadableStream;
   write: (line: string) => void;
+  /** Optional stderr writer used to print a startup hint when run interactively on a TTY. */
+  err?: (line: string) => void;
+  /** True when stdin is an interactive terminal rather than an MCP client pipe. */
+  stdinTty?: boolean;
   statusReport: DoorContext["statusReport"];
   doctorReport: DoorContext["doctorReport"];
   poolReport: DoorContext["poolReport"];
 }
+
+export const MCP_TTY_HINT =
+  "sessionpipe mcp: listening for JSON-RPC 2.0 on stdio (add to your MCP client config; Ctrl-C to exit)\n";
 
 /** Entry point for `sessionpipe mcp`. */
 export async function mcpMain(
@@ -239,6 +246,7 @@ export async function mcpMain(
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
 ): Promise<void> {
+  if (io.stdinTty && io.err) io.err(MCP_TTY_HINT);
   await serveMcp(io.input, io.write, {
     version,
     stateDir,
