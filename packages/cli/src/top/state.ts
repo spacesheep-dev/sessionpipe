@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure state reducer and selectors for `sessionpipe top`. No filesystem, no timers, no
 // TTY I/O: every state transition is deterministic and directly unit-testable.
-import type { Event, LimitWindow } from "@sessionpipe/core";
+import { type Event, type LimitWindow, redactSecrets } from "@sessionpipe/core";
 import { clean } from "../style.js";
 import type { EventEntry, SessionRow, SessionStatus, SortMode, TokenUsage, TopAction, TopState } from "./types.js";
 
@@ -9,6 +9,10 @@ const TICKER_MAX = 50;
 const SESSION_EVENTS_MAX = 25;
 const RECENT_TOOLS_MAX = 8;
 const FILES_CHANGED_MAX = 12;
+const MAX_DATE_MS = 8.64e15;
+
+/** Maximum length for stored/exported prompt summaries (after secret redaction). */
+export const MAX_PROMPT_CHARS = 256;
 
 /** A session that has had no events for this long without a live process drops from
  *  "running" to "idle" so a crashed hook or killed terminal doesn't look active forever. */
@@ -34,35 +38,38 @@ export interface CreateTopStateOptions {
   showEnded?: boolean;
 }
 
+const cleanToken = (s: string): string => clean(s).replace(/\t/g, " ").trim();
+const cleanFilter = (s: string | null | undefined): string | null => (s ? cleanToken(s) || null : null);
+
 export function createTopState(o: CreateTopStateOptions): TopState {
   return {
     sessions: new Map(),
     ticker: [],
     daemon: null,
-    harnessesDetected: [...(o.harnessesDetected ?? [])],
-    harnessesHooked: [...(o.harnessesHooked ?? [])],
+    harnessesDetected: (o.harnessesDetected ?? []).map(cleanToken).filter(Boolean),
+    harnessesHooked: (o.harnessesHooked ?? []).map(cleanToken).filter(Boolean),
     selectedKey: null,
-    harnessFilter: o.harnessFilter ?? null,
+    harnessFilter: cleanFilter(o.harnessFilter),
     showEnded: o.showEnded ?? true,
     expanded: false,
     showHelp: false,
     sortBy: "status",
     now: o.now,
-    machine: o.machine,
-    version: o.version,
+    machine: cleanToken(o.machine),
+    version: cleanToken(o.version),
   };
 }
 
 /** Short, readable folder label from a working directory or git remote URL. */
 export function projectName(cwd?: string, repo?: string): string {
   if (cwd) {
-    const trimmed = clean(cwd).replace(/[\\/]+$/, "");
+    const trimmed = cleanToken(cwd).replace(/[\\/]+$/, "");
     if (!trimmed || trimmed === "~") return "~";
     const parts = trimmed.split(/[\\/]/).filter(Boolean);
     return parts.at(-1)!;
   }
   if (repo) {
-    const cleaned = clean(repo)
+    const cleaned = cleanToken(repo)
       .replace(/\/+$/, "")
       .replace(/\.git$/, "");
     const parts = cleaned.split(/[/:]/).filter(Boolean);
@@ -74,16 +81,30 @@ export function projectName(cwd?: string, repo?: string): string {
 function parseTime(iso: string | undefined, fallback: number): number {
   if (!iso) return fallback;
   const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? ms : fallback;
+  return Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS ? ms : fallback;
+}
+
+function formatClock(ms: number): string {
+  const safe = Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS ? ms : 0;
+  return new Date(safe).toISOString().slice(11, 19);
 }
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
 
+/** Sanitize and redact an untrusted string value (strips ANSI/OSC/CSI/bidi/control chars and secrets). */
 const str = (v: unknown): string | undefined => {
   if (typeof v !== "string") return undefined;
-  const c = clean(v).trim();
+  const c = redactSecrets(clean(v).replace(/\t/g, " ")).trim();
   return c || undefined;
 };
+
+/** Redact secrets first, then bound a prompt/reply summary so raw transcripts are never dumped. */
+export function capPrompt(v: unknown, max = MAX_PROMPT_CHARS): string | undefined {
+  const s = str(v);
+  if (!s) return undefined;
+  const chars = [...s];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : s;
+}
 
 /** Extract optional token and cost counters from an event's `data` block when present. */
 export function extractUsage(data: Record<string, unknown>): { usage: TokenUsage; cumulative: boolean } | null {
@@ -149,8 +170,10 @@ export function formatEventSummary(e: Event): string {
       return "heartbeat";
     case "session.ended":
       return `ended (${str(d.reason) ?? "exit"})`;
-    case "session.backfill":
-      return str(e.session.title) ? `backfill "${str(e.session.title)?.slice(0, 48)}"` : "backfill";
+    case "session.backfill": {
+      const title = str(e.session.title);
+      return title ? `backfill "${title.slice(0, 48)}"` : "backfill";
+    }
     case "session.forgotten":
       return "forgotten";
     case "turn.started": {
@@ -202,14 +225,14 @@ export function formatEventSummary(e: Event): string {
     case "limits.observed": {
       const wins = Array.isArray(d.windows) ? (d.windows as LimitWindow[]) : [];
       const first = wins[0];
-      return first ? `limits ${first.id} ${Math.round(first.used_percent)}%` : "limits observed";
+      return first ? `limits ${cleanToken(first.id)} ${Math.round(first.used_percent)}%` : "limits observed";
     }
     case "delegation.started":
       return `delegated to ${str(d.harness) ?? "agent"}`;
     case "delegation.ended":
       return `delegation ${d.ok === false ? "failed" : "done"}`;
     default:
-      return clean(e.type);
+      return cleanToken(e.type);
   }
 }
 
@@ -240,8 +263,10 @@ function pushEvent(row: SessionRow, entry: EventEntry): EventEntry[] {
 
 /** Apply one protocol event to a session row (returning a new row). */
 export function applyEvent(prev: SessionRow | undefined, e: Event, now: number): SessionRow {
+  const harnessName = cleanToken(e.harness.name);
+  const sessionId = cleanToken(e.session.id);
   const at = parseTime(e.time, now);
-  const base = prev ?? emptySession(e.harness.name, e.session.id, at);
+  const base = prev ?? emptySession(harnessName, sessionId, at);
   const d = e.data;
 
   const cwd = str(e.session.cwd) ?? base.cwd;
@@ -253,11 +278,11 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
   const project = projectName(cwd, repo);
 
   const entry: EventEntry = {
-    time: e.time.length >= 19 ? e.time.slice(11, 19) : new Date(at).toISOString().slice(11, 19),
+    time: formatClock(at),
     at,
-    harness: e.harness.name,
-    session: e.session.id,
-    type: e.type,
+    harness: harnessName,
+    session: sessionId,
+    type: cleanToken(e.type),
     summary: formatEventSummary(e),
   };
 
@@ -326,10 +351,11 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
       if (str(d.reason) === "error") {
         status = "attention";
         attention = {
-          id: str(d.turn_id) ?? e.id,
+          id: str(d.turn_id) ?? cleanToken(e.id),
           kind: "error",
           message: str(d.error) ?? "turn error",
           at,
+          source: "event",
         };
       } else {
         status = bg > 0 ? "running" : "idle";
@@ -340,8 +366,8 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
     case "turn.transcript": {
       const t = num(d.turn);
       if (t !== undefined) turns = Math.max(turns, t);
-      const u = str(d.user);
-      const a = str(d.assistant);
+      const u = capPrompt(d.user);
+      const a = capPrompt(d.assistant);
       if (u) lastPrompt = u;
       if (a) lastAssistant = a;
       break;
@@ -349,8 +375,8 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
     case "turn.progress": {
       const t = num(d.turn);
       if (t !== undefined) turns = Math.max(turns, t);
-      const u = str(d.user);
-      const a = str(d.assistant);
+      const u = capPrompt(d.user);
+      const a = capPrompt(d.assistant);
       if (u) lastPrompt = u;
       if (a) lastAssistant = a;
       if (status !== "permission" && status !== "attention") status = "running";
@@ -386,11 +412,14 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
           { tool, active: false, ok, ...(ms !== undefined ? { ms } : {}), ...(error ? { error } : {}), at },
         ].slice(-RECENT_TOOLS_MAX);
       }
-      if (attention) {
+      if (attention && at >= attention.at) {
         const callId = str(d.call_id);
         const agentId = str(d.agent_id) ?? "";
         const attAgent = attention.agentId ?? "";
-        if (callId === attention.id || agentId === attAgent) {
+        // When call_id is present, require an exact match against attention.id so a different
+        // tool call on the same thread never clears a still-pending permission prompt.
+        const clears = callId !== undefined ? callId === attention.id : agentId === attAgent;
+        if (clears) {
           attention = undefined;
           status = "running";
         }
@@ -417,12 +446,13 @@ export function applyEvent(prev: SessionRow | undefined, e: Event, now: number):
       const message = str(d.message);
       const agentId = str(d.agent_id);
       attention = {
-        id: str(d.attention_id) ?? e.id,
+        id: str(d.attention_id) ?? cleanToken(e.id),
         kind,
         ...(tool ? { tool } : {}),
         ...(message ? { message } : {}),
         ...(agentId ? { agentId } : {}),
         at,
+        source: "event",
       };
       status = kind === "permission" ? "permission" : "attention";
       live = true;
@@ -508,11 +538,14 @@ export function reduceTopState(state: TopState, action: TopAction): TopState {
     case "events": {
       if (!action.events.length) return { ...state, now: action.now };
       const sessions = new Map(state.sessions);
-      const ticker = [...state.ticker];
+      let ticker = [...state.ticker];
       for (const e of action.events) {
-        const key = `${e.harness.name}:${e.session.id}`;
+        const harness = cleanToken(e.harness.name);
+        const id = cleanToken(e.session.id);
+        const key = `${harness}:${id}`;
         if (e.type === "session.forgotten") {
           sessions.delete(key);
+          ticker = ticker.filter((ev) => !(ev.harness === harness && ev.session === id));
           continue;
         }
         const updated = applyEvent(sessions.get(key), e, action.now);
@@ -534,7 +567,9 @@ export function reduceTopState(state: TopState, action: TopAction): TopState {
       const sessions = new Map(state.sessions);
       const seenLive = new Set<string>();
       for (const r of action.rows) {
-        const key = `${r.harness}:${r.id}`;
+        const harness = cleanToken(r.harness);
+        const id = cleanToken(r.id);
+        const key = `${harness}:${id}`;
         if (r.live) seenLive.add(key);
         const existing = sessions.get(key);
         const cwd = str(r.cwd) ?? existing?.cwd;
@@ -557,7 +592,7 @@ export function reduceTopState(state: TopState, action: TopAction): TopState {
         } else {
           status = r.live ? (regRunning ? "running" : "idle") : "ended";
         }
-        const base = existing ?? emptySession(r.harness, r.id, startedAt);
+        const base = existing ?? emptySession(harness, id, startedAt);
         sessions.set(key, {
           ...base,
           status,
@@ -579,7 +614,7 @@ export function reduceTopState(state: TopState, action: TopAction): TopState {
           turns: Math.max(base.turns, r.turns ?? 0),
         });
       }
-      // Sessions that were previously live via registry PID and are no longer alive.
+      // Sessions whose live OS process exited can no longer hold a running turn or prompt.
       for (const [key, row] of sessions) {
         if (row.registryLive && !seenLive.has(key)) {
           sessions.set(key, {
@@ -587,7 +622,11 @@ export function reduceTopState(state: TopState, action: TopAction): TopState {
             registryLive: false,
             live: false,
             pid: undefined,
-            status: row.status === "permission" || row.status === "attention" ? row.status : "ended",
+            status: "ended",
+            attention: undefined,
+            currentTool: undefined,
+            turnStartedAt: undefined,
+            subagents: 0,
           });
         }
       }
@@ -596,12 +635,43 @@ export function reduceTopState(state: TopState, action: TopAction): TopState {
 
     case "daemon": {
       const d = action.daemon;
-      if (!d) return { ...state, daemon: null, now: action.now };
       const sessions = new Map(state.sessions);
-      const midSet = new Set(d.midTurn);
-      const waitSet = new Set(d.waiting);
-      const sdkSet = new Set(d.sdk);
-      const attMap = new Map(d.attentions.map((a) => [a.session, a.id]));
+      const prevDaemonAtts = new Map(
+        (state.daemon?.attentions ?? []).map((a) => [cleanToken(a.session), cleanToken(a.id)]),
+      );
+
+      if (!d) {
+        for (const [key, row] of sessions) {
+          if (row.attention?.source === "daemon") {
+            sessions.set(key, {
+              ...row,
+              attention: undefined,
+              status: row.turnStartedAt !== undefined || row.currentTool !== undefined ? "running" : "idle",
+            });
+          }
+        }
+        return clampSelection({ ...state, daemon: null, sessions, now: action.now });
+      }
+
+      const midSet = new Set(d.midTurn.map(cleanToken));
+      const waitSet = new Set(d.waiting.map(cleanToken));
+      const sdkSet = new Set(d.sdk.map(cleanToken));
+      const attMap = new Map(d.attentions.map((a) => [cleanToken(a.session), cleanToken(a.id)]));
+
+      // Clear attentions that the daemon previously held (or sourced) and no longer reports.
+      for (const [key, row] of sessions) {
+        if (!row.attention) continue;
+        const fromDaemon = row.attention.source === "daemon" || prevDaemonAtts.get(key) === row.attention.id;
+        if (fromDaemon && attMap.get(key) !== row.attention.id) {
+          sessions.set(key, {
+            ...row,
+            attention: undefined,
+            status:
+              midSet.has(key) || row.turnStartedAt !== undefined || row.currentTool !== undefined ? "running" : "idle",
+          });
+        }
+      }
+
       for (const key of new Set([...midSet, ...waitSet, ...sdkSet, ...attMap.keys()])) {
         const sep = key.indexOf(":");
         if (sep <= 0) continue;
@@ -613,7 +683,7 @@ export function reduceTopState(state: TopState, action: TopAction): TopState {
         let attention = existing.attention;
         if (attId) {
           status = "permission";
-          attention = existing.attention ?? { id: attId, kind: "permission", at: action.now };
+          attention = existing.attention ?? { id: attId, kind: "permission", at: action.now, source: "daemon" };
         } else if (midSet.has(key) && status !== "permission" && status !== "attention") {
           status = "running";
         } else if ((waitSet.has(key) || sdkSet.has(key)) && status === "ended") {
@@ -667,7 +737,7 @@ export function reduceTopState(state: TopState, action: TopAction): TopState {
     }
 
     case "setHarness":
-      return clampSelection({ ...state, harnessFilter: action.harness });
+      return clampSelection({ ...state, harnessFilter: cleanFilter(action.harness) });
 
     case "toggleEnded":
       return clampSelection({ ...state, showEnded: !state.showEnded });
@@ -780,7 +850,7 @@ export function snapshotJson(state: TopState): Record<string, unknown> {
       ...(s.subagents > 0 ? { subagents: s.subagents } : {}),
       ...(s.attention !== undefined ? { attention: s.attention } : {}),
       ...(s.usage !== undefined ? { usage: s.usage } : {}),
-      ...(s.lastPrompt !== undefined ? { last_prompt: s.lastPrompt } : {}),
+      ...(s.lastPrompt !== undefined ? { last_prompt: capPrompt(s.lastPrompt) } : {}),
       ...(s.filesChanged.length ? { files_changed: s.filesChanged } : {}),
     })),
     recent_events: state.ticker.filter((e) => !state.harnessFilter || e.harness === state.harnessFilter).slice(-20),

@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Interactive TTY and one-shot snapshot runner for `sessionpipe top`. Separates
 // terminal I/O behind `TopRuntime` so the whole lifecycle — alternate screen buffer,
-// resize, raw-mode keys, clean signal teardown, and snapshot modes — is testable.
+// resize, raw-mode keys, clean signal/EOF teardown, error isolation, and snapshot modes
+// — is deterministic and testable.
 import os from "node:os";
 import { machineName, readConfig } from "@sessionpipe/core";
 import { Refusal } from "../refusal.js";
-import type { Ui } from "../style.js";
-import { parseKeys } from "./keys.js";
+import { clean, type Ui } from "../style.js";
+import { KeyParser } from "./keys.js";
 import { renderTop } from "./render.js";
 import { detectHarnesses, type TopPollResult, TopSource } from "./source.js";
 import { createTopState, reduceTopState, snapshotJson } from "./state.js";
+import type { KeyCommand } from "./types.js";
 
 export const ENTER_ALT = "\x1b[?1049h\x1b[?25l";
-export const LEAVE_ALT = "\x1b[?25h\x1b[?1049l";
+export const SHOW_CURSOR = "\x1b[?25h";
+export const EXIT_ALT = "\x1b[?1049l";
+export const LEAVE_ALT = `${SHOW_CURSOR}${EXIT_ALT}`;
 export const DEFAULT_INTERVAL_MS = 500;
 export const MIN_INTERVAL_MS = 100;
+export const ESC_FLUSH_MS = 50;
 
 export interface TopOptions {
   once: boolean;
@@ -79,9 +84,11 @@ export interface TopRuntime {
   rows: () => number;
   setRawMode?: (raw: boolean) => void;
   onData: (fn: (chunk: Buffer | string) => void) => () => void;
+  onEnd?: (fn: () => void) => () => void;
   onResize: (fn: () => void) => () => void;
   onSignal: (fn: () => void) => () => void;
   onInterval: (fn: () => void, ms: number) => () => void;
+  onTimeout?: (fn: () => void, ms: number) => () => void;
   now: () => number;
   poll: (now: number) => Promise<TopPollResult>;
   machine: string;
@@ -96,8 +103,8 @@ export interface ProcessStreams {
     setRawMode?: (mode: boolean) => unknown;
     resume: () => unknown;
     pause: () => unknown;
-    on: (ev: "data", fn: (chunk: Buffer | string) => void) => unknown;
-    off: (ev: "data", fn: (chunk: Buffer | string) => void) => unknown;
+    on: (ev: "data" | "end" | "close", fn: (chunk: Buffer | string) => void) => unknown;
+    off: (ev: "data" | "end" | "close", fn: (chunk: Buffer | string) => void) => unknown;
   };
   stdout?: {
     columns?: number | undefined;
@@ -107,8 +114,8 @@ export interface ProcessStreams {
     off: (ev: "resize", fn: () => void) => unknown;
   };
   proc?: {
-    on: (ev: "SIGINT" | "SIGTERM" | "SIGWINCH", fn: () => void) => unknown;
-    off: (ev: "SIGINT" | "SIGTERM" | "SIGWINCH", fn: () => void) => unknown;
+    on: (ev: "SIGINT" | "SIGTERM" | "SIGHUP" | "SIGWINCH", fn: () => void) => unknown;
+    off: (ev: "SIGINT" | "SIGTERM" | "SIGHUP" | "SIGWINCH", fn: () => void) => unknown;
   };
   platform?: NodeJS.Platform;
   source?: TopSource;
@@ -149,6 +156,15 @@ export function processTopRuntime(o: {
         stdin.pause();
       };
     },
+    onEnd: (fn) => {
+      const done = () => fn();
+      stdin.on("end", done);
+      stdin.on("close", done);
+      return () => {
+        stdin.off("end", done);
+        stdin.off("close", done);
+      };
+    },
     onResize: (fn) => {
       stdout.on("resize", fn);
       if (platform !== "win32") proc.on("SIGWINCH", fn);
@@ -160,14 +176,20 @@ export function processTopRuntime(o: {
     onSignal: (fn) => {
       proc.on("SIGINT", fn);
       proc.on("SIGTERM", fn);
+      if (platform !== "win32") proc.on("SIGHUP", fn);
       return () => {
         proc.off("SIGINT", fn);
         proc.off("SIGTERM", fn);
+        if (platform !== "win32") proc.off("SIGHUP", fn);
       };
     },
     onInterval: (fn, ms) => {
       const id = setInterval(fn, ms);
       return () => clearInterval(id);
+    },
+    onTimeout: (fn, ms) => {
+      const id = setTimeout(fn, ms);
+      return () => clearTimeout(id);
     },
     now: () => Date.now(),
     poll: (now) => source.poll(now),
@@ -212,69 +234,136 @@ export async function topMain(argv: readonly string[], ui: Ui, rt: TopRuntime): 
 
   const interactive = !opts.once && rt.isTTY && rt.stdinTTY;
   if (!interactive) {
-    const width = rt.isTTY ? Math.max(48, rt.columns()) : 100;
+    const width = rt.isTTY ? Math.max(30, rt.columns()) : 100;
     rt.say(renderTop(state, ui, { width, interactive: false }));
     return;
   }
 
   const draw = (): void => {
-    const frame = renderTop(state, ui, {
-      width: Math.max(48, rt.columns()),
-      height: Math.max(12, rt.rows()),
+    const raw = renderTop(state, ui, {
+      width: Math.max(30, rt.columns()),
+      height: Math.max(10, rt.rows()),
       interactive: true,
     });
-    rt.write(formatFrame(frame));
+    // Enforce the same output boundary as cli.ts: strip every escape/control/bidi sequence
+    // except style.ts's own SGR colours before framing for the terminal.
+    rt.write(formatFrame(clean(raw, { breaks: true, colour: true })));
+  };
+
+  const safeDraw = (): void => {
+    try {
+      draw();
+    } catch {}
   };
 
   let polling = false;
   let closed = false;
+  let restored = false;
+  let cancelEsc: (() => void) | null = null;
+  const cleanups: (() => void)[] = [];
+  const parser = new KeyParser();
+  const scheduleTimeout =
+    rt.onTimeout ??
+    ((fn: () => void, ms: number) => {
+      const id = setTimeout(fn, ms);
+      return () => clearTimeout(id);
+    });
 
-  await new Promise<void>((resolve) => {
-    const cleanups: (() => void)[] = [];
-    const finish = (): void => {
-      if (closed) return;
-      closed = true;
-      for (const fn of cleanups) fn();
+  const teardown = (): void => {
+    if (restored) return;
+    restored = true;
+    closed = true;
+    if (cancelEsc) {
+      try {
+        cancelEsc();
+      } catch {}
+      cancelEsc = null;
+    }
+    for (const fn of cleanups.splice(0)) {
+      try {
+        fn();
+      } catch {}
+    }
+    try {
       rt.setRawMode?.(false);
-      rt.write(LEAVE_ALT);
-      resolve();
-    };
+    } catch {}
+    try {
+      rt.write(SHOW_CURSOR);
+    } catch {}
+    try {
+      rt.write(EXIT_ALT);
+    } catch {}
+  };
 
-    rt.write(ENTER_ALT);
-    rt.setRawMode?.(true);
-    draw();
+  try {
+    await new Promise<void>((resolve) => {
+      const finish = (): void => {
+        if (closed) return;
+        teardown();
+        resolve();
+      };
 
-    cleanups.push(
-      rt.onSignal(finish),
-      rt.onResize(() => {
-        state = reduceTopState(state, { type: "tick", now: rt.now() });
-        draw();
-      }),
-      rt.onData((chunk) => {
-        for (const cmd of parseKeys(chunk)) {
+      const applyCommands = (cmds: readonly KeyCommand[]): boolean => {
+        for (const cmd of cmds) {
           if (cmd.kind === "quit") {
             finish();
-            return;
+            return true;
           }
           state = reduceTopState(state, cmd.action);
         }
-        draw();
-      }),
-      rt.onInterval(() => {
-        if (polling || closed) return;
-        polling = true;
-        const t = rt.now();
-        void rt
-          .poll(t)
-          .then((res) => {
-            if (closed) return;
-            state = applyPoll(state, res, t);
-            draw();
-          })
-          .finally(() => {
-            polling = false;
-          });
-      }, opts.intervalMs),
-    );
-  });
+        return false;
+      };
+
+      rt.write(ENTER_ALT);
+      rt.setRawMode?.(true);
+      draw();
+
+      cleanups.push(
+        rt.onSignal(finish),
+        ...(rt.onEnd ? [rt.onEnd(finish)] : []),
+        rt.onResize(() => {
+          state = reduceTopState(state, { type: "tick", now: rt.now() });
+          safeDraw();
+        }),
+        rt.onData((chunk) => {
+          if (cancelEsc) {
+            cancelEsc();
+            cancelEsc = null;
+          }
+          const cmds = parser.feed(chunk);
+          if (applyCommands(cmds)) return;
+          if (cmds.length) safeDraw();
+          if (parser.hasPending()) {
+            cancelEsc = scheduleTimeout(() => {
+              cancelEsc = null;
+              if (closed) return;
+              const flushed = parser.flush();
+              if (flushed.length) {
+                applyCommands(flushed);
+                safeDraw();
+              }
+            }, ESC_FLUSH_MS);
+          }
+        }),
+        rt.onInterval(() => {
+          if (polling || closed) return;
+          polling = true;
+          const t = rt.now();
+          void rt
+            .poll(t)
+            .then((res) => {
+              if (closed) return;
+              state = applyPoll(state, res, t);
+              safeDraw();
+            })
+            .catch(() => {})
+            .finally(() => {
+              polling = false;
+            });
+        }, opts.intervalMs),
+      );
+    });
+  } finally {
+    teardown();
+  }
 }

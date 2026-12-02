@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Event } from "@sessionpipe/core";
 import { describe, expect, it } from "vitest";
-import { makeUi, PLAIN, plain } from "../src/style.js";
+import { cols, makeUi, PLAIN, plain } from "../src/style.js";
 import { fit, formatCost, formatTokens, formatUsage, renderTop, shortModel } from "../src/top/render.js";
 import { createTopState, reduceTopState } from "../src/top/state.js";
 
@@ -398,9 +398,10 @@ describe("renderTop", () => {
     expect(minOut).toContain("model unknown");
     expect(minOut).toContain("waiting for response");
 
-    // Help overlay in both interactive and non-interactive modes
+    // Help overlay in both interactive and non-interactive modes (plus ASCII mode)
     const helpState = reduceTopState(s, { type: "toggleHelp" });
     expect(renderTop(helpState, PLAIN, { width: 80, interactive: false })).toContain("Keyboard shortcuts");
+    expect(plain(renderTop(helpState, ASCII_UI, { width: 80, interactive: false }))).toContain("j / k");
     const helpInteractive = renderTop(helpState, PLAIN, { width: 80, height: 20, interactive: true });
     expect(helpInteractive).toContain("Keyboard shortcuts");
     expect(helpInteractive.split("\n")).toHaveLength(20);
@@ -486,5 +487,77 @@ describe("renderTop", () => {
     const detailTight = plain(renderTop(detail, PLAIN, { width: 90, height: 12, interactive: true }));
     expect(detailTight).toContain("SESSION DETAIL");
     expect(detailTight).not.toContain("recent events:");
+  });
+
+  it("never exceeds viewport width or height at narrow 40x12 and 50x15 terminals and replaces tabs", () => {
+    expect(fit("a\tb\tc", 10, true)).toBe("a b c");
+
+    let s = createTopState({
+      machine: "my-very-long-workstation-hostname.local",
+      version: "0.19.1",
+      now: T0 + 15_000,
+      harnessesDetected: ["claude-code", "codex", "gemini-cli"],
+    });
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0 + 15_000,
+      events: [
+        ev({
+          type: "attention.needed",
+          harness: { name: "claude-code" },
+          session: {
+            id: "s-long-id-1234567890",
+            seq: 1,
+            cwd: "~/work/very-long-project-folder",
+            title: "Tab\tTitle\tHere",
+          },
+          data: { attention_id: "a1", kind: "permission", tool: "Bash", message: "run\tlong command with args" },
+        }),
+        ev({
+          type: "attention.needed",
+          harness: { name: "codex" },
+          session: { id: "s2", seq: 1, cwd: "~/api" },
+          data: { attention_id: "a2", kind: "question", message: "which branch?" },
+        }),
+        ev({
+          type: "turn.started",
+          harness: { name: "gemini-cli" },
+          session: { id: "s3", seq: 1, cwd: "~/web" },
+        }),
+      ],
+    });
+
+    for (const [width, height] of [
+      [40, 12],
+      [50, 15],
+      [60, 18],
+    ] as const) {
+      for (const variant of [
+        s,
+        reduceTopState(s, { type: "toggleDetail" }),
+        reduceTopState(s, { type: "toggleHelp" }),
+      ]) {
+        const frame = renderTop(variant, COLOR_UI, { width, height, interactive: true });
+        expect(frame).not.toContain("\t");
+        const lines = frame.split("\n");
+        expect(lines.length).toBeLessThanOrEqual(height);
+        for (const line of lines) {
+          expect(cols(line)).toBeLessThanOrEqual(width);
+        }
+      }
+    }
+
+    // Narrow 40x12 ticker with attention event + non-attention event (exercises compact ticker branch)
+    const tickerOnly = reduceTopState(createTopState({ machine: "m", version: "1", now: T0 }), {
+      type: "events",
+      now: T0,
+      events: [
+        ev({ type: "session.heartbeat", session: { id: "s1", seq: 1 } }),
+        ev({ type: "attention.needed", session: { id: "s1", seq: 2 }, data: { kind: "permission", message: "ok?" } }),
+      ],
+    });
+    const narrowTicker = renderTop(tickerOnly, COLOR_UI, { width: 40, height: 15, interactive: true });
+    for (const line of narrowTicker.split("\n")) expect(cols(line)).toBeLessThanOrEqual(40);
+    expect(plain(narrowTicker)).toContain("permission: ok?");
   });
 });

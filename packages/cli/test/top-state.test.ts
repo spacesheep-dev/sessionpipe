@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Event } from "@sessionpipe/core";
 import { describe, expect, it } from "vitest";
-import { parseKeys } from "../src/top/keys.js";
+import { KeyParser, parseKeys } from "../src/top/keys.js";
 import {
   availableHarnesses,
+  capPrompt,
   createTopState,
   extractUsage,
   formatEventSummary,
+  MAX_PROMPT_CHARS,
   projectName,
   reduceTopState,
   STALE_RUNNING_MS,
@@ -504,9 +506,10 @@ describe("reduceTopState", () => {
     });
     expect(s.sessions.get("gemini-cli:old-2")?.status).toBe("idle");
 
-    // Registry disappearance ends formerly registryLive sessions, keeping permission status.
+    // Registry disappearance ends formerly registryLive sessions and clears stale prompts.
     s = reduceTopState(s, { type: "registry", now: T0 + 3000, rows: [] });
-    expect(s.sessions.get("claude-code:live-1")?.status).toBe("permission");
+    expect(s.sessions.get("claude-code:live-1")?.status).toBe("ended");
+    expect(s.sessions.get("claude-code:live-1")?.attention).toBeUndefined();
     expect(s.sessions.get("codex:live-2")?.status).toBe("ended");
 
     // Staleness tick drops non-registry running session to idle after STALE_RUNNING_MS.
@@ -791,5 +794,253 @@ describe("reduceTopState", () => {
     // snapshotJson without cwd (session "a" has no cwd)
     const snap = snapshotJson(s) as { sessions: Record<string, unknown>[] };
     expect(snap.sessions.find((r) => r.id === "a")?.cwd).toBeUndefined();
+  });
+
+  it("handles split escape sequences and ignores Alt+key chords in KeyParser", () => {
+    const p = new KeyParser();
+    // Split Up Arrow: ESC then [A
+    expect(p.feed("\x1b")).toEqual([]);
+    expect(p.hasPending()).toBe(true);
+    expect(p.feed("[A")).toEqual([{ kind: "action", action: { type: "move", delta: -1 } }]);
+    expect(p.hasPending()).toBe(false);
+
+    // Split CSI: ESC[ then A (must NOT trigger toggleEnded)
+    expect(p.feed("\x1b[")).toEqual([]);
+    expect(p.feed("A")).toEqual([{ kind: "action", action: { type: "move", delta: -1 } }]);
+
+    // Split SS3: ESCO then B, and unknown SS3 ESCOZ ignored
+    expect(p.feed("\x1bO")).toEqual([]);
+    expect(p.feed("B")).toEqual([{ kind: "action", action: { type: "move", delta: 1 } }]);
+    expect(p.feed("\x1bOZ")).toEqual([]);
+
+    // Split CSI with parameters: ESC[1;5 then C -> ignored
+    expect(p.feed("\x1b[1;5")).toEqual([]);
+    expect(p.hasPending()).toBe(true);
+    expect(p.feed("C")).toEqual([]);
+    expect(p.hasPending()).toBe(false);
+
+    // Overlong malformed CSI (exceeds MAX_ESC_SEQ) is dropped without buffering forever
+    expect(p.feed(`\x1b[${"1".repeat(20)}j`)).toEqual([{ kind: "action", action: { type: "move", delta: 1 } }]);
+    expect(p.feed(`\x1b[${"1".repeat(14)}`)).toEqual([]);
+    expect(p.hasPending()).toBe(false);
+
+    // Unknown single-char CSI (e.g. ESC[C right arrow) ignored
+    expect(p.feed("\x1b[C")).toEqual([]);
+
+    // Unrecognized Alt+key chords (ESC + printable) are ignored cleanly
+    expect(p.feed("\x1ba\x1bq\x1bf")).toEqual([]);
+
+    // Double Esc emits closeOverlay immediately for the first and buffers the second
+    expect(p.feed("\x1b\x1b")).toEqual([{ kind: "action", action: { type: "closeOverlay" } }]);
+    expect(p.flush()).toEqual([{ kind: "action", action: { type: "closeOverlay" } }]);
+
+    // Flushing an incomplete CSI sequence discards it silently
+    expect(p.feed("\x1b[")).toEqual([]);
+    expect(p.flush()).toEqual([]);
+  });
+
+  it("sanitizes adversarial OSC/CSI/bidi payloads, redacts secrets, caps prompts, and purges forgotten ticker entries", () => {
+    const osc52 = "\x1b]52;c;cHduZWQ=\x07";
+    const bidi = "\u202e";
+    const secret = "ghp_1234567890abcdefghijklmnopqrstuvwxyz1234";
+    let s = createTopState({
+      machine: `box${osc52}`,
+      version: "0.19.1",
+      now: T0,
+      harnessesDetected: [`claude-code${osc52}`],
+      harnessFilter: `claude-code${bidi}`,
+    });
+    expect(s.machine).toBe("box");
+    expect(s.harnessesDetected).toEqual(["claude-code"]);
+    expect(s.harnessFilter).toBe("claude-code");
+    expect(createTopState({ machine: "m", version: "1", now: T0, harnessFilter: osc52 }).harnessFilter).toBeNull();
+
+    const hugePrompt = `please rotate ${secret} ${"x".repeat(20_000)}`;
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0,
+      events: [
+        ev({
+          type: "turn.transcript",
+          time: `2026-12-01T${osc52}`,
+          harness: { name: `claude-code${osc52}` },
+          session: { id: `s1${bidi}`, seq: 1, title: `Deploy ${secret} ${osc52}` },
+          data: { turn: 1, user: hugePrompt, assistant: `ok ${secret}` },
+        }),
+        ev({
+          type: "session.heartbeat",
+          harness: { name: "codex" },
+          session: { id: "keep-me", seq: 1 },
+        }),
+      ],
+    });
+    const row = s.sessions.get("claude-code:s1")!;
+    expect(row.recentEvents[0]?.time).toBe("12:00:00");
+    expect(row.title).toContain("[redacted]");
+    expect(row.title).not.toContain(secret);
+    expect(row.title).not.toContain("\x1b");
+    expect(row.lastPrompt).toContain("[redacted]");
+    expect(row.lastPrompt).not.toContain(secret);
+    expect([...(row.lastPrompt ?? "")].length).toBeLessThanOrEqual(MAX_PROMPT_CHARS);
+    expect(capPrompt(123)).toBeUndefined();
+
+    // JSON snapshot bounds last_prompt and never leaks raw secret or escapes
+    const snap = JSON.stringify(snapshotJson(s));
+    expect(snap).not.toContain(secret);
+    expect(snap).not.toContain("\x1b");
+    expect(snap).not.toContain(bidi);
+
+    // Out-of-range clock fallback in formatClock/parseTime
+    const sBadClock = reduceTopState(createTopState({ machine: "m", version: "1", now: Number.NaN }), {
+      type: "events",
+      now: Number.NaN,
+      events: [ev({ type: "session.heartbeat", time: "bad", session: { id: "c1", seq: 1 } })],
+    });
+    expect(sBadClock.sessions.get("claude-code:c1")?.recentEvents[0]?.time).toBe("00:00:00");
+
+    // session.forgotten purges both session and all matching ticker entries
+    s = reduceTopState(s, { type: "setHarness", harness: null });
+    expect(s.ticker.some((e) => e.harness === "claude-code" && e.session === "s1")).toBe(true);
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0 + 100,
+      events: [ev({ type: "session.forgotten", harness: { name: "claude-code" }, session: { id: "s1", seq: 2 } })],
+    });
+    expect(s.sessions.has("claude-code:s1")).toBe(false);
+    expect(s.ticker.some((e) => e.harness === "claude-code" && e.session === "s1")).toBe(false);
+    expect(s.ticker.some((e) => e.harness === "codex" && e.session === "keep-me")).toBe(true);
+  });
+
+  it("clears daemon attentions when gone and enforces callId & timestamp checks on tool.ended", () => {
+    let s = createTopState({ machine: "mbp", version: "0.19.1", now: T0 });
+    // Daemon reports attention on s-daemon and s-running (which has an active turn)
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0,
+      events: [ev({ type: "turn.started", session: { id: "s-run", seq: 1 }, time: new Date(T0).toISOString() })],
+    });
+    s = reduceTopState(s, {
+      type: "daemon",
+      now: T0 + 100,
+      daemon: {
+        running: true,
+        midTurn: ["claude-code:s-run"],
+        waiting: [],
+        attentions: [
+          { session: "claude-code:s-daemon", id: "da-1" },
+          { session: "claude-code:s-run", id: "da-2" },
+        ],
+        sdk: [],
+      },
+    });
+    expect(s.sessions.get("claude-code:s-daemon")?.status).toBe("permission");
+    expect(s.sessions.get("claude-code:s-run")?.status).toBe("permission");
+
+    // Next daemon poll removes da-1 and da-2 -> cleared back to idle / running
+    s = reduceTopState(s, {
+      type: "daemon",
+      now: T0 + 200,
+      daemon: { running: true, midTurn: ["claude-code:s-run"], waiting: [], attentions: [], sdk: [] },
+    });
+    expect(s.sessions.get("claude-code:s-daemon")?.status).toBe("idle");
+    expect(s.sessions.get("claude-code:s-daemon")?.attention).toBeUndefined();
+    expect(s.sessions.get("claude-code:s-run")?.status).toBe("running");
+
+    // Daemon disappearing (null) also clears daemon-sourced attentions
+    s = reduceTopState(s, {
+      type: "daemon",
+      now: T0 + 300,
+      daemon: {
+        running: true,
+        midTurn: [],
+        waiting: [],
+        attentions: [
+          { session: "claude-code:s-daemon", id: "da-3" },
+          { session: "claude-code:s-run", id: "da-4" },
+        ],
+        sdk: [],
+      },
+    });
+    s = reduceTopState(s, { type: "daemon", now: T0 + 400, daemon: null });
+    expect(s.sessions.get("claude-code:s-daemon")?.status).toBe("idle");
+    expect(s.sessions.get("claude-code:s-run")?.status).toBe("running");
+
+    // tool.ended callId & timestamp matching
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0 + 1000,
+      events: [
+        ev({
+          type: "attention.needed",
+          session: { id: "s-perm", seq: 1 },
+          time: new Date(T0 + 1000).toISOString(),
+          data: { attention_id: "call-2", kind: "permission", tool: "Bash" },
+        }),
+        // Earlier tool.ended (at < attention.at) must NOT clear
+        ev({
+          type: "tool.ended",
+          session: { id: "s-perm", seq: 2 },
+          time: new Date(T0 + 900).toISOString(),
+          data: { tool: "Bash", call_id: "call-2", ok: true },
+        }),
+        // Mismatched call_id on same thread must NOT clear
+        ev({
+          type: "tool.ended",
+          session: { id: "s-perm", seq: 3 },
+          time: new Date(T0 + 1100).toISOString(),
+          data: { tool: "Read", call_id: "call-1", ok: true },
+        }),
+      ],
+    });
+    expect(s.sessions.get("claude-code:s-perm")?.status).toBe("permission");
+
+    // Matching call_id clears it
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0 + 1200,
+      events: [
+        ev({
+          type: "tool.ended",
+          session: { id: "s-perm", seq: 4 },
+          time: new Date(T0 + 1200).toISOString(),
+          data: { tool: "Bash", call_id: "call-2", ok: true },
+        }),
+      ],
+    });
+    expect(s.sessions.get("claude-code:s-perm")?.status).toBe("running");
+
+    // Also test non-daemon attention preserved when daemon status updates
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0 + 1300,
+      events: [
+        ev({
+          type: "attention.needed",
+          session: { id: "s-perm", seq: 5 },
+          time: new Date(T0 + 1300).toISOString(),
+          data: { attention_id: "ev-only", kind: "question" },
+        }),
+      ],
+    });
+    s = reduceTopState(s, {
+      type: "daemon",
+      now: T0 + 1400,
+      daemon: { running: true, midTurn: [], waiting: [], attentions: [], sdk: [] },
+    });
+    expect(s.sessions.get("claude-code:s-perm")?.status).toBe("attention");
+    // Event attention without call_id on tool.ended clears by matching thread
+    s = reduceTopState(s, {
+      type: "events",
+      now: T0 + 1500,
+      events: [
+        ev({
+          type: "tool.ended",
+          session: { id: "s-perm", seq: 6 },
+          time: new Date(T0 + 1500).toISOString(),
+          data: { tool: "Read", ok: true },
+        }),
+      ],
+    });
+    expect(s.sessions.get("claude-code:s-perm")?.status).toBe("running");
   });
 });
