@@ -2131,7 +2131,7 @@ export class ControlDaemon {
           return fetched[0]!.bytes;
         },
       });
-      if (out.outcome === "delivered") void this.helloAll();
+      if (out.outcome === "delivered" || out.code === "skill") void this.helloAll();
       this.deps.log(
         `skill ${String(cmd.skill_action)} ${String(cmd.skill_slug)}: ${out.outcome}${out.outcome === "delivered" ? "" : ` — ${out.detail}`}`,
       );
