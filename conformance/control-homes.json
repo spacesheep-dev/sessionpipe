@@ -70,6 +70,31 @@
         { "name": "other", "link_projects": "own", "live": ["parent"] }
       ],
       "expect": { "ambiguous": ["other", "own"], "live": ["other", "own"] }
+    },
+    {
+      "name": "separate projects/ (two real transcripts) with linked sessions/: still ambiguous",
+      "accounts": [
+        { "name": "own", "transcript": true, "live": ["self"] },
+        { "name": "other", "transcript": true, "link_sessions": "own" }
+      ],
+      "expect": { "ambiguous": ["other", "own"], "live": ["other", "own"] }
+    },
+    {
+      "name": "linked projects/ and sessions/ with two live processes in the shared registry: still ambiguous",
+      "accounts": [
+        { "name": "own", "transcript": true, "live": ["self", "parent"] },
+        { "name": "linked", "link_projects": "own", "link_sessions": "own" }
+      ],
+      "expect": { "ambiguous": ["linked", "own"], "live": ["linked", "own"] }
+    },
+    {
+      "name": "linked accounts sharing one live session plus a third cold account with its own transcript: chosen under the owner",
+      "accounts": [
+        { "name": "cold", "transcript": true },
+        { "name": "linked", "link_projects": "own", "link_sessions": "own" },
+        { "name": "own", "transcript": true, "live": ["self"] }
+      ],
+      "expect": { "home": "own" }
     }
   ]
 }
