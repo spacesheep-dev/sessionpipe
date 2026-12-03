@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -155,6 +155,8 @@ describe("syncGitCollection", () => {
     expect(() => syncGitCollection(conflictRepo, { home, env: {}, collectionId: "other-col", harnesses: [] })).toThrow(
       "already exists",
     );
+    // Failed sync must NOT leave a ghost collection in skills.json
+    expect(listCollections({ home, env: {} }).some((c) => c.id === "other-col")).toBe(false);
     const forced = syncGitCollection(conflictRepo, {
       home,
       env: {},
@@ -184,5 +186,57 @@ describe("syncGitCollection", () => {
     writeFileSync(path.join(empty, "broken-sub", "SKILL.md", "keep.txt"), "not a skill file\n");
     initGitRepo(empty, "main");
     expect(() => syncGitCollection(empty, { home, env: {} })).toThrow("no valid SKILL.md folders found");
+
+    // Regular file as subpath rejected cleanly
+    expect(() => syncGitCollection(single, { home, env: {}, subpath: "SKILL.md" })).toThrow("not found in repository");
+
+    // Symlink escape via subpath inside cloned repo is rejected
+    const outsideSkill = makeTmp("sp-skills-outside-");
+    writeFileSync(path.join(outsideSkill, "SKILL.md"), "---\nname: stolen\ndescription: Outside\n---\n");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    expect(() =>
+      syncGitCollection("https://example.com/evil.git", {
+        home,
+        env: {},
+        subpath: "escape-link",
+        git: {
+          run: (args) => {
+            if (args[0] === "clone") {
+              const dest = args[args.length - 1]!;
+              symlinkSync(outsideSkill, path.join(dest, "escape-link"), linkType);
+              return "";
+            }
+            return "a".repeat(40);
+          },
+        },
+      }),
+    ).toThrow("not found in repository");
+
+    // Prefix-collision sibling directory (${tmp}-evil) reached via symlink is rejected
+    let siblingDir = "";
+    try {
+      expect(() =>
+        syncGitCollection("https://example.com/prefix.git", {
+          home,
+          env: {},
+          subpath: "sibling-link",
+          git: {
+            run: (args) => {
+              if (args[0] === "clone") {
+                const dest = args[args.length - 1]!;
+                siblingDir = `${dest}-evil`;
+                mkdirSync(siblingDir, { recursive: true });
+                writeFileSync(path.join(siblingDir, "SKILL.md"), "---\nname: evil\ndescription: Sibling\n---\n");
+                symlinkSync(siblingDir, path.join(dest, "sibling-link"), linkType);
+                return "";
+              }
+              return "b".repeat(40);
+            },
+          },
+        }),
+      ).toThrow("not found in repository");
+    } finally {
+      if (siblingDir) rmSync(siblingDir, { recursive: true, force: true });
+    }
   });
 });

@@ -3,7 +3,6 @@
 // discover across all harnesses, adopt into canonical library, install from folder or bundle,
 // project via managed symlinks/copies, and manage collections without clobbering user edits.
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -11,11 +10,12 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { extractSkillBundle } from "./archive.js";
+import { extractSkillBundle, writeSkillFilesAtomic } from "./archive.js";
 import { isValidSlug, readSkillDir, SKILL_IGNORED_NAMES } from "./format.js";
 import {
   canonicalSkillsDir,
@@ -77,13 +77,21 @@ function listDirNames(dir: string): string[] {
     .sort((a, b) => a.localeCompare(b, "en"));
 }
 
+function isDirectory(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function listClaudeSyncedSlugs(claudeSkillsDir: string): { slug: string; dir: string }[] {
   const syncedRoot = path.join(claudeSkillsDir, "synced");
-  if (!existsSync(syncedRoot)) return [];
+  if (!isDirectory(syncedRoot)) return [];
   const out: { slug: string; dir: string }[] = [];
   for (const bucket of listDirNames(syncedRoot)) {
     const bucketDir = path.join(syncedRoot, bucket);
-    if (!safeRealpath(bucketDir)) continue;
+    if (!isDirectory(bucketDir)) continue;
     for (const slug of listDirNames(bucketDir)) {
       out.push({ slug, dir: path.join(bucketDir, slug) });
     }
@@ -297,6 +305,28 @@ function attachToCollection(state: SkillsState, collectionId: string, slug: stri
   if (col && !col.skills.includes(slug)) col.skills.push(slug);
 }
 
+function assertNoUnmanagedHarnessConflicts(
+  slug: string,
+  harnesses: readonly SkillHarnessId[],
+  state: SkillsState,
+  opts?: SkillsEnv,
+): void {
+  const canonPath = path.join(canonicalSkillsDir(opts), slug);
+  const canonReal = safeRealpath(canonPath);
+  const targetMap = new Map(harnessTargets(opts).map((t) => [t.id, t]));
+  const rec = state.skills[slug];
+
+  for (const h of harnesses) {
+    const target = targetMap.get(h)!;
+    const dest = path.join(target.skillsDir, slug);
+    const existingSym = readSymlinkTarget(dest);
+    if (!existsSync(dest) && !existingSym) continue;
+    if (existingSym && canonReal && safeRealpath(dest) === canonReal) continue;
+    if (rec?.managedCopies?.[h]) continue;
+    throw new Error(`refusing to overwrite unmanaged skill at ${dest} (pass force to replace)`);
+  }
+}
+
 /** Project a canonical skill into the specified harnesses, refusing to clobber unmanaged edits unless forced. */
 export function linkSkill(
   slug: string,
@@ -309,6 +339,9 @@ export function linkSkill(
   if (!scanned.meta) throw new Error(`skill "${slug}" is not in canonical library: ${scanned.problems.join("; ")}`);
 
   const state = readSkillsState(opts);
+  if (!opts?.force) {
+    assertNoUnmanagedHarnessConflicts(slug, harnesses, state, opts);
+  }
   const symTarget = readSymlinkTarget(canonPath);
   const rec = ensureManagedRecord(state, slug, symTarget ? "symlink" : "managed", scanned.meta.hash, {
     ...(symTarget ? { linkedTarget: symTarget } : {}),
@@ -330,10 +363,6 @@ export function linkSkill(
     }
 
     if (existsSync(dest) || existingSym) {
-      const isManagedCopy = !!rec.managedCopies?.[h];
-      if (!isManagedCopy && !opts?.force) {
-        throw new Error(`refusing to overwrite unmanaged skill at ${dest} (pass force to replace)`);
-      }
       removeProjection(dest);
     }
 
@@ -368,7 +397,7 @@ export function unlinkSkill(
   const canonReal = safeRealpath(canonPath);
   const targetMap = new Map(harnessTargets(opts).map((t) => [t.id, t]));
   const rec = state.skills[slug];
-  const removed: SkillHarnessId[] = [];
+  const toRemove: { harness: SkillHarnessId; dest: string }[] = [];
 
   for (const h of harnesses) {
     const target = targetMap.get(h)!;
@@ -376,14 +405,19 @@ export function unlinkSkill(
     const sym = readSymlinkTarget(dest);
     if (!existsSync(dest) && !sym) continue;
 
-    const isManagedLink = !!sym && !!canonReal && safeRealpath(dest) === canonReal;
+    const isManagedLink = !!sym && (sym === canonPath || (!!canonReal && safeRealpath(dest) === canonReal));
     const isManagedCopy = !!rec?.managedCopies?.[h];
     if (!isManagedLink && !isManagedCopy && !opts?.force) {
       throw new Error(`refusing to remove unmanaged skill at ${dest} (pass force to remove)`);
     }
-    removeProjection(dest);
-    if (rec?.managedCopies) delete rec.managedCopies[h];
-    removed.push(h);
+    toRemove.push({ harness: h, dest });
+  }
+
+  const removed: SkillHarnessId[] = [];
+  for (const item of toRemove) {
+    removeProjection(item.dest);
+    if (rec?.managedCopies) delete rec.managedCopies[item.harness];
+    removed.push(item.harness);
   }
 
   writeSkillsState(state, opts);
@@ -399,25 +433,8 @@ export interface InstallOptions extends SkillsEnv {
   linkDeps?: LinkDeps;
 }
 
-function writeValidatedFiles(
-  files: readonly { path: string; bytes: Uint8Array; executable: boolean }[],
-  dest: string,
-): void {
-  const parent = path.dirname(dest);
-  mkdirSync(parent, { recursive: true });
-  const stage = `${dest}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-  mkdirSync(stage, { recursive: true });
-  for (const f of files) {
-    const target = path.join(stage, ...f.path.split("/"));
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, f.bytes);
-    if (f.executable) chmodSync(target, 0o755);
-  }
-  rmSync(dest, { recursive: true, force: true });
-  renameSync(stage, dest);
-}
-
-const UNSAFE_PROBLEM_RE = /^(?:symlink |broken symlink|unsafe file path|unsupported file type|exceeds |file )/;
+const UNSAFE_PROBLEM_RE =
+  /^(?:symlink |broken symlink|unsafe file path|unsupported file type|exceeds |file |skill exceeds )/;
 
 function hasUnsafeScanProblem(problems: readonly string[]): boolean {
   return problems.some((p) => UNSAFE_PROBLEM_RE.test(p));
@@ -436,22 +453,30 @@ export function installSkillFromDir(sourceDir: string, opts?: InstallOptions): D
 
   const canonRoot = canonicalSkillsDir(opts);
   const dest = path.join(canonRoot, slug);
-  mkdirSync(canonRoot, { recursive: true });
-
-  const destExists = existsSync(dest) || readSymlinkTarget(dest) !== null;
+  const destSym = readSymlinkTarget(dest);
+  const destExists = existsSync(dest) || destSym !== null;
   if (destExists && !opts?.overwrite) {
     throw new Error(`skill "${slug}" already exists in ${canonRoot} (pass overwrite to replace)`);
   }
+  if (opts?.linkOnly && (dest === absSource || (destSym === null && safeRealpath(dest) === safeRealpath(absSource)))) {
+    throw new Error(`cannot symlink skill "${slug}" to itself (${dest})`);
+  }
 
+  const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
+  const state = readSkillsState(opts);
+  if (!opts?.overwrite && harnesses.length > 0) {
+    assertNoUnmanagedHarnessConflicts(slug, harnesses, state, opts);
+  }
+
+  mkdirSync(canonRoot, { recursive: true });
   const platform = opts?.platform ?? process.platform;
   if (opts?.linkOnly) {
     if (destExists) rmSync(dest, { recursive: true, force: true });
     symlinkSync(absSource, dest, platform === "win32" ? "junction" : "dir");
   } else {
-    writeValidatedFiles(scanned.files, dest);
+    writeSkillFilesAtomic(scanned.files, dest);
   }
 
-  const state = readSkillsState(opts);
   ensureManagedRecord(state, slug, opts?.linkOnly ? "symlink" : "managed", scanned.meta.hash, {
     ...(opts?.linkOnly ? { linkedTarget: absSource } : {}),
     ...(opts?.collectionId ? { collectionId: opts.collectionId } : {}),
@@ -459,7 +484,6 @@ export function installSkillFromDir(sourceDir: string, opts?: InstallOptions): D
   if (opts?.collectionId) attachToCollection(state, opts.collectionId, slug);
   writeSkillsState(state, opts);
 
-  const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
   if (harnesses.length > 0) {
     linkSkill(slug, harnesses, { ...opts, force: !!opts?.overwrite });
   }
@@ -488,15 +512,19 @@ export function installSkillBundle(
     throw new Error(`skill "${slug}" already exists in ${canonRoot} (pass overwrite to replace)`);
   }
 
-  const unpacked = extractSkillBundle(bundleBytes, dest, opts?.expectedHash);
+  const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
   const state = readSkillsState(opts);
+  if (!opts?.overwrite && harnesses.length > 0) {
+    assertNoUnmanagedHarnessConflicts(slug, harnesses, state, opts);
+  }
+
+  const unpacked = extractSkillBundle(bundleBytes, dest, opts?.expectedHash);
   ensureManagedRecord(state, slug, "managed", unpacked.hash, {
     ...(opts?.collectionId ? { collectionId: opts.collectionId } : {}),
   });
   if (opts?.collectionId) attachToCollection(state, opts.collectionId, slug);
   writeSkillsState(state, opts);
 
-  const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
   if (harnesses.length > 0) {
     linkSkill(slug, harnesses, { ...opts, force: !!opts?.overwrite });
   }
@@ -568,7 +596,7 @@ export function adoptSkill(slug: string, opts?: AdoptOptions): DiscoveredSkill {
       recordSource = "symlink";
       recordTarget = symTarget;
     } else {
-      writeValidatedFiles(scanned.files, canonPath);
+      writeSkillFilesAtomic(scanned.files, canonPath);
       rmSync(foundPath, { recursive: true, force: true });
       recordSource = "managed";
     }

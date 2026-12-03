@@ -63,6 +63,12 @@ function parseFlags(argv: readonly string[]): { pos: string[]; flags: Map<string
   return { pos, flags };
 }
 
+function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && (s[end - 1] === "/" || s[end - 1] === "\\")) end--;
+  return s.slice(0, end);
+}
+
 function parseHarnesses(raw: string | true | undefined, opts?: SkillsEnv): SkillHarnessId[] {
   if (typeof raw !== "string") {
     const found = detectedHarnesses(opts);
@@ -170,7 +176,15 @@ export function skillsMain(
       const harnesses = flags.has("--harness") ? parseHarnesses(flags.get("--harness"), opts) : undefined;
       const collectionId =
         typeof flags.get("--collection") === "string" ? (flags.get("--collection") as string) : undefined;
-      const isLocalDir = existsSync(path.resolve(target)) && !target.endsWith(".git");
+      const resolvedTarget = path.resolve(target);
+      const hasGitFlags = flags.has("--ref") || flags.has("--subpath");
+      const isBareOrMultiGit =
+        hasGitFlags ||
+        trimTrailingSlashes(target).endsWith(".git") ||
+        (existsSync(path.join(resolvedTarget, ".git")) &&
+          !existsSync(path.join(resolvedTarget, "SKILL.md")) &&
+          !existsSync(path.join(resolvedTarget, "skill.md")));
+      const isLocalDir = existsSync(resolvedTarget) && !isBareOrMultiGit;
       if (isLocalDir) {
         const slug = typeof flags.get("--slug") === "string" ? (flags.get("--slug") as string) : undefined;
         const skill = installSkillFromDir(target, {

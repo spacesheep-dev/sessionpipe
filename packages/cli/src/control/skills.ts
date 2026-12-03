@@ -2,24 +2,18 @@
 // Remote skills management for the control daemon (spec/CONTROL.md §2 `skills`, §6 `skill`):
 // reports the machine's skills inventory in `hello` and executes signed `skill` commands
 // against the local canonical library (`~/.agents/skills`) and installed harnesses.
-import { lstatSync } from "node:fs";
-import path from "node:path";
 import type { ControlCommand, ControlFile } from "@sessionpipe/core/control";
 import {
   adoptSkill,
-  canonicalSkillsDir,
   detectedHarnesses,
   discoverSkills,
-  harnessTargets,
   installSkillBundle,
   isSkillHarnessId,
   isValidSlug,
   linkSkill,
-  readSymlinkTarget,
   removeSkill,
   type SkillHarnessId,
   type SkillsEnv,
-  safeRealpath,
   unlinkSkill,
   unpackSkillBundle,
 } from "@sessionpipe/skills";
@@ -101,37 +95,6 @@ function toSkillHarnesses(ids: readonly string[]): SkillHarnessId[] {
   return out;
 }
 
-/** Pre-flight check for unmanaged harness entries before `installSkillBundle` touches disk,
- *  avoiding partial canonical writes when a subsequent non-forced `linkSkill` would refuse. */
-function findUnmanagedHarnessConflict(
-  slug: string,
-  harnesses: readonly SkillHarnessId[],
-  env?: SkillsEnv,
-): string | null {
-  const canonical = path.join(canonicalSkillsDir(env), slug);
-  const canonicalReal = safeRealpath(canonical);
-  const byId = new Map(harnessTargets(env).map((t) => [t.id, t]));
-  for (const id of harnesses) {
-    const target = byId.get(id)!;
-    if (target.readsCanonicalNatively) continue;
-    const dst = path.join(target.skillsDir, slug);
-    let exists = false;
-    try {
-      lstatSync(dst);
-      exists = true;
-    } catch {
-      exists = false;
-    }
-    if (!exists) continue;
-    const linkTarget = readSymlinkTarget(dst);
-    const resolved = linkTarget !== null ? safeRealpath(linkTarget) : null;
-    if (!canonicalReal || resolved !== canonicalReal) {
-      return `refusing to overwrite unmanaged skill at ${dst} (pass overwrite=true to replace)`;
-    }
-  }
-  return null;
-}
-
 export interface SkillRunContext {
   via: "grant" | "confirm";
   fetchBundle: (file: ControlFile) => Promise<Uint8Array>;
@@ -157,10 +120,6 @@ export async function runSkillCommand(cmd: ControlCommand, ctx: SkillRunContext)
           };
         }
         const harnesses = cmd.skill_harnesses ? toSkillHarnesses(cmd.skill_harnesses) : detectedHarnesses(ctx.env);
-        if (!cmd.skill_overwrite) {
-          const conflict = findUnmanagedHarnessConflict(slug, harnesses, ctx.env);
-          if (conflict) return { outcome: "refused", code: "skill", detail: conflict };
-        }
         const installed = installSkillBundle(slug, bytes, {
           ...ctx.env,
           harnesses,
