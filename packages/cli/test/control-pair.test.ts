@@ -709,6 +709,10 @@ describe("the service that keeps the daemon running", () => {
     const e = serviceEnv({ PATH: shellPath });
     if (process.platform !== "win32")
       expect(e).toEqual({ PATH: shellPath, SESSIONPIPE_CLAUDE: path.join(bin, "claude") });
+    // Windows shells often spell it `Path` in a copied env object.
+    expect(serviceEnv({ Path: "C:\\Windows\\System32", PATH: undefined })).toMatchObject({
+      PATH: "C:\\Windows\\System32",
+    });
     expect(serviceEnv({})).toEqual({});
     // Both files carry it (the unit's quoting escapes a backslash, so a POSIX path here).
     const posix = { PATH: "/opt/nvm/bin:/usr/bin:/bin", SESSIONPIPE_CLAUDE: "/opt/nvm/bin/claude" };
@@ -1030,5 +1034,24 @@ describe("the service that keeps the daemon running", () => {
     vi.mocked(execFileSync).mockClear();
     uninstallService(real);
     expect(execFileSync).not.toHaveBeenCalled();
+    mkdirSync(path.dirname(f.launcher.path), { recursive: true });
+    writeFileSync(f.launcher.path, "// launcher");
+    vi.mocked(execFileSync).mockImplementation(() => "" as never);
+    uninstallService({ ...real, SystemRoot: "D:\\Win" });
+    expect(existsSync(f.launcher.path)).toBe(false);
+    expect(vi.mocked(execFileSync).mock.calls.some((c) => c[0] === "D:\\Win\\System32\\schtasks.exe")).toBe(true);
+    // Without an explicit env argument, both installService and uninstallService use process.env.
+    vi.stubEnv("SESSIONPIPE_SERVICE_LABEL", "org.sessionpipe.control");
+    vi.stubEnv("SESSIONPIPE_STATE", path.join(tmp, "state"));
+    try {
+      expect(installService({ node: "C:\\node\\node.exe", cli: "C:\\sp\\cli.js", exec: () => "" })).toContain(
+        "scheduled task \\sessionpipe\\org.sessionpipe.control",
+      );
+      expect(existsSync(f.launcher.path)).toBe(true);
+      uninstallService();
+      expect(existsSync(f.launcher.path)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

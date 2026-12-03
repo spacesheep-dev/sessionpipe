@@ -389,7 +389,8 @@ export function serviceEnv(env: NodeJS.ProcessEnv = process.env): Record<string,
   // APPDATA, which a task gets from the account and not from this shell).
   if (env.SESSIONPIPE_SERVICE_LABEL)
     for (const [k, v] of Object.entries(env)) if (v !== undefined && WORLD.test(k)) out[k] = v;
-  if (env.PATH) out.PATH = env.PATH;
+  const pathVal = env.PATH ?? Object.entries(env).find(([k, v]) => v !== undefined && k.toLowerCase() === "path")?.[1];
+  if (pathVal) out.PATH = pathVal;
   const claude = claudeControl.findClaude(env);
   if (claude) out.SESSIONPIPE_CLAUDE = claude;
   return out;
@@ -470,6 +471,7 @@ function put(
     env: given ? kept : serviceEnv(o.env),
     ...(o.exec ? { exec: o.exec } : {}),
     ...(o.platform ? { platform: o.platform } : {}),
+    ...(o.env ? { shell: o.env } : {}),
   });
   return { plan, label, unit, file, log, platform };
 }
@@ -528,5 +530,5 @@ export function placeService(o: Placing): void {
 
 export function uninstallService(env?: NodeJS.ProcessEnv): void {
   const names = serviceNames(env);
-  if (names) core.uninstallService(names);
+  if (names) core.uninstallService({ ...names, ...(env ? { shell: env } : {}) });
 }

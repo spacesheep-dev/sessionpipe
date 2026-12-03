@@ -24,6 +24,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, w
 import os from "node:os";
 import path from "node:path";
 import {
+  envVar,
   folderRemoveScript,
   launched,
   launcherText,
@@ -438,10 +439,9 @@ export function installService(o: InstallOptions): ServicePlan {
     write(f.launcher);
     // `schtasks /Create /XML` takes the definition from a file, which goes again after.
     const definition = path.join(path.dirname(f.launcher.path), `${o.label}.xml`);
-    const user =
-      shell.USERDOMAIN && shell.USERNAME
-        ? `${shell.USERDOMAIN}\\${shell.USERNAME}`
-        : (o.user ?? os.userInfo().username);
+    const domain = envVar(shell, "USERDOMAIN");
+    const username = envVar(shell, "USERNAME");
+    const user = domain && username ? `${domain}\\${username}` : (o.user ?? os.userInfo().username);
     if (!o.dryRun)
       writeFileSync(
         definition,
@@ -462,7 +462,7 @@ export function installService(o: InstallOptions): ServicePlan {
       answers(run, t.schtasks, ["/Run", "/TN", name]);
       return { files: [f.launcher], commands, manager: null, unreachable: f.launcher.path, restored: true };
     } finally {
-      rmSync(definition, { force: true });
+      if (!o.dryRun) rmSync(definition, { force: true });
     }
     return { files: [f.launcher], commands, manager: "schtasks" };
   }
@@ -673,6 +673,7 @@ export function uninstallService(o: UninstallOptions): { files: string[]; comman
     for (const pid of roots) run(t.taskkill, ["/PID", String(pid), "/T", "/F"]);
     run(t.schtasks, ["/Delete", "/TN", taskName(o.label), "/F"]);
     remove(f.launcher.path);
+    if (!o.dryRun) rmSync(path.join(path.dirname(f.launcher.path), `${o.label}.xml`), { force: true });
     // Best-effort (windows.ts): where the folder can't be removed it stays, empty.
     run(t.powershell, [...POWERSHELL, folderRemoveScript()]);
   }
