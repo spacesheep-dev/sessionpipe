@@ -3620,7 +3620,7 @@ export class ControlDaemon {
         target,
         o,
         recorded,
-        this.childEnv(r, cmd),
+        this.childEnv(r, id),
         drv.live && {
           refused: (res) => (drv.live as NonNullable<Driver["live"]>).refused(res, target),
           instead: () => this.queueLive(r, id, cmd, drv, ready.bin, target, sent),
@@ -3982,7 +3982,7 @@ export class ControlDaemon {
                   CLAUDE_CODE_RESUME_SOURCE_ALIVE: `${target}|${new Date(this.deps.now()).toISOString()}|${target}`,
                 }
               : {}),
-            ...this.childEnv(r, cmd),
+            ...this.childEnv(r, id),
           },
           timeoutMs: JOB_TIMEOUT_MS,
           ...(claude.caps.stream
@@ -4449,7 +4449,7 @@ export class ControlDaemon {
         // A session the daemon will hold: from here a Stop is that session's interrupt.
         this.letGo(run);
         const sdk = this.deps.sdk;
-        const extra = this.childEnv(r, cmd);
+        const extra = this.childEnv(r, id);
         const out = await this.slot(async () => {
           const s = sdk.start({
             session: ref.id,
@@ -4488,7 +4488,7 @@ export class ControlDaemon {
       this.picturesSaid(id, got.pictures.length, 0, "claude -p takes none; Claude Code opens them");
       const res = await this.ownRun(run, c.bin, args, {
         cwd,
-        env: { ...claudeEnv(undefined, this.deps.env), ...this.childEnv(r, cmd) },
+        env: { ...claudeEnv(undefined, this.deps.env), ...this.childEnv(r, id) },
         timeoutMs: JOB_TIMEOUT_MS,
         ...(c.caps.stream ? { onLine: (l: string) => stream.feed(l) } : {}),
       });
@@ -4570,7 +4570,7 @@ export class ControlDaemon {
         });
       this.deps.log(`${id.slice(-8)}: ${drv.cmd} new session for ${known(ref.id)} (${o.permission}) in ${cwd}`);
       const both = this.withPictures(id, drv, got.pictures, args);
-      await this.drive(r, id, ref, drv, ready.bin, both, cwd, sent, null, o, o, this.childEnv(r, cmd));
+      await this.drive(r, id, ref, drv, ready.bin, both, cwd, sent, null, o, o, this.childEnv(r, id));
     });
   }
 
@@ -4602,7 +4602,7 @@ export class ControlDaemon {
     const stream = this.answerStream(r, id);
     const out = await this.slot(async () => {
       const run: HeldRun = { mode: this.cfg.mode, modeEnv: found.modeEnv };
-      const opened = await this.openAcp(id, found, cwd, label, stream, { env: this.childEnv(r, cmd) });
+      const opened = await this.openAcp(id, found, cwd, label, stream, { env: this.childEnv(r, id) });
       if ("failed" in opened) return { reply: "", error: opened.failed };
       /* v8 ignore next -- unsupported only comes of a session/load, which a start never asks for */
       if ("unsupported" in opened) return { reply: "", error: opened.unsupported };
@@ -4641,7 +4641,7 @@ export class ControlDaemon {
           const run: HeldRun = { mode: this.cfg.mode, modeEnv: found.modeEnv };
           const opened = await this.openAcp(id, found, place.folder, label, stream, {
             load: target,
-            env: this.childEnv(r, cmd),
+            env: this.childEnv(r, id),
           });
           if ("unsupported" in opened) return { reply: "", unsupported: opened.unsupported };
           if ("failed" in opened) return { reply: "", error: opened.failed };
@@ -4754,10 +4754,15 @@ export class ControlDaemon {
 
   /** What a child run gets in its environment beyond the job's: its lineage, for its
    *  hooks to stamp `delegated_by` (§13). An ask's sink says who asked; a receiver's
-   *  command with `reply_to` was asked, as far as the child knows, by that session (§6). */
-  private childEnv(r: Caller, cmd: ControlCommand): Record<string, string> {
+   *  command with a `reply_to` this machine placed (`handoffs`) was asked, as far as the
+   *  child knows, by that session (§6). A `reply_to` the machine could not place is no
+   *  handoff at all, so the child carries no lineage. */
+  private childEnv(r: Caller, id: string): Record<string, string> {
     if (isSink(r)) return r.env ?? {};
-    return cmd.reply_to ? { [DELEGATED_BY_ENV]: cmd.reply_to, SESSIONPIPE_ASK_CHAIN: cmd.reply_to } : {};
+    const h = this.handoffs.get(id);
+    if (!h) return {};
+    const by = `${h.to.harness}:${h.to.id}`;
+    return { [DELEGATED_BY_ENV]: by, SESSIONPIPE_ASK_CHAIN: by };
   }
 
   /** An ask's `permission` on a prompt (CONTROL.md §13; an ask always names one, safe
