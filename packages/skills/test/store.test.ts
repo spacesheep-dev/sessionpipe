@@ -20,7 +20,7 @@ import {
   upsertCollection,
   writeSkillsState,
 } from "../src/store.js";
-import type { SkillsEnv } from "../src/types.js";
+import { SKILL_LIMITS, type SkillsEnv } from "../src/types.js";
 
 const tmps: string[] = [];
 function makeHome(): { home: string; env: SkillsEnv } {
@@ -354,5 +354,106 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     expect(existsSync(onlyOther)).toBe(true);
     const adoptedOther = adoptSkill("only-other", { ...env, fromHarness: "claude-code", harnesses: ["cursor"] });
     expect(adoptedOther.harnesses).toEqual(["cursor"]);
+  });
+
+  it("hardens against oversized installs/adopts, self-symlinks, synced files, partial mutations, and dangling links", () => {
+    const { home, env } = makeHome();
+    const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+
+    // 1. Oversized total skill (> bundleBytes) is refused on both installSkillFromDir AND adoptSkill (no data loss!)
+    // Use z-prefixed filenames so SKILL.md is scanned first (meta !== null) and UNSAFE_PROBLEM_RE must catch "skill exceeds "
+    const bigSrc = writeSkill(path.join(home, "src", "too-big"), "too-big", "Too big");
+    const chunk = Buffer.alloc(SKILL_LIMITS.fileBytes);
+    for (let i = 0; i < 6; i++) writeFileSync(path.join(bigSrc, `z${i}.bin`), chunk);
+    expect(() => installSkillFromDir(bigSrc, { ...env, harnesses: [] })).toThrow("bytes total");
+
+    const bigClaude = writeSkill(path.join(home, ".claude", "skills", "big-adopt"), "big-adopt", "Too big");
+    for (let i = 0; i < 6; i++) writeFileSync(path.join(bigClaude, `z${i}.bin`), chunk);
+    expect(() => adoptSkill("big-adopt", { ...env, fromHarness: "claude-code", harnesses: [] })).toThrow("bytes total");
+    // Original files in harness MUST remain intact!
+    expect(existsSync(path.join(bigClaude, "z5.bin"))).toBe(true);
+    rmSync(bigClaude, { recursive: true, force: true });
+
+    // 2. Self-symlink via linkOnly + overwrite refuses instead of deleting source directory
+    const canonSelf = writeSkill(path.join(home, ".agents", "skills", "self-skill"), "self-skill", "Self");
+    expect(() => installSkillFromDir(canonSelf, { ...env, linkOnly: true, overwrite: true, harnesses: [] })).toThrow(
+      "cannot symlink skill",
+    );
+    expect(existsSync(path.join(canonSelf, "SKILL.md"))).toBe(true);
+
+    // 3. Regular files inside ~/.claude/skills/synced/ (or synced as a regular file) never crash discoverSkills
+    mkdirSync(path.join(home, ".claude", "skills", "synced", "bucket1"), { recursive: true });
+    writeFileSync(path.join(home, ".claude", "skills", "synced", "manifest.json"), "{}");
+    writeSkill(path.join(home, ".claude", "skills", "synced", "bucket1", "ok-sync"), "ok-sync", "Synced");
+    expect(discoverSkills(env).some((s) => s.slug === "ok-sync")).toBe(true);
+
+    const fileSyncedHome = makeHome();
+    mkdirSync(path.join(fileSyncedHome.home, ".claude", "skills"), { recursive: true });
+    writeFileSync(path.join(fileSyncedHome.home, ".claude", "skills", "synced"), "not-a-dir");
+    expect(discoverSkills(fileSyncedHome.env)).toEqual([]);
+
+    // 4. Atomic pre-flight conflict checks: unmanaged skill in codex blocks installSkillFromDir & installSkillBundle
+    //    BEFORE writing canonical ~/.agents/skills/<slug>
+    const srcA = writeSkill(path.join(home, "src", "atomic-dir"), "atomic-dir", "Atomic");
+    writeSkill(path.join(home, ".codex", "skills", "atomic-dir"), "atomic-dir", "Unmanaged codex");
+    expect(() => installSkillFromDir(srcA, { ...env, harnesses: ["claude-code", "codex"] })).toThrow(
+      "refusing to overwrite unmanaged skill",
+    );
+    expect(existsSync(path.join(home, ".agents", "skills", "atomic-dir"))).toBe(false);
+    expect(existsSync(path.join(home, ".claude", "skills", "atomic-dir"))).toBe(false);
+
+    const packedA = packSkillDir(srcA, "atomic-bundle");
+    writeSkill(path.join(home, ".codex", "skills", "atomic-bundle"), "atomic-bundle", "Unmanaged codex");
+    expect(() =>
+      installSkillBundle("atomic-bundle", packedA.bytes, { ...env, harnesses: ["claude-code", "codex"] }),
+    ).toThrow("refusing to overwrite unmanaged skill");
+    expect(existsSync(path.join(home, ".agents", "skills", "atomic-bundle"))).toBe(false);
+
+    // 5. Atomic linkSkill & unlinkSkill across multiple harnesses (no partial mutation on failure)
+    const multi = writeSkill(path.join(home, "src", "multi-link"), "multi-link", "Multi");
+    installSkillFromDir(multi, { ...env, harnesses: [] });
+    writeSkill(path.join(home, ".cursor", "skills", "multi-link"), "multi-link", "Unmanaged cursor");
+    expect(() => linkSkill("multi-link", ["claude-code", "cursor"], env)).toThrow(
+      "refusing to overwrite unmanaged skill",
+    );
+    expect(existsSync(path.join(home, ".claude", "skills", "multi-link"))).toBe(false);
+
+    linkSkill("multi-link", ["claude-code"], env);
+    expect(() => unlinkSkill("multi-link", ["claude-code", "cursor"], env)).toThrow(
+      "refusing to remove unmanaged skill",
+    );
+    // claude-code link must NOT have been removed when cursor refused!
+    expect(existsSync(path.join(home, ".claude", "skills", "multi-link"))).toBe(true);
+
+    // 6. Dangling managed symlink (canonical dir deleted out-of-band) is cleanly unlinked without force
+    rmSync(path.join(home, ".agents", "skills", "multi-link"), { recursive: true, force: true });
+    expect(unlinkSkill("multi-link", ["claude-code"], env)).toEqual(["claude-code"]);
+    expect(readSymlinkTarget(path.join(home, ".claude", "skills", "multi-link"))).toBeNull();
+
+    // 7. Managed copy passes pre-flight conflict check on reinstall after canonical removal
+    const copySrc = writeSkill(path.join(home, "src", "re-copy"), "re-copy", "Copy");
+    installSkillFromDir(copySrc, {
+      ...env,
+      harnesses: ["claude-code"],
+      linkDeps: {
+        symlink: () => {
+          throw new Error("EPERM");
+        },
+      },
+    });
+    rmSync(path.join(home, ".agents", "skills", "re-copy"), { recursive: true, force: true });
+    const reCopyPacked = packSkillDir(copySrc, "re-copy");
+    const reinstalled = installSkillBundle("re-copy", reCopyPacked.bytes, { ...env, harnesses: ["claude-code"] });
+    expect(reinstalled.links.find((l) => l.harness === "claude-code")?.status).toBe("linked");
+
+    // Verify dangling symlink to unrelated target still refused by unlinkSkill
+    symlinkSync(path.join(home, "elsewhere"), path.join(home, ".claude", "skills", "other-link"), dirLinkType);
+    expect(() => unlinkSkill("other-link", ["claude-code"], env)).toThrow("refusing to remove unmanaged skill");
+
+    // Symlink pointing directly to the same real target as a linkOnly canonical skill is recognized as managed
+    const devTarget = writeSkill(path.join(home, "dev", "shared-target"), "shared-target", "Shared");
+    installSkillFromDir(devTarget, { ...env, linkOnly: true, harnesses: [] });
+    symlinkSync(devTarget, path.join(home, ".claude", "skills", "shared-target"), dirLinkType);
+    expect(unlinkSkill("shared-target", ["claude-code"], env)).toEqual(["claude-code"]);
   });
 });

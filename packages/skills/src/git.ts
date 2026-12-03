@@ -3,12 +3,12 @@
 // Executes `git` directly via execFileSync (no shell) and validates repo/ref arguments
 // against option injection before invoking git.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isValidSlug, readSkillDir, SKILL_IGNORED_NAMES } from "./format.js";
-import type { LinkDeps } from "./harnesses.js";
-import { installSkillFromDir, listCollections, readSkillsState, upsertCollection } from "./store.js";
+import { canonicalSkillsDir, type LinkDeps, readSymlinkTarget } from "./harnesses.js";
+import { discoverSkills, installSkillFromDir, listCollections, readSkillsState, upsertCollection } from "./store.js";
 import type { DiscoveredSkill, SkillCollection, SkillHarnessId, SkillsEnv } from "./types.js";
 
 const GITHUB_SHORTHAND_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -120,8 +120,16 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
     git.run(cloneArgs);
 
     const commit = git.run(["rev-parse", "HEAD"], tmp);
-    const searchRoot = opts?.subpath ? path.resolve(tmp, opts.subpath) : tmp;
-    if (!searchRoot.startsWith(tmp) || !existsSync(searchRoot)) {
+    const tmpReal = realpathSync(tmp);
+    const candidate = opts?.subpath ? path.resolve(tmpReal, opts.subpath) : tmpReal;
+    let searchRoot: string;
+    try {
+      searchRoot = realpathSync(candidate);
+      if (!statSync(searchRoot).isDirectory()) throw new Error("not a directory");
+    } catch {
+      throw new Error(`subpath "${opts?.subpath}" not found in repository`);
+    }
+    if (searchRoot !== tmpReal && !searchRoot.startsWith(tmpReal + path.sep)) {
       throw new Error(`subpath "${opts?.subpath}" not found in repository`);
     }
 
@@ -133,6 +141,28 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
 
     const prevState = readSkillsState(opts);
     const existing = listCollections(opts).find((c) => c.id === collectionId);
+    const canonRoot = canonicalSkillsDir(opts);
+    for (const d of dirs) {
+      const sameCollection = prevState.skills[d.slug]?.collectionId === collectionId;
+      const overwrite = opts?.overwrite ?? sameCollection;
+      const dest = path.join(canonRoot, d.slug);
+      if (!overwrite && (existsSync(dest) || readSymlinkTarget(dest) !== null)) {
+        throw new Error(`skill "${d.slug}" already exists in ${canonRoot} (pass overwrite to replace)`);
+      }
+    }
+
+    const installedSlugs: string[] = [];
+    for (const d of dirs) {
+      const sameCollection = prevState.skills[d.slug]?.collectionId === collectionId;
+      const installed = installSkillFromDir(d.dir, {
+        ...opts,
+        slug: d.slug,
+        collectionId,
+        overwrite: opts?.overwrite ?? sameCollection,
+      });
+      installedSlugs.push(installed.slug);
+    }
+
     const collection = upsertCollection(
       {
         id: collectionId,
@@ -153,24 +183,13 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
           commit,
           lastSyncedAt: new Date().toISOString(),
         },
-        skills: dirs.map((d) => d.slug),
+        skills: installedSlugs,
       },
       opts,
     );
 
-    const installed: DiscoveredSkill[] = [];
-    for (const d of dirs) {
-      const sameCollection = prevState.skills[d.slug]?.collectionId === collection.id;
-      installed.push(
-        installSkillFromDir(d.dir, {
-          ...opts,
-          slug: d.slug,
-          collectionId: collection.id,
-          overwrite: opts?.overwrite ?? sameCollection,
-        }),
-      );
-    }
-
+    const bySlug = new Map(discoverSkills(opts).map((s) => [s.slug, s]));
+    const installed = installedSlugs.map((slug) => bySlug.get(slug)!);
     return { repo, commit, collection, installed };
   } finally {
     rmSync(tmp, { recursive: true, force: true });

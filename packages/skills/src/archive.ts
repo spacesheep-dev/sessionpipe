@@ -5,7 +5,14 @@
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { hashSkillFiles, isSafeRelPath, readSkillDir, type ScannedSkillFile, sha256Hex } from "./format.js";
+import {
+  hashSkillFiles,
+  isSafeRelPath,
+  readSkillDir,
+  type ScannedSkillFile,
+  SKILL_IGNORED_NAMES,
+  sha256Hex,
+} from "./format.js";
 import { SKILL_LIMITS, type SkillFileEntry, type SkillMeta } from "./types.js";
 
 const BLOCK = 512;
@@ -40,13 +47,14 @@ function writeOctal(buf: Buffer, offset: number, length: number, value: number):
 function splitUstarPath(relPath: string): { prefix: string; name: string } {
   const bytes = Buffer.byteLength(relPath, "utf8");
   if (bytes <= 100) return { prefix: "", name: relPath };
-  const slash = relPath.lastIndexOf("/");
-  if (slash > 0) {
+  let slash = relPath.lastIndexOf("/");
+  while (slash > 0) {
     const prefix = relPath.slice(0, slash);
     const name = relPath.slice(slash + 1);
     if (Buffer.byteLength(prefix, "utf8") <= 155 && Buffer.byteLength(name, "utf8") <= 100) {
       return { prefix, name };
     }
+    slash = relPath.lastIndexOf("/", slash - 1);
   }
   throw new Error(`path exceeds ustar limits: "${relPath}"`);
 }
@@ -175,9 +183,12 @@ export function unpackSkillBundle(bundleBytes: Uint8Array, expectedHash?: string
     }
 
     const cleanPath = rawPath.replace(/^\.\//, "");
-    if (!isSafeRelPath(cleanPath)) throw new Error(`unsafe archive path "${rawPath}"`);
-    if (seen.has(cleanPath)) throw new Error(`duplicate archive path "${cleanPath}"`);
-    seen.add(cleanPath);
+    if (!isSafeRelPath(cleanPath) || cleanPath.split("/").some((seg) => SKILL_IGNORED_NAMES.has(seg))) {
+      throw new Error(`unsafe archive path "${rawPath}"`);
+    }
+    const lowerPath = cleanPath.toLowerCase();
+    if (seen.has(lowerPath)) throw new Error(`duplicate archive path "${cleanPath}"`);
+    seen.add(lowerPath);
 
     if (files.length >= SKILL_LIMITS.files) {
       throw new Error(`archive exceeds maximum file count (${SKILL_LIMITS.files})`);
@@ -212,16 +223,21 @@ export function unpackSkillBundle(bundleBytes: Uint8Array, expectedHash?: string
   return { files, hash, totalBytes };
 }
 
-/** Atomically extract a verified skill bundle into `destDir`. */
-export function extractSkillBundle(bundleBytes: Uint8Array, destDir: string, expectedHash?: string): UnpackedBundle {
-  const unpacked = unpackSkillBundle(bundleBytes, expectedHash);
+/** Atomically write validated skill files into `destDir` using a hidden staging directory. */
+export function writeSkillFilesAtomic(
+  files: readonly { path: string; bytes: Uint8Array; executable?: boolean }[],
+  destDir: string,
+): void {
   const parent = path.dirname(destDir);
   mkdirSync(parent, { recursive: true });
-  const staging = path.join(parent, `.${path.basename(destDir)}.tmp-${process.pid}-${Date.now()}`);
+  const staging = path.join(
+    parent,
+    `.${path.basename(destDir)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+  );
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
   try {
-    for (const f of unpacked.files) {
+    for (const f of files) {
       const target = path.join(staging, ...f.path.split("/"));
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, f.bytes);
@@ -233,5 +249,11 @@ export function extractSkillBundle(bundleBytes: Uint8Array, destDir: string, exp
     rmSync(staging, { recursive: true, force: true });
     throw err;
   }
+}
+
+/** Atomically extract a verified skill bundle into `destDir`. */
+export function extractSkillBundle(bundleBytes: Uint8Array, destDir: string, expectedHash?: string): UnpackedBundle {
+  const unpacked = unpackSkillBundle(bundleBytes, expectedHash);
+  writeSkillFilesAtomic(unpacked.files, destDir);
   return unpacked;
 }

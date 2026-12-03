@@ -195,6 +195,20 @@ describe("skillsMain CLI", () => {
     expect(JSON.parse(runCli(["collections", "sync", "--overwrite", "--json"], opts).join("\n")).synced).toHaveLength(
       3,
     );
+
+    // Local non-bare multi-skill git repo, trailing-slash bare repo, and --ref/--subpath flags all route to git sync
+    expect(runCli(["add", repo, "--collection", "local-git", "--overwrite"], opts)[0]).toContain(
+      'Synced 1 skill(s) into collection "local-git"',
+    );
+    expect(runCli(["add", `${bare}/`, "--collection", "bare-slash", "--overwrite"], opts)[0]).toContain(
+      'Synced 1 skill(s) into collection "bare-slash"',
+    );
+    expect(
+      runCli(
+        ["add", repo, "--ref", "main", "--subpath", "pack", "--collection", "local-flags", "--overwrite"],
+        opts,
+      )[0],
+    ).toContain('Synced 1 skill(s) into collection "local-flags"');
   });
 
   it("reports usage and validation errors cleanly", () => {

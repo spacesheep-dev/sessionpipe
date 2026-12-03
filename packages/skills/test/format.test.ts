@@ -248,9 +248,29 @@ describe("hashSkillFiles and readSkillDir", () => {
     mkdirSync(bigTotalDir);
     writeFileSync(path.join(bigTotalDir, "SKILL.md"), "---\nname: big-total\ndescription: ok\n---\n");
     const chunk = Buffer.alloc(SKILL_LIMITS.fileBytes);
-    for (let i = 0; i < 6; i++) writeFileSync(path.join(bigTotalDir, `part-${i}.bin`), chunk);
-    expect(readSkillDir(bigTotalDir).problems.some((p) => p.includes(`${SKILL_LIMITS.bundleBytes} bytes total`))).toBe(
-      true,
-    );
+    for (let i = 0; i < 6; i++) writeFileSync(path.join(bigTotalDir, `z-${i}.bin`), chunk);
+    const bigRes = readSkillDir(bigTotalDir);
+    expect(bigRes.problems.some((p) => p.includes(`${SKILL_LIMITS.bundleBytes} bytes total`))).toBe(true);
+    expect(bigRes.meta).not.toBeNull();
+    expect(bigRes.meta!.totalBytes).toBeLessThanOrEqual(SKILL_LIMITS.bundleBytes);
+  });
+
+  it("detects directory symlink cycles without hanging or duplicating files", () => {
+    const root = makeTmp();
+    const skillDir = path.join(root, "cycle-skill");
+    mkdirSync(path.join(skillDir, "sub"), { recursive: true });
+    writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: cycle-skill\ndescription: Cycle test\n---\n");
+    writeFileSync(path.join(skillDir, "sub", "a.txt"), "hello");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    // Two root-pointing cycles would cause exponential recursion without cycle detection
+    symlinkSync(skillDir, path.join(skillDir, "loop-a"), linkType);
+    symlinkSync(skillDir, path.join(skillDir, "loop-b"), linkType);
+    symlinkSync(skillDir, path.join(skillDir, "sub", "up"), linkType);
+
+    const res = readSkillDir(skillDir);
+    expect(res.problems).toContain('symlink cycle "loop-a"');
+    expect(res.problems).toContain('symlink cycle "loop-b"');
+    expect(res.problems).toContain('symlink cycle "sub/up"');
+    expect(res.files.map((f) => f.path)).toEqual(["SKILL.md", "sub/a.txt"]);
   });
 });

@@ -227,7 +227,7 @@ describe("control skills unit helpers", () => {
     writeFileSync(
       statePath,
       JSON.stringify({
-        v: 1,
+        version: 1,
         collections: [{ id: "Bad Collection!", name: "Bad", source: { kind: "local" }, skills: ["emoji-skill"] }],
         skills: {},
       }),
@@ -281,6 +281,27 @@ describe("control skills unit helpers", () => {
     );
     expect(res).toMatchObject({ outcome: "refused", code: "skill" });
     expect(existsSync(path.join(home, ".agents", "skills", "foo"))).toBe(false);
+
+    // Unmanaged skill in a native-reading harness (~/.codex/skills/codex-conflict) also blocks BEFORE writing canonical
+    writeSkillFixture(path.join(home, ".codex", "skills", "codex-conflict"), "codex-conflict");
+    const codexRes = await runSkillCommand(
+      {
+        v: 1,
+        t: "sessionpipe.control",
+        machine: rx.machine,
+        kind: "skill",
+        session: SKILLS_SESSION,
+        skill_action: "install",
+        skill_slug: "codex-conflict",
+        skill_harnesses: ["codex"],
+        files: [{ name: "foo.tar.gz", type: "application/gzip", size: packedBytes.length, sha256: "A".repeat(43) }],
+        nonce: "n".repeat(22),
+        iat: 1,
+      } as ControlCommand,
+      { via: "grant", fetchBundle: async () => packedBytes, env: { home, env: {} } },
+    );
+    expect(codexRes).toMatchObject({ outcome: "refused", code: "skill" });
+    expect(existsSync(path.join(home, ".agents", "skills", "codex-conflict"))).toBe(false);
 
     // An existing canonical symlink passes pre-flight cleanly (then installSkillBundle refuses only because canonical exists)
     rmSync(path.join(home, ".claude", "skills", "foo"), { recursive: true, force: true });

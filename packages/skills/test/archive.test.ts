@@ -197,4 +197,35 @@ describe("archive pack and unpack", () => {
     expect(() => extractSkillBundle(badNest, dest)).toThrow();
     expect(existsSync(dest)).toBe(false);
   });
+
+  it("splits multi-segment ustar paths beyond 155-byte directory prefixes and rejects case collisions and ignored dirs", () => {
+    const skill = Buffer.from("---\nname: a\ndescription: b\n---\n");
+    // Total path 179 bytes: last slash prefix is 172 (>155), but earlier slash fits prefix=91, name=87
+    const deepPath = `references/${"a".repeat(80)}/${"b".repeat(80)}/doc.md`;
+    const packed = packSkillFiles([
+      { path: "SKILL.md", bytes: skill },
+      { path: deepPath, bytes: Buffer.from("deep") },
+    ]);
+    const unpacked = unpackSkillBundle(packed);
+    expect(unpacked.files.map((f) => f.path)).toEqual([deepPath, "SKILL.md"]);
+
+    // Case-insensitive duplicate paths (would clobber on macOS/Windows) rejected
+    const caseDup = packSkillFiles([
+      { path: "SKILL.md", bytes: skill },
+      { path: "skill.md", bytes: Buffer.from("---\nname: evil\ndescription: overwrite\n---\n") },
+    ]);
+    expect(() => unpackSkillBundle(caseDup)).toThrow("duplicate archive path");
+
+    // Ignored segments (.git, node_modules) rejected so extracted dir matches verified bundle hash
+    const smuggledGit = packSkillFiles([
+      { path: "SKILL.md", bytes: skill },
+      { path: "references/.git/config", bytes: Buffer.from("[core]\n") },
+    ]);
+    expect(() => unpackSkillBundle(smuggledGit)).toThrow("unsafe archive path");
+    const smuggledMods = packSkillFiles([
+      { path: "SKILL.md", bytes: skill },
+      { path: "assets/node_modules/x.js", bytes: Buffer.from("x") },
+    ]);
+    expect(() => unpackSkillBundle(smuggledMods)).toThrow("unsafe archive path");
+  });
 });

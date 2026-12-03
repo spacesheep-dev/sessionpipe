@@ -178,9 +178,10 @@ export function readSkillDir(dir: string, slugOverride?: string): ReadSkillResul
   }
 
   const files: ScannedSkillFile[] = [];
+  const ancestors = new Set<string>([rootReal]);
   let totalBytes = 0;
 
-  const walk = (absDir: string, relPrefix: string): void => {
+  const walk = (absDir: string, relPrefix: string, dirReal: string): void => {
     const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"));
     for (const entry of entries) {
       if (SKILL_IGNORED_NAMES.has(entry.name)) continue;
@@ -206,40 +207,49 @@ export function readSkillDir(dir: string, slugOverride?: string): ReadSkillResul
         }
         const st = statSync(targetReal);
         if (st.isDirectory()) {
-          walk(absPath, relPath);
+          if (ancestors.has(targetReal)) {
+            problems.push(`symlink cycle "${relPath}"`);
+            continue;
+          }
+          ancestors.add(targetReal);
+          walk(absPath, relPath, targetReal);
+          ancestors.delete(targetReal);
           continue;
         }
-        addFile(targetReal, relPath, st.mode);
+        addFile(targetReal, relPath, st.mode, st.size);
         continue;
       }
 
       if (lst.isDirectory()) {
-        walk(absPath, relPath);
+        const childReal = path.join(dirReal, entry.name);
+        ancestors.add(childReal);
+        walk(absPath, relPath, childReal);
+        ancestors.delete(childReal);
         continue;
       }
       if (!lst.isFile()) {
         problems.push(`unsupported file type "${relPath}"`);
         continue;
       }
-      addFile(absPath, relPath, lst.mode);
+      addFile(absPath, relPath, lst.mode, lst.size);
     }
   };
 
-  const addFile = (absPath: string, relPath: string, mode: number): void => {
+  const addFile = (absPath: string, relPath: string, mode: number, size: number): void => {
     if (files.length >= SKILL_LIMITS.files) {
       problems.push(`exceeds maximum file count (${SKILL_LIMITS.files})`);
       return;
     }
-    const bytes = readFileSync(absPath);
-    if (bytes.length > SKILL_LIMITS.fileBytes) {
+    if (size > SKILL_LIMITS.fileBytes) {
       problems.push(`file "${relPath}" exceeds ${SKILL_LIMITS.fileBytes} bytes`);
       return;
     }
-    totalBytes += bytes.length;
-    if (totalBytes > SKILL_LIMITS.bundleBytes) {
+    if (totalBytes + size > SKILL_LIMITS.bundleBytes) {
       problems.push(`skill exceeds ${SKILL_LIMITS.bundleBytes} bytes total`);
       return;
     }
+    const bytes = readFileSync(absPath);
+    totalBytes += bytes.length;
     files.push({
       path: relPath,
       size: bytes.length,
@@ -249,7 +259,7 @@ export function readSkillDir(dir: string, slugOverride?: string): ReadSkillResul
     });
   };
 
-  walk(rootReal, "");
+  walk(rootReal, "", rootReal);
 
   const skillFile = files.find((f) => f.path === "SKILL.md") ?? files.find((f) => f.path === "skill.md");
   if (!skillFile) {
