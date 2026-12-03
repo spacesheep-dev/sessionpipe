@@ -110,6 +110,7 @@ export function serviceSeen(
         ...(o.exec ? { exec: o.exec } : {}),
         ...(o.platform ? { platform: o.platform } : {}),
         ...(o.home ? { home: o.home } : {}),
+        ...(o.env ? { shell: o.env } : {}),
       })
     : null;
 }

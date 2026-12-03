@@ -86,31 +86,87 @@ describe("the launcher", () => {
     expect(f.path).toBe(launcher());
     expect(f.text).toBe(`// sessionpipe board
 // Written by sessionpipe; Task Scheduler runs it at logon as \\sessionpipe\\org.sessionpipe.gui, with no
-// window. It runs the service below, appends its output to the log, starts it again at
-// once when it exits 75 (an update) and after 5 s when it fails, and ends when it exits 0.
+// window. It runs the service below, appends its output to the log (rotating at 5 MiB),
+// starts it again at once on an update (75) and with backoff (5 s to 60 s) on rapid
+// failures or repeated 75s, and ends when it exits 0.
 const service = {"label":"org.sessionpipe.gui","node":"C:\\\\Program Files\\\\nodejs\\\\node.exe","argv":["C:\\\\Program Files\\\\nodejs\\\\node.exe","C:\\\\gui\\\\server.js","--port","7373"],"env":{"NODE_ENV":"production","SP_NOTE":"a \\"quoted\\" 100% & more"},"log":"C:\\\\logs\\\\a&b.log"};
 const { spawn } = require("node:child_process");
-const { closeSync, openSync } = require("node:fs");
+const { closeSync, openSync, renameSync, statSync } = require("node:fs");
+const BASE_MS = 5000;
+const HEALTHY_MS = 60000;
+const MAX_LOG = 5242880;
+let child = null;
+let timer = null;
+let stopping = false;
+let fails = 0;
+let rapid75 = 0;
+const stop = () => {
+  stopping = true;
+  if (timer) clearTimeout(timer);
+  if (child) try { child.kill(); } catch {}
+  process.exit(0);
+};
+process.on("SIGTERM", stop);
+process.on("SIGINT", stop);
+const buildEnv = () => {
+  const env = { ...process.env };
+  const extra = { ...service.env, SESSIONPIPE_SERVICE: "schtasks:" + process.pid };
+  for (const [k, v] of Object.entries(extra)) {
+    if (process.platform === "win32") {
+      const low = k.toLowerCase();
+      for (const ek of Object.keys(env)) if (ek.toLowerCase() === low) delete env[ek];
+    }
+    env[k] = v;
+  }
+  return env;
+};
 const start = () => {
+  timer = null;
   let log = "ignore";
   try {
-    log = openSync(service.log, "a");
+    if (statSync(service.log).size >= MAX_LOG) renameSync(service.log, service.log + ".1");
   } catch {}
-  const child = spawn(service.argv[0], service.argv.slice(1), {
-    env: { ...process.env, ...service.env, SESSIONPIPE_SERVICE: "schtasks:" + process.pid },
-    stdio: ["ignore", log, log],
-    windowsHide: true,
-  });
+  try {
+    log = openSync(service.log, "a", 0o600);
+  } catch {}
+  const startedAt = Date.now();
+  let c;
+  try {
+    c = spawn(service.argv[0], service.argv.slice(1), {
+      env: buildEnv(),
+      stdio: ["ignore", log, log],
+      windowsHide: true,
+    });
+  } catch {
+    if (log !== "ignore") try { closeSync(log); } catch {}
+    fails = Math.min(fails + 1, 5);
+    timer = setTimeout(start, Math.min(BASE_MS * (1 << (fails - 1)), BASE_MS * 12));
+    return;
+  }
+  if (log !== "ignore") try { closeSync(log); } catch {}
+  child = c;
   let done = false;
   const ended = (code) => {
     if (done) return;
     done = true;
-    if (log !== "ignore") closeSync(log);
+    if (child === c) child = null;
+    if (stopping) return;
+    if (Date.now() - startedAt >= HEALTHY_MS) {
+      fails = 0;
+      rapid75 = 0;
+    }
     if (code === 0) process.exit(0);
-    setTimeout(start, code === 75 ? 0 : 5000);
+    if (code === 75 && rapid75 === 0) {
+      rapid75 = 1;
+      fails = 0;
+      timer = setTimeout(start, 0);
+      return;
+    }
+    fails = Math.min(fails + 1, 5);
+    timer = setTimeout(start, Math.min(BASE_MS * (1 << (fails - 1)), BASE_MS * 12));
   };
-  child.once("exit", ended);
-  child.once("error", () => ended(1));
+  c.once("exit", ended);
+  c.once("error", () => ended(1));
 };
 start();
 `);
@@ -226,6 +282,48 @@ process.exit(Number(codes[0]));
     expect(child.exitCode).toBeNull();
     child.kill();
   }, 30_000);
+
+  it("backs off on rapid failures and repeated rapid exit 75s, and rotates an oversized log", async () => {
+    const script = path.join(home, "stamp.js");
+    writeFileSync(
+      script,
+      `const fs = require("node:fs");
+const codes = fs.readFileSync(${JSON.stringify(path.join(home, "codes"))}, "utf8").trim().split(" ");
+fs.writeFileSync(${JSON.stringify(path.join(home, "codes"))}, codes.slice(1).join(" "));
+console.log(Date.now());
+process.exit(Number(codes[0]));
+`,
+    );
+    // Two rapid 75s followed by a failure and then 0: first 75 is immediate, second 75
+    // backs off by BASE_MS (80 ms), then the failure backs off by 2*BASE_MS (160 ms).
+    writeFileSync(path.join(home, "codes"), "75 75 1 0");
+    const log = path.join(home, "rotate.log");
+    const big = `${"x".repeat(120)}\n`;
+    writeFileSync(log, big);
+    const file = path.join(home, "launcher.cjs");
+    writeFileSync(
+      file,
+      launcherText({
+        description: "backoff test",
+        label: "org.sessionpipe.test",
+        node: process.execPath,
+        argv: [process.execPath, script],
+        env: {},
+        log,
+      })
+        .replace("BASE_MS = 5000", "BASE_MS = 80")
+        .replace("MAX_LOG = 5242880", "MAX_LOG = 100"),
+    );
+    const { code } = await run(file);
+    expect(code).toBe(0);
+    // Oversized log was rotated to .1 on first start, and the fresh log holds all 4 runs.
+    expect(readFileSync(`${log}.1`, "utf8")).toBe(big);
+    const times = readFileSync(log, "utf8").trim().split(/\r?\n/).map(Number);
+    expect(times).toHaveLength(4);
+    // Repeated rapid exit 75 backed off by ~BASE_MS; subsequent failure doubled to ~2*BASE_MS.
+    expect((times[2] as number) - (times[1] as number)).toBeGreaterThanOrEqual(60);
+    expect((times[3] as number) - (times[2] as number)).toBeGreaterThanOrEqual(130);
+  }, 30_000);
 });
 
 describe("the task", () => {
@@ -233,6 +331,9 @@ describe("the task", () => {
     expect(taskName("org.sessionpipe.gui")).toBe("\\sessionpipe\\org.sessionpipe.gui");
     const file = "C:\\Users\\Misha K\\AppData\\Local\\sessionpipe\\service\\org.sessionpipe.gui.cjs";
     expect(taskArguments("C:\\node\\node.exe", "C:\\s\\l.cjs")).toBe("--headless C:\\node\\node.exe C:\\s\\l.cjs");
+    expect(taskArguments("C:\\Program Files\\node\\", "C:\\s\\l.cjs")).toBe(
+      '--headless "C:\\Program Files\\node\\\\" C:\\s\\l.cjs',
+    );
     const xml = taskXml({ description: 'a <board> & "more"\nhere', user: "DESK\\misha", node: NODE, launcher: file });
     expect(xml).toBe(`<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -263,7 +364,7 @@ describe("the task", () => {
     <Exec>
       <Command>conhost.exe</Command>
       <Arguments>--headless &quot;C:\\Program Files\\nodejs\\node.exe&quot; &quot;C:\\Users\\Misha K\\AppData\\Local\\sessionpipe\\service\\org.sessionpipe.gui.cjs&quot;</Arguments>
-      <WorkingDirectory>${path.dirname(file)}</WorkingDirectory>
+      <WorkingDirectory>C:\\Users\\Misha K\\AppData\\Local\\sessionpipe\\service</WorkingDirectory>
     </Exec>
   </Actions>
 </Task>
@@ -278,6 +379,8 @@ describe("the task", () => {
     expect(unsafeWord(["C:\\node.exe", 'C:\\a"b'])).toBe('C:\\a"b');
     expect(unsafeWord(["C:\\100%\\node.exe"])).toBe("C:\\100%\\node.exe");
     expect(unsafeWord(["a", "b\nc"])).toBe("b\nc");
+    expect(unsafeWord(["a", "b\0c"])).toBe("b\0c");
+    expect(unsafeWord(["a", "b\tc"])).toBe("b\tc");
     expect(unsafeWord(["a", ""])).toBe("");
   });
 
@@ -297,6 +400,11 @@ describe("the task", () => {
         "Get-CimInstance Win32_Process|Select-Object ProcessId,ParentProcessId,Name,CommandLine|ConvertTo-Json -Compress|Out-File -Encoding utf8 -LiteralPath 'C:\\t\\it''s.json';" +
         "if($t){[int]$t.State}else{'none'}",
     );
+    // PowerShell metacharacters ($, `, &, (), [], spaces) stay literal inside single quotes,
+    // and PowerShell 5.1 curly single quotes (U+2018..U+201B) are doubled so they cannot break out.
+    const tricky = lookScript("org.sessionpipe.a\u2019b$c`d&e(1)", "C:\\Users\\O\u2018Brien & Co (1)\\[t]\\$p.json");
+    expect(tricky).toContain("-eq 'org.sessionpipe.a\u2019\u2019b$c`d&e(1)'");
+    expect(tricky).toContain("-LiteralPath 'C:\\Users\\O\u2018\u2018Brien & Co (1)\\[t]\\$p.json'");
     expect(folderRemoveScript()).toBe(
       "$ErrorActionPreference='Stop';" +
         "try{$t=Get-ScheduledTask -TaskPath '\\sessionpipe\\'}catch{if($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*'){throw};$t=$null};" +
@@ -419,6 +527,7 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
       return /<UserId>([^<]*)<\/UserId>/.exec((Object.values(w.written)[0] as Buffer).toString("utf16le"))?.[1];
     };
     expect(user({ shell: { USERDOMAIN: "DESK", USERNAME: "misha" } })).toBe("DESK\\misha");
+    expect(user({ shell: { userdomain: "DESK", username: "misha" } })).toBe("DESK\\misha");
     expect(user({ shell: { USERNAME: "misha" }, user: "given" })).toBe("given");
     expect(user({})).toBe(os.userInfo().username);
   });
@@ -577,6 +686,8 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
     });
     expect(w.ran).toEqual([]);
     installService({ ...SPEC, home, platform: "win32", exec: windows().exec, shell: {} });
+    const staleXml = path.join(path.dirname(launcher()), "org.sessionpipe.gui.xml");
+    writeFileSync(staleXml, "<Task/>");
     const dry = uninstallService({ ...NAMES, home, dryRun: true, platform: "win32", exec: w.exec, shell: {} });
     expect(dry.files).toEqual([launcher()]);
     expect(dry.commands.map((c) => c.split(" ").slice(0, 2).join(" "))).toEqual([
@@ -586,6 +697,7 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
     ]);
     expect(w.ran).toEqual([]);
     expect(existsSync(launcher())).toBe(true);
+    expect(existsSync(staleXml)).toBe(true);
     expect(uninstallService({ ...NAMES, home, platform: "win32", exec: w.exec, shell: {} }).files).toEqual([
       launcher(),
     ]);
@@ -597,6 +709,7 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
       "powershell <folder>",
     ]);
     expect(existsSync(launcher())).toBe(false);
+    expect(existsSync(staleXml)).toBe(false);
     // With no PowerShell the task and the launcher still go.
     installService({ ...SPEC, home, platform: "win32", exec: windows().exec, shell: {} });
     const bare = windows({ noPowerShell: true });
@@ -616,10 +729,10 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
     const st = serviceState({ ...NAMES, home, platform: "win32" });
     expect(st).toMatchObject({ file: launcher(), installed: false, loaded: false, argv: null, pid: null });
     if (process.platform !== "win32") expect(st.manager).toBeNull();
-    // Removing asks the same shell where Windows is.
+    // Installing and removing both ask this process's own shell where Windows is.
     const ran: string[] = [];
     const exec = (cmd: string, args: string[]) => `${ran.push(`${path.win32.basename(cmd)} ${args[0]}`)}`;
-    installService({ ...SPEC, home, platform: "win32", exec, shell: {} });
+    installService({ ...SPEC, home, platform: "win32", exec });
     ran.length = 0;
     expect(uninstallService({ ...NAMES, home, platform: "win32", exec }).files).toEqual([launcher()]);
     expect(ran).toEqual([

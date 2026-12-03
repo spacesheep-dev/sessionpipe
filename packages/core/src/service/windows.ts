@@ -23,16 +23,20 @@ export const taskName = (label: string): string => `\\sessionpipe\\${label}`;
 /** Task Scheduler's TASK_STATE_RUNNING: a number, the same in every language. */
 export const TASK_RUNNING = 4;
 
+/** Case-insensitive environment lookup: Windows reads a variable's name whatever its case,
+ *  and so does process.env there; a copy of it, or Git Bash's SYSTEMROOT, is a plain object
+ *  and does not. */
+export const envVar = (env: NodeJS.ProcessEnv, name: string): string | undefined =>
+  Object.entries(env).find(([k, v]) => v !== undefined && k.toLowerCase() === name.toLowerCase())?.[1];
+
 /** A program Windows ships, by its full path: `%SystemRoot%\System32\<parts>`. Node looks
  *  for a bare name in the working directory before PATH, so a `schtasks.exe` in the folder
  *  a command is typed in would be the one started. %SystemRoot% (else %windir%) counts
  *  only when it is a full path on a drive; anything else is read as C:\Windows. */
 export function system32(env: NodeJS.ProcessEnv, ...parts: string[]): string {
-  // Windows reads a variable's name whatever its case, and so does process.env there; a
-  // copy of it, or Git Bash's SYSTEMROOT, is a plain object and does not.
-  const named = (name: string) =>
-    Object.entries(env).find(([k, v]) => v !== undefined && k.toLowerCase() === name.toLowerCase())?.[1];
-  const root = [named("SystemRoot"), named("windir")].find((v) => v !== undefined && /^[A-Za-z]:[\\/]/.test(v));
+  const root = [envVar(env, "SystemRoot"), envVar(env, "windir")].find(
+    (v) => v !== undefined && /^[A-Za-z]:[\\/]/.test(v),
+  );
   return path.win32.join(root ?? "C:\\Windows", "System32", ...parts);
 }
 
@@ -52,31 +56,87 @@ export function launcherText(s: Launched & { description: string }): string {
   const { description, ...service } = s;
   return `// ${description.replace(/\s+/g, " ")}
 // Written by sessionpipe; Task Scheduler runs it at logon as ${taskName(s.label)}, with no
-// window. It runs the service below, appends its output to the log, starts it again at
-// once when it exits 75 (an update) and after 5 s when it fails, and ends when it exits 0.
+// window. It runs the service below, appends its output to the log (rotating at 5 MiB),
+// starts it again at once on an update (75) and with backoff (5 s to 60 s) on rapid
+// failures or repeated 75s, and ends when it exits 0.
 const service = ${JSON.stringify(service)};
 const { spawn } = require("node:child_process");
-const { closeSync, openSync } = require("node:fs");
+const { closeSync, openSync, renameSync, statSync } = require("node:fs");
+const BASE_MS = 5000;
+const HEALTHY_MS = 60000;
+const MAX_LOG = 5242880;
+let child = null;
+let timer = null;
+let stopping = false;
+let fails = 0;
+let rapid75 = 0;
+const stop = () => {
+  stopping = true;
+  if (timer) clearTimeout(timer);
+  if (child) try { child.kill(); } catch {}
+  process.exit(0);
+};
+process.on("SIGTERM", stop);
+process.on("SIGINT", stop);
+const buildEnv = () => {
+  const env = { ...process.env };
+  const extra = { ...service.env, SESSIONPIPE_SERVICE: "schtasks:" + process.pid };
+  for (const [k, v] of Object.entries(extra)) {
+    if (process.platform === "win32") {
+      const low = k.toLowerCase();
+      for (const ek of Object.keys(env)) if (ek.toLowerCase() === low) delete env[ek];
+    }
+    env[k] = v;
+  }
+  return env;
+};
 const start = () => {
+  timer = null;
   let log = "ignore";
   try {
-    log = openSync(service.log, "a");
+    if (statSync(service.log).size >= MAX_LOG) renameSync(service.log, service.log + ".1");
   } catch {}
-  const child = spawn(service.argv[0], service.argv.slice(1), {
-    env: { ...process.env, ...service.env, SESSIONPIPE_SERVICE: "schtasks:" + process.pid },
-    stdio: ["ignore", log, log],
-    windowsHide: true,
-  });
+  try {
+    log = openSync(service.log, "a", 0o600);
+  } catch {}
+  const startedAt = Date.now();
+  let c;
+  try {
+    c = spawn(service.argv[0], service.argv.slice(1), {
+      env: buildEnv(),
+      stdio: ["ignore", log, log],
+      windowsHide: true,
+    });
+  } catch {
+    if (log !== "ignore") try { closeSync(log); } catch {}
+    fails = Math.min(fails + 1, 5);
+    timer = setTimeout(start, Math.min(BASE_MS * (1 << (fails - 1)), BASE_MS * 12));
+    return;
+  }
+  if (log !== "ignore") try { closeSync(log); } catch {}
+  child = c;
   let done = false;
   const ended = (code) => {
     if (done) return;
     done = true;
-    if (log !== "ignore") closeSync(log);
+    if (child === c) child = null;
+    if (stopping) return;
+    if (Date.now() - startedAt >= HEALTHY_MS) {
+      fails = 0;
+      rapid75 = 0;
+    }
     if (code === 0) process.exit(0);
-    setTimeout(start, code === 75 ? 0 : 5000);
+    if (code === 75 && rapid75 === 0) {
+      rapid75 = 1;
+      fails = 0;
+      timer = setTimeout(start, 0);
+      return;
+    }
+    fails = Math.min(fails + 1, 5);
+    timer = setTimeout(start, Math.min(BASE_MS * (1 << (fails - 1)), BASE_MS * 12));
   };
-  child.once("exit", ended);
-  child.once("error", () => ended(1));
+  c.once("exit", ended);
+  c.once("error", () => ended(1));
 };
 start();
 `;
@@ -102,12 +162,14 @@ export function launched(text: string): Launched | null {
 
 /** A path the task's command line can't carry as it is: a quote (conhost escapes it as
  *  \", which the program it starts doesn't read as one), a % (Task Scheduler puts a
- *  variable's value where a line says %NAME%), a line end, or nothing at all. */
+ *  variable's value where a line says %NAME%), a control character (XML 1.0 forbids them
+ *  and line ends break the command line), or nothing at all. */
 export function unsafeWord(words: string[]): string | undefined {
-  return words.find((w) => w === "" || /["%\r\n]/.test(w));
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: XML 1.0 forbids ASCII control characters
+  return words.find((w) => w === "" || /["%\x00-\x1f]/.test(w));
 }
 
-const word = (s: string): string => (/\s/.test(s) ? `"${s}"` : s);
+const word = (s: string): string => (/\s/.test(s) ? `"${s.replace(/\\+$/, "$&$&")}"` : s);
 const xml = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -145,7 +207,7 @@ export function taskXml(s: { description: string; user: string; node: string; la
     <Exec>
       <Command>conhost.exe</Command>
       <Arguments>${xml(taskArguments(s.node, s.launcher))}</Arguments>
-      <WorkingDirectory>${xml(path.dirname(s.launcher))}</WorkingDirectory>
+      <WorkingDirectory>${xml(path.win32.dirname(s.launcher))}</WorkingDirectory>
     </Exec>
   </Actions>
 </Task>
@@ -164,7 +226,9 @@ export const taskXmlBytes = (text: string): Buffer =>
 // UTF-8 (`Out-File`), so no code page touches it. Cmdlets only, no .NET method calls:
 // those are refused where PowerShell is held to its constrained language mode.
 
-const psQuote = (s: string): string => `'${s.replace(/'/g, "''")}'`;
+// Windows PowerShell 5.1 treats curly single quotes (U+2018..U+201B) as string delimiters
+// alongside ASCII `'`, so all five are doubled inside a single-quoted literal.
+const psQuote = (s: string): string => `'${s.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
 
 /** `powershell -Command <this>` writes every process's id, parent, name and command line
  *  to `file` as JSON, and prints the task's state as a number, or "none" when no task has
