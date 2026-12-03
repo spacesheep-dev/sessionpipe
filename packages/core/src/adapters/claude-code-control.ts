@@ -637,13 +637,13 @@ export function resolveHome(session: string, dirs: readonly string[]): HomeChoic
   const all = findTranscripts(session, dirs);
   if (!all.length) return null;
   if (all.length === 1) return { transcript: all[0] as Transcript };
-  const live = all.filter((t) => liveRecords(session, t.configDir).length > 0);
-  if (live.length === 1) return { transcript: live[0] as Transcript };
-  const linked = oneThroughLinks(session, live);
+  const live = all.map((t) => ({ t, rows: liveRecords(session, t.configDir) })).filter((x) => x.rows.length > 0);
+  if (live.length === 1) return { transcript: (live[0] as { t: Transcript }).t };
+  const linked = oneThroughLinks(live);
   if (linked) return { transcript: linked };
   return {
     ambiguous: [...new Set(all.map(homeName))].sort(),
-    live: [...new Set(live.map(homeName))].sort(),
+    live: [...new Set(live.map((x) => homeName(x.t)))].sort(),
   };
 }
 
@@ -655,12 +655,12 @@ const realOf = (p: string): string => {
     return p;
   }
 };
-const linkedFolder = (dir: string, name: string): boolean => {
+const isLink = (p: string): boolean => {
   try {
-    return lstatSync(path.join(dir, name)).isSymbolicLink();
+    return lstatSync(path.resolve(p)).isSymbolicLink();
   } catch {
-    /* v8 ignore next -- the folder was just read through; gone since, treat as unlinked */
-    return false;
+    /* v8 ignore next -- the folder was just read through; gone since, treat as not owning */
+    return true;
   }
 };
 
@@ -671,13 +671,18 @@ const linkedFolder = (dir: string, name: string): boolean => {
  *  copy is one file on disk and every live row one registry file, so a real choice (two
  *  files, or two processes) still refuses, and with nothing live it still refuses, since a
  *  copy would need an account. The one kept is the account whose folders are its own. */
-function oneThroughLinks(session: string, live: readonly Transcript[]): Transcript | null {
+function oneThroughLinks(live: readonly { t: Transcript; rows: LiveRecord[] }[]): Transcript | null {
   if (live.length < 2) return null;
-  if (new Set(live.map((t) => realOf(t.file))).size !== 1) return null;
-  const rows = new Set(live.flatMap((t) => liveRecords(session, t.configDir).map((r) => realOf(r.file))));
+  if (new Set(live.map((x) => realOf(x.t.file))).size !== 1) return null;
+  const rows = new Set(live.flatMap((x) => x.rows.map((r) => realOf(r.file))));
   if (rows.size !== 1) return null;
-  const own = live.find((t) => !linkedFolder(t.configDir, "projects") && !linkedFolder(t.configDir, "sessions"));
-  return own ?? (live[0] as Transcript);
+  const own = live.find(
+    ({ t }) =>
+      !isLink(t.configDir) &&
+      !isLink(path.join(t.configDir, "projects")) &&
+      !isLink(path.join(t.configDir, "sessions")),
+  );
+  return (own ?? (live[0] as { t: Transcript })).t;
 }
 
 const projectName = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");

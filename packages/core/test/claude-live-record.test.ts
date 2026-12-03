@@ -10,6 +10,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import { findTranscripts, liveRecord, liveRecords, resolveHome } from "../src/adapters/claude-code-control.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const unix = process.platform !== "win32";
+/** Directory symlinks use NTFS junctions on Windows so tests need no elevation. */
+const dirLink: "junction" | "dir" = unix ? "dir" : "junction";
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "sp-live-record-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -159,7 +162,7 @@ describe("resolveHome", () => {
   const linkedTo = (name: string, owner: string, folders = ["projects", "sessions"]) => {
     const dir = path.join(tmp, name);
     mkdirSync(dir, { recursive: true });
-    for (const f of folders) symlinkSync(path.join(owner, f), path.join(dir, f));
+    for (const f of folders) symlinkSync(path.join(owner, f), path.join(dir, f), dirLink);
     return dir;
   };
 
@@ -182,6 +185,7 @@ describe("resolveHome", () => {
     const a = linkedTo("row-a", owner);
     expect(liveRecords(SESSION, [a, owner]).map((r) => r.configDir)).toEqual([a]);
     expect(liveRecords(SESSION, [a, owner], owner).map((r) => r.configDir)).toEqual([owner]);
+    expect(liveRecords(SESSION, [a, owner], `${owner}${path.sep}`).map((r) => r.configDir)).toEqual([owner]);
     expect(liveRecord(SESSION, [a, owner], owner)?.configDir).toBe(owner);
     // A second process in an account of its own is still a second row.
     const other = home("row-other", { session: SESSION, rows: [{ pid: process.ppid, sessionId: SESSION }] });
@@ -209,6 +213,31 @@ describe("resolveHome", () => {
     });
   });
 
+  it("two distinct real transcripts with a shared sessions/ symlink: still ambiguous", () => {
+    const owner = home("split-t-own", { session: SESSION, rows: [{ pid: process.pid, sessionId: SESSION }] });
+    const other = home("split-t-other", { session: SESSION });
+    symlinkSync(path.join(owner, "sessions"), path.join(other, "sessions"), dirLink);
+    expect(resolveHome(SESSION, [owner, other])).toEqual({
+      ambiguous: ["split-t-other", "split-t-own"],
+      live: ["split-t-other", "split-t-own"],
+    });
+  });
+
+  it("shared projects/ and sessions/ with two live processes: still ambiguous", () => {
+    const owner = home("two-live-own", {
+      session: SESSION,
+      rows: [
+        { pid: process.pid, sessionId: SESSION },
+        { pid: process.ppid, sessionId: SESSION },
+      ],
+    });
+    const a = linkedTo("two-live-a", owner);
+    expect(resolveHome(SESSION, [owner, a])).toEqual({
+      ambiguous: ["two-live-a", "two-live-own"],
+      live: ["two-live-a", "two-live-own"],
+    });
+  });
+
   it("all accounts linked to a shared store outside dirs: picks the first account in dirs", () => {
     const shared = home("ext-shared", { session: SESSION, rows: [{ pid: process.pid, sessionId: SESSION }] });
     const first = linkedTo("ext-first", shared);
@@ -221,6 +250,81 @@ describe("resolveHome", () => {
       },
     });
   });
+
+  it("whole config dir symlinked to owner: prefers the real config dir", () => {
+    const owner = home("dirlink-own", { session: SESSION, rows: [{ pid: process.pid, sessionId: SESSION }] });
+    const alias = path.join(tmp, "dirlink-alias");
+    symlinkSync(owner, alias, dirLink);
+    expect(resolveHome(SESSION, [alias, owner])).toEqual({
+      transcript: {
+        file: path.join(owner, "projects", PROJECT, `${SESSION}.jsonl`),
+        configDir: owner,
+        project: PROJECT,
+      },
+    });
+  });
+
+  it("split ownership (one owns projects/, the other owns sessions/): falls back to first account in dirs", () => {
+    const a = home("split-a", { session: SESSION });
+    const b = home("split-b", { rows: [{ pid: process.pid, sessionId: SESSION }] });
+    symlinkSync(path.join(b, "sessions"), path.join(a, "sessions"), dirLink);
+    symlinkSync(path.join(a, "projects"), path.join(b, "projects"), dirLink);
+    expect(resolveHome(SESSION, [a, b])).toEqual({
+      transcript: {
+        file: path.join(a, "projects", PROJECT, `${SESSION}.jsonl`),
+        configDir: a,
+        project: PROJECT,
+      },
+    });
+  });
+
+  it("broken/dangling projects/ or sessions/ symlinks are ignored without throwing", () => {
+    const owner = home("dangling-own", { session: SESSION, rows: [{ pid: process.pid, sessionId: SESSION }] });
+    const brokenProj = path.join(tmp, "dangling-proj");
+    mkdirSync(brokenProj, { recursive: true });
+    symlinkSync(path.join(tmp, "no-such-projects"), path.join(brokenProj, "projects"), dirLink);
+    symlinkSync(path.join(tmp, "no-such-sessions"), path.join(brokenProj, "sessions"), dirLink);
+    const brokenSess = linkedTo("dangling-sess", owner, ["projects"]);
+    symlinkSync(path.join(tmp, "no-such-sessions-2"), path.join(brokenSess, "sessions"), dirLink);
+    expect(liveRecords(SESSION, [brokenProj, brokenSess])).toEqual([]);
+    expect(resolveHome(SESSION, [brokenProj, brokenSess, owner])).toEqual({
+      transcript: {
+        file: path.join(owner, "projects", PROJECT, `${SESSION}.jsonl`),
+        configDir: owner,
+        project: PROJECT,
+      },
+    });
+  });
+
+  it.runIf(unix)(
+    "symlink cycles (ELOOP) and dangling file symlinks in projects/ or sessions/ are ignored cleanly",
+    () => {
+      const owner = home("loop-own", { session: SESSION, rows: [{ pid: process.pid, sessionId: SESSION }] });
+      const loopDir = path.join(tmp, "loop-dir");
+      mkdirSync(loopDir, { recursive: true });
+      // Self-referential folder symlinks → ELOOP on readdirSync / realpathSync.
+      symlinkSync(path.join(loopDir, "projects"), path.join(loopDir, "projects"));
+      symlinkSync(path.join(loopDir, "sessions"), path.join(loopDir, "sessions"));
+      // Account with dangling and cyclic file symlinks inside real folders.
+      const badFiles = path.join(tmp, "bad-files");
+      mkdirSync(path.join(badFiles, "projects", PROJECT), { recursive: true });
+      mkdirSync(path.join(badFiles, "sessions"), { recursive: true });
+      symlinkSync(path.join(tmp, "gone.jsonl"), path.join(badFiles, "projects", PROJECT, `${SESSION}.jsonl`));
+      symlinkSync(path.join(tmp, "gone.json"), path.join(badFiles, "sessions", `${process.pid}.json`));
+      symlinkSync(
+        path.join(badFiles, "sessions", `${process.ppid}.json`),
+        path.join(badFiles, "sessions", `${process.ppid}.json`),
+      );
+      expect(liveRecords(SESSION, [loopDir, badFiles])).toEqual([]);
+      expect(resolveHome(SESSION, [loopDir, badFiles, owner])).toEqual({
+        transcript: {
+          file: path.join(owner, "projects", PROJECT, `${SESSION}.jsonl`),
+          configDir: owner,
+          project: PROJECT,
+        },
+      });
+    },
+  );
 });
 
 describe("homes (conformance/control-homes.json)", () => {
@@ -269,9 +373,17 @@ describe("homes (conformance/control-homes.json)", () => {
       for (const a of all) {
         const dir = byName.get(a.name) as string;
         if (a.link_projects)
-          symlinkSync(path.join(byName.get(a.link_projects) as string, "projects"), path.join(dir, "projects"));
+          symlinkSync(
+            path.join(byName.get(a.link_projects) as string, "projects"),
+            path.join(dir, "projects"),
+            dirLink,
+          );
         if (a.link_sessions)
-          symlinkSync(path.join(byName.get(a.link_sessions) as string, "sessions"), path.join(dir, "sessions"));
+          symlinkSync(
+            path.join(byName.get(a.link_sessions) as string, "sessions"),
+            path.join(dir, "sessions"),
+            dirLink,
+          );
       }
       const dirs = c.accounts.map((a) => byName.get(a.name) as string);
       const got = resolveHome(SESSION, dirs);

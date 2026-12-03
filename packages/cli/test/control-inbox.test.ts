@@ -314,6 +314,65 @@ describe.runIf(unix)("a message into a live session's own inbox", () => {
     expect(() => readFileSync(claudeLog, "utf8")).toThrow();
   });
 
+  it("all accounts linked to an external shared store: takes the first account and uses its settings", async () => {
+    row();
+    const first = path.join(tmp, "home-ext-1");
+    const second = path.join(tmp, "home-ext-2");
+    for (const dir of [first, second]) {
+      mkdirSync(dir, { recursive: true });
+      symlinkSync(path.join(configDir, "projects"), path.join(dir, "projects"));
+      symlinkSync(path.join(configDir, "sessions"), path.join(dir, "sessions"));
+    }
+    homeDefault("bypassPermissions", {}, first);
+    await startDaemon({ extra: { claudeDirs: () => [first, second] } });
+    await sawMode("bypassPermissions");
+    const q = await rx.send({ session: SESSION, kind: "prompt", text: "all links?" });
+    await wrote(1);
+    expect(frameIn()).toContain(markOf(q.id));
+    answered(markOf(q.id));
+    await ask(sock, { op: "event", session: SESSION, event: "UserPromptSubmit", mode: "bypassPermissions" }, 500);
+    expect(await rx.waitAck(q.id)).toMatchObject({ outcome: "delivered", mode: "inbox" });
+    expect(() => readFileSync(claudeLog, "utf8")).toThrow();
+  });
+
+  it("linked accounts plus a second live process in an unlinked account: refuses the inbox lane (no_record)", async () => {
+    row();
+    const linked = path.join(tmp, "home-linked-2");
+    mkdirSync(linked, { recursive: true });
+    symlinkSync(path.join(configDir, "projects"), path.join(linked, "projects"));
+    symlinkSync(path.join(configDir, "sessions"), path.join(linked, "sessions"));
+    const other = path.join(tmp, "home-other");
+    row({ pid: process.ppid }, other);
+    await startDaemon({ extra: { claudeDirs: () => [linked, configDir, other] } });
+    await sawMode("bypassPermissions");
+    const q = await rx.send({ session: SESSION, kind: "prompt", text: "two processes?" });
+    expect(await rx.waitAck(q.id, 15_000)).toMatchObject({ outcome: "delivered", mode: "fork" });
+    expect(written).toEqual([]);
+    expect(log.some((l) => l.includes("no_record"))).toBe(true);
+  });
+
+  it("unlinked live process in another account: refuses the inbox lane (other_home)", async () => {
+    const other = path.join(tmp, "home-other-live");
+    row({}, other);
+    await startDaemon({ extra: { claudeDirs: () => [configDir, other] } });
+    await sawMode("bypassPermissions");
+    const q = await rx.send({ session: SESSION, kind: "prompt", text: "wrong account?" });
+    expect(await rx.waitAck(q.id, 15_000)).toMatchObject({ outcome: "delivered", mode: "resume" });
+    expect(written).toEqual([]);
+    expect(log.some((l) => l.includes("other_home"))).toBe(true);
+  });
+
+  it("cancel with linked accounts still sees the open interactive session and refuses to signal it", async () => {
+    row();
+    const linked = path.join(tmp, "home-linked-cancel");
+    mkdirSync(linked, { recursive: true });
+    symlinkSync(path.join(configDir, "projects"), path.join(linked, "projects"));
+    symlinkSync(path.join(configDir, "sessions"), path.join(linked, "sessions"));
+    await startDaemon({ extra: { claudeDirs: () => [linked, configDir] } });
+    const stop = await rx.send({ kind: "cancel", session: SESSION, text: undefined });
+    expect(await rx.waitAck(stop.id, 15_000)).toMatchObject({ outcome: "unsupported" });
+  });
+
   it("says nothing about the platform when nobody asked it to: this computer's own", async () => {
     row();
     // Whatever this computer is, the row is one the mode can use there: a Mac vets the

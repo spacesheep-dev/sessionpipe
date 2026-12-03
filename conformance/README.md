@@ -77,6 +77,11 @@
   written, when a run of it is known to have ended, when its own hooks last spoke of a turn
   running in it, and when a run that was asked to copy it and may have run in it ended. Run by
   `packages/cli/test/control-daemon.test.ts`.
+- `control-homes.json` — which Claude Code account a session id belongs to when a machine has
+  more than one config dir, including accounts that share `projects/` and `sessions/` by symlink
+  (spec/CONTROL.md §6.1): `{ stores?, accounts, expect }`, the backing folders and config dirs
+  with transcripts, live rows and symlinks, and `{ home }`, `{ ambiguous, live }`, or null. Run
+  by `packages/core/test/claude-live-record.test.ts`.
 - `control-session-ids.json` — which Claude Code session an id names (spec/CONTROL.md §6):
   `{ filed, asked, found, taken }`, the transcripts in a project folder, the id a command
   names, the file that is that session's (its exact name, or none), and whether the id is
