@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { extractSkillBundle, replacePathAtomic, writeSkillFilesAtomic } from "./archive.js";
-import { isIgnoredSkillName, isValidSlug, readSkillDir } from "./format.js";
+import { hasUnsafeScanProblem, isIgnoredSkillName, isValidSlug, readSkillDir } from "./format.js";
 import {
   canonicalSkillsDir,
   detectedHarnesses,
@@ -331,7 +331,8 @@ function isUnmodifiedManagedCopy(
   existingSym: string | null,
 ): boolean {
   if (!expectedHash || existingSym !== null) return false;
-  return readSkillDir(dest, slug).meta?.hash === expectedHash;
+  const scanned = readSkillDir(dest, slug);
+  return scanned.problems.length === 0 && scanned.meta!.hash === expectedHash;
 }
 
 export function assertNoUnmanagedHarnessConflicts(
@@ -465,15 +466,15 @@ export interface InstallOptions extends SkillsEnv {
   harnesses?: readonly SkillHarnessId[];
   linkOnly?: boolean;
   overwrite?: boolean;
+  forceHarnesses?: boolean;
   collectionId?: string;
   linkDeps?: LinkDeps;
 }
 
-const UNSAFE_PROBLEM_RE =
-  /^(?:symlink |broken symlink|unsafe file path|unsupported file type|exceeds |file |skill exceeds |unreadable )/;
-
-export function hasUnsafeScanProblem(problems: readonly string[]): boolean {
-  return problems.some((p) => UNSAFE_PROBLEM_RE.test(p));
+function isPathSelfOrInside(candidate: string, base: string, caseInsensitive: boolean): boolean {
+  const c = caseInsensitive ? candidate.toLowerCase() : candidate;
+  const b = caseInsensitive ? base.toLowerCase() : base;
+  return c === b || c.startsWith(b + path.sep);
 }
 
 /** Install a skill from a local folder into ~/.agents/skills/<slug> and link to harnesses. */
@@ -494,27 +495,29 @@ export function installSkillFromDir(sourceDir: string, opts?: InstallOptions): D
   if (destExists && !opts?.overwrite) {
     throw new Error(`skill "${slug}" already exists in ${canonRoot} (pass overwrite to replace)`);
   }
+  const platform = opts?.platform ?? process.platform;
+  const caseInsensitive = platform === "win32" || platform === "darwin";
+  const canonRootReal = safeRealpath(canonRoot);
+  const destCanonLex = canonRootReal ? path.join(canonRootReal, slug) : dest;
   const destReal = safeRealpath(dest);
   const absSourceReal = realpathSync.native(absSource);
-  if (
-    opts?.linkOnly &&
-    (dest === absSource ||
-      (destSym === null &&
-        destReal !== null &&
-        (absSourceReal === destReal || absSourceReal.startsWith(destReal + path.sep))))
-  ) {
+  const traversesDest =
+    isPathSelfOrInside(absSource, dest, caseInsensitive) ||
+    isPathSelfOrInside(absSource, destCanonLex, caseInsensitive) ||
+    (destSym === null && destReal !== null && isPathSelfOrInside(absSourceReal, destReal, caseInsensitive));
+  if (opts?.linkOnly && traversesDest) {
     throw new Error(`cannot symlink skill "${slug}" to itself (${dest})`);
   }
 
   const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
   assertAllowedHarnessSlug(slug, harnesses);
   const state = readSkillsState(opts);
-  if (!opts?.overwrite && harnesses.length > 0) {
+  const forceHarnesses = opts?.forceHarnesses ?? !!opts?.overwrite;
+  if (!forceHarnesses && harnesses.length > 0) {
     assertNoUnmanagedHarnessConflicts(slug, harnesses, state, opts);
   }
 
   mkdirSync(canonRoot, { recursive: true });
-  const platform = opts?.platform ?? process.platform;
   if (opts?.linkOnly) {
     replacePathAtomic(dest, () => symlinkSync(absSource, dest, platform === "win32" ? "junction" : "dir"));
   } else {
@@ -529,7 +532,7 @@ export function installSkillFromDir(sourceDir: string, opts?: InstallOptions): D
   writeSkillsState(state, opts);
 
   if (harnesses.length > 0) {
-    linkSkill(slug, harnesses, { ...opts, force: !!opts?.overwrite });
+    linkSkill(slug, harnesses, { ...opts, force: forceHarnesses });
   }
   return discoverSkills(opts).find((s) => s.slug === slug)!;
 }
@@ -608,6 +611,9 @@ export function adoptSkill(slug: string, opts?: AdoptOptions): DiscoveredSkill {
     throw new Error(`skill "${slug}" not found in any searched harness directory`);
   }
 
+  const linkTargets = opts?.harnesses ?? [...new Set([...detectedHarnesses(opts), foundHarness])];
+  assertAllowedHarnessSlug(slug, linkTargets);
+
   const symTarget = readSymlinkTarget(foundPath);
   const canonRoot = canonicalSkillsDir(opts);
   const canonPath = path.join(canonRoot, slug);
@@ -654,7 +660,6 @@ export function adoptSkill(slug: string, opts?: AdoptOptions): DiscoveredSkill {
   if (opts?.collectionId) attachToCollection(state, opts.collectionId, slug);
   writeSkillsState(state, opts);
 
-  const linkTargets = opts?.harnesses ?? [...new Set([...detectedHarnesses(opts), foundHarness])];
   for (const h of linkTargets) {
     if (h === foundHarness || opts?.force) {
       linkSkill(slug, [h], { ...opts, force: true });

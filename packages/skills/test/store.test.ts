@@ -566,6 +566,88 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
       } finally {
         chmodSync(lockedSkills, 0o755);
       }
+
+      // Unreadable local file inside a managed copy causes isUnmodifiedManagedCopy to refuse without force
+      const unrdHome = makeHome();
+      const unrdSrc = writeSkill(path.join(unrdHome.home, "src", "unrd-copy"), "unrd-copy", "Original");
+      installSkillFromDir(unrdSrc, {
+        ...unrdHome.env,
+        harnesses: ["claude-code"],
+        linkDeps: {
+          symlink: () => {
+            throw new Error("EPERM");
+          },
+        },
+      });
+      const localSecret = path.join(unrdHome.home, ".claude", "skills", "unrd-copy", "local-note.txt");
+      writeFileSync(localSecret, "private");
+      chmodSync(localSecret, 0o000);
+      try {
+        expect(() => unlinkSkill("unrd-copy", ["claude-code"], unrdHome.env)).toThrow("refusing to remove unmanaged");
+      } finally {
+        chmodSync(localSecret, 0o644);
+      }
     }
+
+    // 15. linkOnly rejects paths traversing dest even via symlinked dest or internal alias symlink (and on linux)
+    const travHome = makeHome();
+    const extTarget = writeSkill(path.join(travHome.home, "outside", "real-skill"), "y", "Outside");
+    const destY = path.join(travHome.home, ".agents", "skills", "y");
+    mkdirSync(destY, { recursive: true });
+    symlinkSync(extTarget, path.join(destY, "alias"), dirLinkType);
+    expect(() =>
+      installSkillFromDir(path.join(destY, "alias"), {
+        ...travHome.env,
+        slug: "y",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+        platform: "linux",
+      }),
+    ).toThrow("cannot symlink skill");
+
+    const dataDir = path.join(travHome.home, "data", "z");
+    const innerSkill = writeSkill(path.join(dataDir, "inner"), "z", "Inner");
+    const destZ = path.join(travHome.home, ".agents", "skills", "z");
+    symlinkSync(dataDir, destZ, dirLinkType);
+    expect(() =>
+      installSkillFromDir(path.join(destZ, "inner"), {
+        ...travHome.env,
+        slug: "z",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+      }),
+    ).toThrow("cannot symlink skill");
+    expect(existsSync(path.join(innerSkill, "SKILL.md"))).toBe(true);
+
+    // External symlink pointing inside non-symlink canonical dest is also refused
+    const destW = writeSkill(path.join(travHome.home, ".agents", "skills", "w"), "w", "W");
+    const wInner = writeSkill(path.join(destW, "sub"), "w", "W sub");
+    const extShortcut = path.join(travHome.home, "shortcut-w");
+    symlinkSync(wInner, extShortcut, dirLinkType);
+    expect(() =>
+      installSkillFromDir(extShortcut, {
+        ...travHome.env,
+        slug: "w",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+        platform: "linux",
+      }),
+    ).toThrow("cannot symlink skill");
+
+    // 16. adoptSkill refuses reserved slug "synced" in claude-code BEFORE moving or deleting source files
+    const adoptSyncHome = makeHome();
+    const cursorSynced = writeSkill(path.join(adoptSyncHome.home, ".cursor", "skills", "synced"), "synced", "Local");
+    expect(() =>
+      adoptSkill("synced", {
+        ...adoptSyncHome.env,
+        fromHarness: "cursor",
+        harnesses: ["claude-code"],
+      }),
+    ).toThrow('skill slug "synced" is reserved in claude-code');
+    expect(existsSync(path.join(cursorSynced, "SKILL.md"))).toBe(true);
+    expect(existsSync(path.join(adoptSyncHome.home, ".agents", "skills", "synced"))).toBe(false);
   });
 });
