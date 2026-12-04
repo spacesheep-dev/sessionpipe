@@ -199,6 +199,18 @@ const FITS: Record<DeliveryMode, (s: SessionView) => boolean> = {
   fork: (s) => HEADLESS.has(s.harness) && s.known && !!s.held && s.canFork && !s.copied,
 };
 
+/** A session as a machine set to `deliver own` routes a message for it (§6, `deliver`):
+ *  the rungs that hand a message to a live session as something beside its own prompt
+ *  (a plain waiter's output, a Stop hook's block, the inbox's teammate frame) do not fit,
+ *  so the ladder goes on to a turn the daemon runs, where the message is the prompt. A
+ *  channel's waiter stays (`channel`): Claude Code takes what it hands over as the
+ *  person's own words (§8). Only Claude Code: no other harness can copy a held session,
+ *  and a message for one would have nowhere to go. */
+export function ownTurnView(s: SessionView, channel: boolean): SessionView {
+  if (s.harness !== "claude-code" || !s.canFork) return s;
+  return { ...s, waiter: s.waiter && channel, midTurn: false, inbox: false };
+}
+
 /** Said to a `permission.answer` for a Codex session. */
 export const CODEX_NO_ANSWER =
   "A Codex permission prompt is answered in Codex itself for now: sessionpipe does not answer it from here";

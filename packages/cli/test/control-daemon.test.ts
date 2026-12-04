@@ -34,6 +34,7 @@ import {
   HOOKS_WORD_MS,
   holderOf,
   onItsWord,
+  ownTurnView,
   routePrompt,
   SEND_AGAIN_AFTER_TURN,
   type SessionView,
@@ -119,12 +120,15 @@ async function startDaemon(
     extra?: Partial<DaemonDeps>;
     /** More keys in the store, as control.json has them. */
     keys?: ControlConfig["receivers"][number]["keys"];
+    /** The machine's `deliver` setting (§6). */
+    deliver?: ControlConfig["deliver"];
   } = {},
 ) {
   const c = cfg(o.folders);
   if (o.keys) c.receivers = c.receivers.map((r) => ({ ...r, keys: [...r.keys, ...(o.keys ?? [])] }));
   if (o.token !== undefined)
     c.receivers = c.receivers.map((r) => ({ ...r, token: o.token as string, token_in: "keychain" as const }));
+  if (o.deliver) c.deliver = o.deliver;
   d = new ControlDaemon({ ...c, ...(o.limits ? { limits: o.limits } : {}) }, path.join(tmp, "state", "control"), sock, {
     now: Date.now,
     fetch,
@@ -216,6 +220,23 @@ describe("routing (CONTROL.md §6)", () => {
     copied: false,
     api: false,
   };
+  it("deliver own: a live Claude Code session is never handed a message beside its turn", () => {
+    const own = (s: SessionView, channel = false) => routePrompt(ownTurnView(s, channel));
+    // Mid-turn in a window: a copy, where `any` waits for the Stop.
+    expect(own({ ...base, midTurn: true, held: "open" })).toEqual({ mode: "fork" });
+    // A parked plain waiter and an idle window's inbox are passed over too.
+    expect(own({ ...base, waiter: true, held: "open" })).toEqual({ mode: "fork" });
+    expect(own({ ...base, inbox: true, held: "open" })).toEqual({ mode: "fork" });
+    // A channel hands the message over as the person's own words: it stays.
+    expect(own({ ...base, waiter: true, held: "open" }, true)).toEqual({ mode: "waiter" });
+    // A session the daemon holds through the SDK, and one nothing holds, are as before.
+    expect(own({ ...base, sdk: true, midTurn: true })).toEqual({ mode: "sdk" });
+    expect(own({ ...base })).toEqual({ mode: "resume" });
+    // No copy can be made: the view is left alone, so the message still has its Stop.
+    expect(own({ ...base, canFork: false, midTurn: true, held: "open" })).toEqual({ mode: "turn" });
+    expect(own({ ...base, harness: "codex", midTurn: true })).toEqual({ mode: "turn" });
+  });
+
   it("takes the first mode that fits", () => {
     expect(routePrompt({ ...base, sdk: true, waiter: true })).toEqual({ mode: "sdk" });
     expect(routePrompt({ ...base, waiter: true, midTurn: true })).toEqual({ mode: "waiter" });
@@ -675,6 +696,14 @@ describe.runIf(unix)("delivery", () => {
     expect(await rx.waitAck(q.id)).toMatchObject({ outcome: "delivered", mode: "turn", reply: "pong" });
     expect(await parked).toBeNull();
   });
+
+  it("deliver own: a message for a session mid-turn runs in a copy, and its Stop is handed nothing", async () => {
+    await startDaemon({ deliver: "own" });
+    await ask(sock, { op: "event", session: SESSION, event: "UserPromptSubmit" }, 500);
+    const q = await rx.send({ session: SESSION, text: "also write pong" });
+    expect(await rx.waitAck(q.id, 15_000)).toMatchObject({ outcome: "delivered", mode: "fork" });
+    expect(await ask(sock, { op: "stop", session: SESSION, active: false }, 500)).not.toMatchObject({ op: "block" });
+  }, 30_000);
 
   it("turn: a message for a session mid-turn is the Stop hook's block, once", async () => {
     await startDaemon();
