@@ -259,43 +259,50 @@ const packageOf = (cli: string | null): string | null =>
 /** Max launcher script size read from disk; anything larger is no official launcher. */
 const LAUNCHER_MAX = 4096;
 const STANDALONE_BANNER = /^# sessionpipe \S+ launcher, written by https:\/\/sessionpipe\.org\/install\.sh$/m;
+const STANDALONE_EXEC = /^exec\s+(?:"[^"\n]+"|[^\s"]+)\s+"\$DATA_DIR\/app\/dist\/cli\.js"\s+"\$@"$/m;
 const BREW_EXEC = /^exec\s+"[^"]+"\s+"([^"]+\/libexec\/dist\/cli\.js)"\s+"\$@"$/m;
 
-/** Parse a `DATA_DIR=...` line from an `install.sh` launcher (POSIX single-quoted or unquoted). */
+const hasNodeModules = (p: string): boolean => path.resolve(p).split(/[\\/]/).includes("node_modules");
+
+/** Parse a `DATA_DIR=...` line from an `install.sh` launcher (POSIX single-quoted or safe unquoted). */
 function parseDataDir(text: string): string | null {
   const raw = /^DATA_DIR=(.+)$/m.exec(text)?.[1]?.trim();
   if (!raw) return null;
   if (raw.startsWith("'")) return /^'(?:[^']|'\\'')*'$/.test(raw) ? raw.slice(1, -1).replaceAll("'\\''", "'") : null;
-  return /\s/.test(raw) ? null : raw;
+  return /[\s"'`$\\]/.test(raw) ? null : raw;
 }
 
-/** Package folder started by a standalone (`install.sh`) or Homebrew launcher script,
- *  read as a bounded plain file and never executed; null for anything else. */
-export function launcherTarget(file: string, allowed: (p: string) => boolean = () => true): string | null {
+function readLauncher(file: string, allowed: (p: string) => boolean): { kind: Managed; dir: string } | null {
   try {
     const real = realpathSync(file);
     if (!allowed(real)) return null;
     const st = statSync(real);
     if (!st.isFile() || st.size > LAUNCHER_MAX) return null;
     const text = readFileSync(real, "utf8");
-    if (!text.startsWith("#!/bin/sh\n")) return null;
-    if (STANDALONE_BANNER.test(text)) {
+    if (!text.startsWith("#!/bin/sh\n") || text.includes("\r")) return null;
+    if (STANDALONE_BANNER.test(text) && STANDALONE_EXEC.test(text)) {
       const dataDir = parseDataDir(text);
       if (!dataDir || !path.isAbsolute(dataDir)) return null;
       const appDir = path.join(dataDir, "app");
-      return allowed(appDir) && standaloneRoot(path.join(appDir, "dist")) ? appDir : null;
+      if (hasNodeModules(appDir) || hasNodeModules(spelled(appDir))) return null;
+      return allowed(appDir) ? { kind: "standalone", dir: appDir } : null;
     }
     const brew = BREW_EXEC.exec(text);
     if (brew) {
       const dist = path.dirname(brew[1] as string);
       const libexec = path.dirname(dist);
-      return allowed(libexec) && homebrewFormula(dist) && isThere(libexec) ? libexec : null;
+      return allowed(libexec) && homebrewFormula(dist) && isThere(libexec) ? { kind: "homebrew", dir: libexec } : null;
     }
     return null;
   } catch {
     return null;
   }
 }
+
+/** Package folder started by a standalone (`install.sh`) or Homebrew launcher script,
+ *  read as a bounded plain file and never executed; null for anything else. */
+export const launcherTarget = (file: string, allowed: (p: string) => boolean = () => true): string | null =>
+  readLauncher(file, allowed)?.dir ?? null;
 
 export function look(o: Looking): Inventory {
   // One spelling for one folder, for the whole look: the plan compares the paths of an
@@ -364,6 +371,7 @@ export function look(o: Looking): Inventory {
     if (inReach(dir)) dirs.add(dir);
   };
   const onPath: Inventory["onPath"] = [];
+  const standaloneLaunchers = new Set<string>();
   const dangling: string[] = [];
   const strangers: Inventory["strangers"] = [];
   for (const dir of pathDirs) {
@@ -395,8 +403,9 @@ export function look(o: Looking): Inventory {
     try {
       folder = linked ? packageOf(realpathSync(file)) : null;
     } catch {}
-    if (!folder) folder = launcherTarget(file, (p) => inReach(one(p)));
-    const resolved = folder ? one(folder) : null;
+    const hit = folder ? null : readLauncher(file, (p) => inReach(one(p)));
+    const resolved = folder ? one(folder) : hit ? one(hit.dir) : null;
+    if (hit?.kind === "standalone" && resolved) standaloneLaunchers.add(resolved);
     onPath.push({ file, dir: resolved });
     if (resolved) add(resolved);
     else strangers.push({ file, why: linked ? "a link to no install of sessionpipe" : "a file npm didn't put there" });
@@ -423,8 +432,9 @@ export function look(o: Looking): Inventory {
 
   // --- what typing starts ---------------------------------------------------------------
   // The first on PATH that starts something: a link to a copy that is gone starts nothing,
-  // and a shell goes on to the next.
-  const first = onPath.find((e) => !e.dir || isThere(e.dir)) ?? null;
+  // and a shell goes on to the next. A standalone launcher file itself is still on disk
+  // and starts even when its app folder was deleted.
+  const first = onPath.find((e) => !e.dir || isThere(e.dir) || standaloneLaunchers.has(e.dir)) ?? null;
   // An entry that is no absolute folder, ahead of it on PATH: what typing starts then
   // depends on the folder a person is in, and what was read is only what it may be.
   const firstAt = first
@@ -471,9 +481,11 @@ export function look(o: Looking): Inventory {
     const prefix = slot === "global" ? prefixOfSlot(dir) : null;
     const kept = same(prefixOfSlot(dir), volta(o));
     const brew = slot === null ? homebrewFormula(dist) : null;
-    const standalone = slot === null && !brew && standaloneRoot(dist) !== null;
+    const hasStandaloneRoot = slot === null && !brew && standaloneRoot(dist) !== null;
+    const standalone = hasStandaloneRoot || (slot === null && !brew && standaloneLaunchers.has(dir));
     const managed: Managed | null = standalone ? "standalone" : brew ? "homebrew" : null;
     const bins = binsOf(dir, proving);
+    const exists = isThere(dir);
     let whole = false;
     try {
       whole = statSync(cli).isFile();
@@ -507,23 +519,27 @@ export function look(o: Looking): Inventory {
       version,
       wrong: aside
         ? "left behind by an install that was cut off"
-        : !whole
-          ? "its dist/cli.js is missing (an install that was cut off?)"
-          : !starts
-            ? managed
-              ? "its launcher is not executable, so a shell can't start it"
-              : "its dist/cli.js is not executable, so a shell can't start it"
-            : managed && version === null
-              ? "its package.json names no release of sessionpipe"
-              : ran && ran.said === null
-                ? "it doesn't run: `--version` printed nothing"
-                : ran && ran.said !== version
-                  ? `it says it is ${ran.said}, and its package.json says ${version}`
-                  : // Whole, and nothing can start it: npm's link to it was taken away or written
-                    // over. (An npx cache entry is started by npx, by its path.)
-                    slot === "global" && !bins.length
-                    ? "npm's link to it is gone"
-                    : null,
+        : standalone && !exists
+          ? "its app folder is missing"
+          : !whole
+            ? "its dist/cli.js is missing (an install that was cut off?)"
+            : !starts
+              ? managed
+                ? "its launcher is not executable, so a shell can't start it"
+                : "its dist/cli.js is not executable, so a shell can't start it"
+              : managed && version === null
+                ? "its package.json names no release of sessionpipe"
+                : standalone && !hasStandaloneRoot
+                  ? "its .standalone marker is missing"
+                  : ran && ran.said === null
+                    ? "it doesn't run: `--version` printed nothing"
+                    : ran && ran.said !== version
+                      ? `it says it is ${ran.said}, and its package.json says ${version}`
+                      : // Whole, and nothing can start it: npm's link to it was taken away or written
+                        // over. (An npx cache entry is started by npx, by its path.)
+                        slot === "global" && !bins.length
+                        ? "npm's link to it is gone"
+                        : null,
       bins,
       uses: [
         ...(dir === typed ? (["typed"] as const) : []),

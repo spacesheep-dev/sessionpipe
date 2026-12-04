@@ -3139,15 +3139,39 @@ describe.skipIf(win32)("standalone (`install.sh`) and Homebrew launchers", () =>
       return f;
     };
     const banner = "#!/bin/sh\n# sessionpipe 0.21.0 launcher, written by https://sessionpipe.org/install.sh\n";
-    expect(launcherTarget(put("no-data", `${banner}exec node cli.js\n`))).toBeNull();
-    expect(launcherTarget(put("bad-quote", `${banner}DATA_DIR='/unclosed\n`))).toBeNull();
-    expect(launcherTarget(put("spaces", `${banner}DATA_DIR=/a/b c\n`))).toBeNull();
-    expect(launcherTarget(put("relative", `${banner}DATA_DIR=relative/dir\n`))).toBeNull();
-    const noMarkerData = path.join(home, "no-marker");
-    standaloneApp(noMarkerData, "0.21.0", { marker: false });
-    expect(launcherTarget(put("no-marker", `${banner}DATA_DIR='${noMarkerData}'\n`))).toBeNull();
+    const execLine = 'exec "$n" "$DATA_DIR/app/dist/cli.js" "$@"\n';
+    expect(launcherTarget(put("no-data", `${banner}${execLine}`))).toBeNull();
+    expect(launcherTarget(put("no-exec", `${banner}DATA_DIR='${plainData}'\n`))).toBeNull();
+    expect(launcherTarget(put("bad-quote", `${banner}DATA_DIR='/unclosed\n${execLine}`))).toBeNull();
+    expect(launcherTarget(put("spaces", `${banner}DATA_DIR=/a/b c\n${execLine}`))).toBeNull();
+    expect(launcherTarget(put("cmd-sub", `${banner}DATA_DIR=/a/$(id)\n${execLine}`))).toBeNull();
+    expect(launcherTarget(put("double-quote", `${banner}DATA_DIR="/a/$(id)"\n${execLine}`))).toBeNull();
+    expect(launcherTarget(put("backtick", `${banner}DATA_DIR=/a/\`id\`\n${execLine}`))).toBeNull();
+    expect(
+      launcherTarget(
+        put(
+          "crlf",
+          `#!/bin/sh\r\n# sessionpipe 0.21.0 launcher, written by https://sessionpipe.org/install.sh\r\nDATA_DIR='${plainData}'\r\n${execLine}`,
+        ),
+      ),
+    ).toBeNull();
+    expect(launcherTarget(put("crlf-body", `${banner}DATA_DIR='${plainData}'\r\n${execLine}`))).toBeNull();
+    expect(launcherTarget(put("relative", `${banner}DATA_DIR=relative/dir\n${execLine}`))).toBeNull();
+    const nmData = path.join(home, "proj", "node_modules", "sessionpipe");
+    expect(launcherTarget(put("node-modules", `${banner}DATA_DIR='${nmData}'\n${execLine}`))).toBeNull();
+    mkdirSync(nmData, { recursive: true });
+    const nmLink = path.join(home, "alias-nm");
+    symlinkSync(nmData, nmLink);
+    expect(launcherTarget(put("node-modules-link", `${banner}DATA_DIR='${nmLink}'\n${execLine}`))).toBeNull();
+    // Authentic launcher whose app/ folder was deleted or lacks .standalone still resolves so doctor/reinstall report it broken
+    const missingData = path.join(home, "deleted-data");
+    expect(launcherTarget(put("deleted-app", `${banner}DATA_DIR='${missingData}'\n${execLine}`))).toBe(
+      path.join(missingData, "app"),
+    );
     expect(launcherTarget(put("non-sh", "#!/usr/bin/env bash\necho hi\n"))).toBeNull();
-    expect(launcherTarget(put("huge", `${banner}DATA_DIR='${plainData}'\n#${"x".repeat(5000)}\n`))).toBeNull();
+    expect(
+      launcherTarget(put("huge", `${banner}DATA_DIR='${plainData}'\n${execLine}#${"x".repeat(5000)}\n`)),
+    ).toBeNull();
     expect(launcherTarget(put("other-sh", '#!/bin/sh\nexec /usr/bin/node /tmp/other.js "$@"\n'))).toBeNull();
     expect(launcherTarget(badDir)).toBeNull();
     expect(launcherTarget(path.join(badDir, "missing"))).toBeNull();
@@ -3236,6 +3260,40 @@ describe.skipIf(win32)("standalone (`install.sh`) and Homebrew launchers", () =>
       wrong: null,
       onPath: false,
       uses: ["this"],
+    });
+
+    // Missing .standalone marker while app/package.json and dist/cli.js exist
+    rmSync(path.join(appDir, ".standalone"));
+    const noMarker = look(looking({ env: { PATH: path.join(local, "bin") } }));
+    expect(noMarker.strangers).toEqual([]);
+    expect(noMarker.typed).toBe(appDir);
+    expect(noMarker.copies.find((c) => c.dir === appDir)).toMatchObject({
+      managed: "standalone",
+      version: "0.21.0",
+      wrong: "its .standalone marker is missing",
+    });
+
+    // Missing package.json inside standalone app/
+    rmSync(path.join(appDir, "package.json"));
+    const noPkg = look(looking({ env: { PATH: path.join(local, "bin") } }));
+    expect(noPkg.copies.find((c) => c.dir === appDir)).toMatchObject({
+      managed: "standalone",
+      version: null,
+      wrong: "its package.json names no release of sessionpipe",
+    });
+
+    // Deleted standalone app/ folder beside a leftover npm copy in ~/.local: never treated as stranger or inWay
+    pkg(slot(local), { version: "0.18.6" });
+    rmSync(appDir, { recursive: true, force: true });
+    const goneApp = look(looking({ env: { PATH: path.join(local, "bin") } }));
+    expect(goneApp.strangers).toEqual([]);
+    expect(goneApp.typed).toBe(appDir);
+    expect(goneApp.home).toBeNull();
+    expect(goneApp.copies.find((c) => c.dir === appDir)).toMatchObject({
+      managed: "standalone",
+      version: null,
+      wrong: "its app folder is missing",
+      uses: ["typed"],
     });
   });
 

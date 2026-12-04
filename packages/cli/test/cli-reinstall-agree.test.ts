@@ -1248,6 +1248,41 @@ describe.skipIf(process.platform === "win32")("doctor and reinstall, at real fol
     expect(brewDoc).toContain("beside your Homebrew install");
     expect(brewDoc).toContain("Homebrew; you type this");
 
+    // Outdated Homebrew (1.9.0, latest 2.0.0) + leftover npm 0.18.6 -> doctor says reinstall, reinstall agrees and cleans up with update note
+    put(path.join(libexec, "package.json"), { name: "sessionpipe", version: "1.9.0" });
+    vi.mocked(spawnSync).mockImplementation(((_cmd: string, argv: string[]) => ({
+      status: argv.some((a) => a.endsWith("hook.js")) || argv[1] === "--version" ? 0 : 1,
+      stdout: argv[1] === "--version" ? "1.9.0\n" : "",
+      stderr: "",
+    })) as never);
+    const outdatedBrew = await both(null);
+    expect(outdatedBrew.verdict).toBe("! 1 thing needs attention");
+    expect((await run("doctor")).text).toContain("sessionpipe reinstall");
+    expect(outdatedBrew.refused).toEqual([]);
+    expect(outdatedBrew.plan.steps.map((s) => s.do)).toEqual(["remove", "prove"]);
+    expect(outdatedBrew.plan.notes).toContain(`${NEWEST} is out: update with \`brew upgrade sessionpipe\`.`);
+
+    // Outdated standalone (1.9.0, latest 2.0.0) + leftover npm 0.18.6 -> doctor and reinstall agree
+    mkStandalone("1.9.0");
+    vi.stubEnv("PATH", path.join(local, "bin"));
+    const outdatedSt = await both(null);
+    expect(outdatedSt.verdict).toBe("! 1 thing needs attention");
+    expect((await run("doctor")).text).toContain("sessionpipe reinstall");
+    expect(outdatedSt.refused).toEqual([]);
+    expect(outdatedSt.plan.steps.map((s) => s.do)).toEqual(["remove", "prove"]);
+    expect(outdatedSt.plan.notes).toContain(
+      `${NEWEST} is out: update with \`curl -fsSL https://sessionpipe.org/install.sh | sh\`.`,
+    );
+
+    // Deleted standalone app/ directory beside leftover npm 0.18.6 -> both point to install.sh, never `mv`
+    rmSync(appDir, { recursive: true, force: true });
+    const deletedApp = await both(null);
+    expect(deletedApp.verdict).toBe("! 1 thing needs attention");
+    expect((await run("doctor")).text).toContain("curl -fsSL https://sessionpipe.org/install.sh | sh");
+    expect(deletedApp.refused[0]).toContain("its app folder is missing");
+    expect(deletedApp.refused[0]).toContain("curl -fsSL https://sessionpipe.org/install.sh | sh");
+    expect(deletedApp.refused[0]).not.toContain("mv -n");
+
     // Synthetic managed Homebrew with non-Cellar path (tests formula fallback in doctor)
     const fakeBrewInv: Inventory = {
       reach: true,
