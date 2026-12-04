@@ -12,5 +12,6 @@ describe("receiverName", () => {
   it("is no name for a bracketed IPv6 address or a broken address", () => {
     expect(receiverName("http://[::1]:80")).toBeNull();
     expect(receiverName("http://[bad")).toBeNull();
+    expect(receiverName("file:///etc/passwd")).toBeNull();
   });
 });
