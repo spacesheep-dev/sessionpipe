@@ -576,6 +576,23 @@ Two rules hold across the in-place modes:
   MUST NOT fall through to another mode after writing, and MUST NOT retry. A second
   attempt needs a new signed command from the person, with a new nonce.
 
+**A machine may take every message as a prompt of its own (`deliver own`).** In three
+of the in-place modes the session does not read the message as its person's prompt: a
+plain waiter's output and a Stop hook's block are a command's and a hook's output, and
+the inbox frames it as a teammate's request (§6.3). A harness may tell its model that
+none of those carries the person's approval, and a model so told declines what needs
+one (a merge, a push, a send) however the message is worded. So the person MAY set
+their machine, at its own terminal, to `deliver own` (`sessionpipe control deliver
+own`; `any` is the default and the ladder above). For a Claude Code session that can be
+copied, a machine so set MUST NOT use `turn`, `inbox`, or a `waiter` that is not a
+channel (§8): the ladder goes on to `resume` or `fork`, where the message is the prompt
+of a turn the daemon runs, in the machine's mode. `sdk` and a channel's waiter are
+unchanged, since there the message already arrives as the person's own words. Where
+leaving those modes out would leave the message no delivery at all (the session's copy
+is itself held), the ladder applies as it stands. The setting is the machine's alone:
+no command names it and no hello carries it. What it costs is said to the person when
+they set it: a session open in a window answers in a copy, and its window is not told.
+
 ### 6.1 Homes
 
 A session id can be filed in more than one of a harness's accounts (Claude Code: one
