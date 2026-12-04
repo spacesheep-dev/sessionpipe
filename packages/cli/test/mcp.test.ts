@@ -317,6 +317,22 @@ describe("shared door handlers", () => {
     });
   });
 
+  it("AgentService.Ask from outside any session: no `from` and an empty chain", async () => {
+    const seen: unknown[] = [];
+    const ctx = makeCtx({
+      socketAskMany: async (_sock, req) => {
+        seen.push(req);
+        return { op: "answer", ask_id: "a2", session: "codex:2", text: "ok", ms: 1 };
+      },
+    });
+    delete ctx.env.CLAUDE_CODE_SESSION_ID;
+    delete ctx.env.CODEX_SESSION_ID;
+    delete ctx.env.SESSIONPIPE_ASK_CHAIN;
+    await invokeDoor("AgentService.Ask", { target: "codex", task: "hello" }, ctx);
+    expect(seen[0]).toMatchObject({ op: "ask", harness: "codex", chain: [] });
+    expect(seen[0]).not.toHaveProperty("from");
+  });
+
   it("AgentService.Ask sets `from`, resolves relative `cwd`, validates target/permission, and maps daemon replies", async () => {
     const seen: unknown[] = [];
     const ctx = makeCtx({
