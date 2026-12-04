@@ -350,7 +350,10 @@ function readRawSymlink(p: string): string | null {
 }
 
 function splitRawSegments(raw: string, win32: boolean): string[] {
-  return raw.split(win32 ? /[\\/]+/ : /\/+/).filter((s) => s !== "" && s !== ".");
+  return raw
+    .split(win32 ? /[\\/]+/ : path.sep)
+    .flatMap((s) => s.split("/"))
+    .filter((s) => s !== "" && s !== ".");
 }
 
 /** POSIX-exact component-by-component symlink walker using raw `readlinkSync` (never lexically collapsing `..`).
