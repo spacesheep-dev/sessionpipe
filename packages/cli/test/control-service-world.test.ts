@@ -380,6 +380,21 @@ describe.runIf(posix)("the service of a sessionpipe that keeps its files elsewhe
       PATH: "/usr/bin:/bin",
     });
     expect(serviceEnv(env)).not.toHaveProperty("EDITOR");
+    // Windows OS casing (AppData, LocalAppData, UserProfile) is preserved too.
+    expect(
+      serviceEnv({
+        SESSIONPIPE_SERVICE_LABEL: "org.sessionpipe.racetest",
+        AppData: "C:\\Users\\a\\AppData\\Roaming",
+        LocalAppData: "C:\\Users\\a\\AppData\\Local",
+        UserProfile: "C:\\Users\\a",
+        Editor: "notepad",
+      }),
+    ).toMatchObject({
+      SESSIONPIPE_SERVICE_LABEL: "org.sessionpipe.racetest",
+      AppData: "C:\\Users\\a\\AppData\\Roaming",
+      LocalAppData: "C:\\Users\\a\\AppData\\Local",
+      UserProfile: "C:\\Users\\a",
+    });
     // Without a service of its own, only what every service gets.
     expect(Object.keys(serviceEnv({ ...world(), SESSIONPIPE_CLAUDE: path.join(tmp, "none") })).sort()).toEqual([
       "PATH",

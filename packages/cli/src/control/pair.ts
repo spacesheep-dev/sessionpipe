@@ -396,7 +396,7 @@ export function serviceEnv(env: NodeJS.ProcessEnv = process.env): Record<string,
   return out;
 }
 const WORLD =
-  /^(SESSIONPIPE_.+|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|XDG_[A-Z]+_HOME|CLAUDE_CONFIG_DIR|CODEX_HOME|GEMINI_CLI_HOME|GROK_HOME|npm_config_registry)$/;
+  /^(SESSIONPIPE_.+|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|XDG_[A-Z]+_HOME|CLAUDE_CONFIG_DIR|CODEX_HOME|GEMINI_CLI_HOME|GROK_HOME|npm_config_registry)$/i;
 
 export function serviceFiles(o: {
   node: string;

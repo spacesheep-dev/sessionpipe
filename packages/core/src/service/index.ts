@@ -75,7 +75,7 @@ export type Exec = (cmd: string, args: string[]) => string;
 const execQuiet: Exec = (cmd, args) =>
   execFileSync(cmd, args, {
     encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: ["ignore", "pipe", "pipe"],
     timeout: 15_000,
     windowsHide: true,
   });
@@ -263,9 +263,20 @@ interface TaskLook {
   state: number | null;
   /** The processes a task of ours started: what stopping it ends, each with its tree. */
   roots: number[];
+  /** Headless conhost processes for this task. */
+  conhosts: number[];
+  /** Node launcher processes for this task. */
+  launchers: number[];
   /** The process the launcher runs now. */
   daemon: number | null;
 }
+
+const taskMissing = (e: unknown): boolean => {
+  const o = Object(e) as { message?: unknown; stderr?: unknown; stdout?: unknown };
+  return /cannot find the file specified|cannot find the path specified|does not exist/i.test(
+    [e, o.message, o.stderr, o.stdout].map(String).join("\n"),
+  );
+};
 
 /** A look at the task and at the processes it started (windows.ts `lookScript`); throws
  *  where PowerShell can't be run, or doesn't answer as the script does. */
@@ -428,41 +439,67 @@ export function installService(o: InstallOptions): ServicePlan {
         manager: null,
         why: `a scheduled task can't carry ${JSON.stringify(bad)} on its command line (a quote, a % or a line end)`,
       };
-    const old = before(f.launcher);
+    const prev = o.dryRun ? null : textOf(f.launcher.path);
+    const old = prev === f.launcher.text ? null : prev;
     // A look, not a step: what runs for the task now is what replacing it stops. Where
     // PowerShell can't be asked, schtasks is still told to end the task.
-    let was: TaskLook = { state: TASK_RUNNING, roots: [], daemon: null };
+    let was: TaskLook = { state: TASK_RUNNING, roots: [], conhosts: [], launchers: [], daemon: null };
     if (!o.dryRun)
       try {
         was = taskLook(real, shell, o.label, f.launcher.path);
       } catch {}
-    write(f.launcher);
     // `schtasks /Create /XML` takes the definition from a file, which goes again after.
     const definition = path.join(path.dirname(f.launcher.path), `${o.label}.xml`);
     const domain = envVar(shell, "USERDOMAIN");
     const username = envVar(shell, "USERNAME");
-    const user = domain && username ? `${domain}\\${username}` : (o.user ?? os.userInfo().username);
-    if (!o.dryRun)
-      writeFileSync(
-        definition,
-        taskXmlBytes(taskXml({ description: o.description, user, node, launcher: f.launcher.path })),
-      );
+    const user = o.user ?? (domain && username ? `${domain}\\${username}` : username || os.userInfo().username);
+    const conhost = system32(shell, "conhost.exe");
+    let created = false;
+    let wroteDef = false;
     try {
-      // `schtasks /End` ends conhost alone: the launcher and the process it runs go by
-      // their own ids, each with its tree.
-      if (!o.dryRun && was.state !== null) answers(run, t.schtasks, ["/End", "/TN", name]);
-      for (const pid of was.roots) answers(run, t.taskkill, ["/PID", String(pid), "/T", "/F"]);
+      write(f.launcher);
+      if (!o.dryRun) {
+        writeFileSync(
+          definition,
+          taskXmlBytes(taskXml({ description: o.description, user, node, launcher: f.launcher.path, conhost })),
+        );
+        wroteDef = true;
+      }
+      // Stop the launcher and its tree first (minimizing PID-reuse risk after `/End`),
+      // then ask Task Scheduler to end the task; only kill conhost directly if `/End`
+      // failed and no launcher PID was known.
+      for (const pid of was.launchers) answers(run, t.taskkill, ["/PID", String(pid), "/T", "/F"]);
+      const ended = !o.dryRun && was.state !== null ? answers(run, t.schtasks, ["/End", "/TN", name]) : true;
+      if (!ended && !was.launchers.length)
+        for (const pid of was.conhosts) answers(run, t.taskkill, ["/PID", String(pid), "/T", "/F"]);
       run(t.schtasks, ["/Create", "/TN", name, "/XML", definition, "/F"]);
+      created = true;
       run(t.schtasks, ["/Run", "/TN", name]);
     } catch {
-      if (old === null) return { files: [f.launcher], commands, manager: null, unreachable: f.launcher.path };
-      // The launcher that was there before goes back, and the task (the one from before,
-      // or the new one, which runs the same file) is run again where schtasks answers.
+      if (old === null) {
+        if (prev !== null && was.state === TASK_RUNNING) answers(run, t.schtasks, ["/Run", "/TN", name]);
+        return { files: [f.launcher], commands, manager: null, unreachable: f.launcher.path };
+      }
+      // Restore the previous launcher and, if `/Create /F` already replaced the task
+      // definition, re-register the previous task XML before running it again so the
+      // task definition and launcher file never drift out of sync.
       writeFileSync(f.launcher.path, old);
+      if (created) {
+        const prevNode = launched(old)?.node;
+        if (prevNode && unsafeWord([prevNode]) === undefined) {
+          writeFileSync(
+            definition,
+            taskXmlBytes(
+              taskXml({ description: o.description, user, node: prevNode, launcher: f.launcher.path, conhost }),
+            ),
+          );
+          answers(run, t.schtasks, ["/Create", "/TN", name, "/XML", definition, "/F"]);
+        }
+      }
       answers(run, t.schtasks, ["/Run", "/TN", name]);
       return { files: [f.launcher], commands, manager: null, unreachable: f.launcher.path, restored: true };
     } finally {
-      if (!o.dryRun) rmSync(definition, { force: true });
+      if (wroteDef) rmSync(definition, { force: true });
     }
     return { files: [f.launcher], commands, manager: "schtasks" };
   }
@@ -607,7 +644,7 @@ export function serviceState(o: UninstallOptions): ServiceState {
     return {
       manager: seen ? "schtasks" : null,
       file: f.launcher.path,
-      installed: existsSync(f.launcher.path),
+      installed: existsSync(f.launcher.path) || (seen !== null && seen.state !== null),
       loaded: seen?.state === TASK_RUNNING,
       argv: argvOf(f.launcher.path),
       pid: seen?.daemon ?? null,
@@ -664,14 +701,34 @@ export function uninstallService(o: UninstallOptions): { files: string[]; comman
   if (platform === "win32" && existsSync(f.launcher.path)) {
     const shell = o.shell ?? process.env;
     const t = tools(shell);
-    let roots: number[] = [];
+    let seen: TaskLook | null = null;
     if (!o.dryRun)
       try {
-        roots = taskLook(real, shell, o.label, f.launcher.path).roots;
+        seen = taskLook(real, shell, o.label, f.launcher.path);
       } catch {}
-    run(t.schtasks, ["/End", "/TN", taskName(o.label)]);
-    for (const pid of roots) run(t.taskkill, ["/PID", String(pid), "/T", "/F"]);
-    run(t.schtasks, ["/Delete", "/TN", taskName(o.label), "/F"]);
+    const launchers = seen?.launchers ?? [];
+    for (const pid of launchers) run(t.taskkill, ["/PID", String(pid), "/T", "/F"]);
+    const endArgs = ["/End", "/TN", taskName(o.label)];
+    commands.push(line(t.schtasks, endArgs));
+    let ended = true;
+    if (!o.dryRun) {
+      try {
+        real(t.schtasks, endArgs);
+      } catch {
+        ended = false;
+      }
+    }
+    if (!ended && seen && !launchers.length)
+      for (const pid of seen.conhosts) run(t.taskkill, ["/PID", String(pid), "/T", "/F"]);
+    const delArgs = ["/Delete", "/TN", taskName(o.label), "/F"];
+    commands.push(line(t.schtasks, delArgs));
+    if (!o.dryRun) {
+      try {
+        real(t.schtasks, delArgs);
+      } catch (e) {
+        if (seen?.state !== null && !taskMissing(e)) throw e;
+      }
+    }
     remove(f.launcher.path);
     if (!o.dryRun) rmSync(path.join(path.dirname(f.launcher.path), `${o.label}.xml`), { force: true });
     // Best-effort (windows.ts): where the folder can't be removed it stays, empty.

@@ -54,12 +54,15 @@ export interface Launched {
  *  was written (`launched`), whatever is in a path or a variable. */
 export function launcherText(s: Launched & { description: string }): string {
   const { description, ...service } = s;
+  const json = JSON.stringify(service)
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
   return `// ${description.replace(/\s+/g, " ")}
-// Written by sessionpipe; Task Scheduler runs it at logon as ${taskName(s.label)}, with no
+// Written by sessionpipe; Task Scheduler runs it at logon as ${taskName(s.label).replace(/\s+/g, " ")}, with no
 // window. It runs the service below, appends its output to the log (rotating at 5 MiB),
 // starts it again at once on an update (75) and with backoff (5 s to 60 s) on rapid
 // failures or repeated 75s, and ends when it exits 0.
-const service = ${JSON.stringify(service)};
+const service = ${json};
 const { spawn } = require("node:child_process");
 const { closeSync, openSync, renameSync, statSync } = require("node:fs");
 const BASE_MS = 5000;
@@ -162,14 +165,20 @@ export function launched(text: string): Launched | null {
 
 /** A path the task's command line can't carry as it is: a quote (conhost escapes it as
  *  \", which the program it starts doesn't read as one), a % (Task Scheduler puts a
- *  variable's value where a line says %NAME%), a control character (XML 1.0 forbids them
- *  and line ends break the command line), or nothing at all. */
+ *  variable's value where a line says %NAME%), a control character or Unicode line
+ *  terminator (XML 1.0 forbids control chars and line breaks break JS/command lines),
+ *  or nothing at all. */
 export function unsafeWord(words: string[]): string | undefined {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: XML 1.0 forbids ASCII control characters
-  return words.find((w) => w === "" || /["%\x00-\x1f]/.test(w));
+  return words.find((w) => w === "" || /["%\x00-\x1f\u2028\u2029]/.test(w));
 }
 
-const word = (s: string): string => (/\s/.test(s) ? `"${s.replace(/\\+$/, "$&$&")}"` : s);
+const word = (s: string): string => {
+  if (!/\s/.test(s)) return s;
+  let slashes = 0;
+  while (slashes < s.length && s.charCodeAt(s.length - 1 - slashes) === 92) slashes++;
+  return `"${s}${"\\".repeat(slashes)}"`;
+};
 const xml = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -177,7 +186,13 @@ const xml = (s: string): string =>
 export const taskArguments = (node: string, launcher: string): string => `--headless ${word(node)} ${word(launcher)}`;
 
 /** The task definition `schtasks /Create /XML` takes. */
-export function taskXml(s: { description: string; user: string; node: string; launcher: string }): string {
+export function taskXml(s: {
+  description: string;
+  user: string;
+  node: string;
+  launcher: string;
+  conhost?: string;
+}): string {
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -205,7 +220,7 @@ export function taskXml(s: { description: string; user: string; node: string; la
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>conhost.exe</Command>
+      <Command>${xml(s.conhost ?? "C:\\Windows\\System32\\conhost.exe")}</Command>
       <Arguments>${xml(taskArguments(s.node, s.launcher))}</Arguments>
       <WorkingDirectory>${xml(path.win32.dirname(s.launcher))}</WorkingDirectory>
     </Exec>
@@ -217,7 +232,7 @@ export function taskXml(s: { description: string; user: string; node: string; la
 /** The bytes of a task definition: `schtasks /Create /XML` reads UTF-16 with a
  *  byte-order mark, and lines that end as Windows ends them. */
 export const taskXmlBytes = (text: string): Buffer =>
-  Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text.replace(/\n/g, "\r\n"), "utf16le")]);
+  Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text.replace(/\r?\n/g, "\r\n"), "utf16le")]);
 
 // Task Scheduler and the process list are read through PowerShell, not `schtasks /Query`
 // and `tasklist`: those answer in the console's code page (a folder with a letter outside
@@ -301,7 +316,7 @@ export function taskProcs(
   all: Proc[],
   launcher: string,
   node: string | null,
-): { roots: number[]; daemon: number | null } {
+): { roots: number[]; conhosts: number[]; launchers: number[]; daemon: number | null } {
   const ends = (p: Proc) => {
     const w = words(p.line);
     return w.length > 1 && samePath(w[w.length - 1] as string, launcher) ? w : null;
@@ -313,5 +328,10 @@ export function taskProcs(
   });
   const mine = new Set(launchers.map((p) => p.pid));
   const daemon = all.find((p) => mine.has(p.ppid) && !mine.has(p.pid));
-  return { roots: [...conhosts, ...launchers].map((p) => p.pid), daemon: daemon?.pid ?? null };
+  return {
+    roots: [...conhosts, ...launchers].map((p) => p.pid),
+    conhosts: conhosts.map((p) => p.pid),
+    launchers: launchers.map((p) => p.pid),
+    daemon: daemon?.pid ?? null,
+  };
 }
