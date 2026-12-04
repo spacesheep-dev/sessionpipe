@@ -304,5 +304,62 @@ describe("syncGitCollection", () => {
       ),
     ).toThrow("refusing to overwrite unmanaged skill");
     expect(existsSync(path.join(preflightHome, ".agents", "skills", "aaa-clean"))).toBe(false);
+
+    // Invalid collectionId fails BEFORE cloning or installing any skills
+    let cloned = false;
+    expect(() =>
+      syncGitCollection("https://example.com/bad-col.git", {
+        home: preflightHome,
+        env: {},
+        collectionId: "Bad ID",
+        git: {
+          run: () => {
+            cloned = true;
+            return "";
+          },
+        },
+      }),
+    ).toThrow('invalid collection id "Bad ID"');
+    expect(cloned).toBe(false);
+
+    // Resyncing an existing collection WITHOUT overwrite: true must NOT clobber user-edited harness copies
+    const resyncHome = makeTmp("sp-skills-resync-");
+    mkdirSync(path.join(resyncHome, ".claude", "skills"), { recursive: true });
+    const resyncSync = (desc: string, opts?: Parameters<typeof syncGitCollection>[1]) =>
+      syncGitCollection("https://example.com/resync.git", {
+        home: resyncHome,
+        env: {},
+        collectionId: "team-resync",
+        harnesses: ["claude-code"],
+        linkDeps: {
+          symlink: () => {
+            throw new Error("EPERM");
+          },
+        },
+        ...opts,
+        git: {
+          run: (args) => {
+            if (args[0] === "clone") {
+              const d = args[args.length - 1]!;
+              mkdirSync(path.join(d, "synced-one"), { recursive: true });
+              writeFileSync(
+                path.join(d, "synced-one", "SKILL.md"),
+                `---\nname: synced-one\ndescription: ${desc}\n---\n`,
+              );
+              return "";
+            }
+            return "d".repeat(40);
+          },
+        },
+      });
+    resyncSync("v1");
+    // Unedited managed copy resyncs cleanly without overwrite
+    expect(resyncSync("v2").installed[0]?.description).toBe("v2");
+    // User edits the harness copy locally -> resync without overwrite MUST refuse
+    writeFileSync(
+      path.join(resyncHome, ".claude", "skills", "synced-one", "SKILL.md"),
+      "---\nname: synced-one\ndescription: User local edit\n---\n",
+    );
+    expect(() => resyncSync("v3")).toThrow("refusing to overwrite unmanaged skill");
   });
 });

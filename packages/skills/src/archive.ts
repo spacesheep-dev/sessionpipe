@@ -8,6 +8,7 @@ import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
   hashSkillFiles,
+  hasUnsafeScanProblem,
   isIgnoredSkillName,
   isSafeRelPath,
   readSkillDir,
@@ -105,7 +106,9 @@ export function packSkillFiles(files: readonly BundleFile[]): Buffer {
 /** Scan, validate, and pack a skill directory into a content-addressed `.tar.gz` bundle. */
 export function packSkillDir(dir: string, slugOverride?: string): PackedBundle {
   const res = readSkillDir(dir, slugOverride);
-  if (!res.meta) throw new Error(`cannot pack skill: ${res.problems.join("; ")}`);
+  if (!res.meta || hasUnsafeScanProblem(res.problems)) {
+    throw new Error(`cannot pack skill: ${res.problems.join("; ")}`);
+  }
   const bytes = packSkillFiles(res.files);
   return {
     slug: res.meta.slug,
@@ -226,7 +229,11 @@ export function unpackSkillBundle(bundleBytes: Uint8Array, expectedHash?: string
 
 /** Atomically replace `destPath` by moving any existing entry to a hidden backup sibling first,
  *  restoring the backup if `placeNew` throws so neither old nor new versions are lost. */
-export function replacePathAtomic(destPath: string, placeNew: () => void): void {
+export function replacePathAtomic(
+  destPath: string,
+  placeNew: () => void,
+  cleanupBackup: (backup: string) => void = (b) => rmSync(b, { recursive: true, force: true }),
+): void {
   const parent = path.dirname(destPath);
   mkdirSync(parent, { recursive: true });
   let hadExisting = false;
@@ -246,7 +253,13 @@ export function replacePathAtomic(destPath: string, placeNew: () => void): void 
     if (backup) renameSync(backup, destPath);
     throw err;
   }
-  if (backup) rmSync(backup, { recursive: true, force: true });
+  if (backup) {
+    try {
+      cleanupBackup(backup);
+    } catch {
+      // New version is already published; ignore best-effort backup cleanup failure.
+    }
+  }
 }
 
 /** Atomically write validated skill files into `destDir` using a hidden staging directory. */

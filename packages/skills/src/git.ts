@@ -6,13 +6,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isIgnoredSkillName, isValidSlug, readSkillDir } from "./format.js";
+import { hasUnsafeScanProblem, isIgnoredSkillName, isValidSlug, readSkillDir } from "./format.js";
 import { canonicalSkillsDir, detectedHarnesses, type LinkDeps, readSymlinkTarget } from "./harnesses.js";
 import {
   assertAllowedHarnessSlug,
   assertNoUnmanagedHarnessConflicts,
   discoverSkills,
-  hasUnsafeScanProblem,
   installSkillFromDir,
   listCollections,
   readSkillsState,
@@ -126,6 +125,9 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
   if (opts?.ref && (!SAFE_REF_RE.test(opts.ref) || opts.ref.startsWith("-") || opts.ref.includes(".."))) {
     throw new Error(`invalid git ref "${opts.ref}"`);
   }
+  if (opts?.collectionId !== undefined && !isValidSlug(opts.collectionId)) {
+    throw new Error(`invalid collection id "${opts.collectionId}"`);
+  }
   const git = opts?.git ?? defaultGitRunner;
   const tmp = mkdtempSync(path.join(os.tmpdir(), "sp-skills-git-"));
   try {
@@ -158,6 +160,7 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
     const existing = listCollections(opts).find((c) => c.id === collectionId);
     const canonRoot = canonicalSkillsDir(opts);
     const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
+    const forceHarnesses = !!opts?.overwrite;
     const seenSlugs = new Set<string>();
     for (const d of dirs) {
       if (seenSlugs.has(d.slug)) {
@@ -170,12 +173,12 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
       }
       assertAllowedHarnessSlug(d.slug, harnesses);
       const sameCollection = prevState.skills[d.slug]?.collectionId === collectionId;
-      const overwrite = opts?.overwrite ?? sameCollection;
+      const overwriteCanonical = opts?.overwrite ?? sameCollection;
       const dest = path.join(canonRoot, d.slug);
-      if (!overwrite && (existsSync(dest) || readSymlinkTarget(dest) !== null)) {
+      if (!overwriteCanonical && (existsSync(dest) || readSymlinkTarget(dest) !== null)) {
         throw new Error(`skill "${d.slug}" already exists in ${canonRoot} (pass overwrite to replace)`);
       }
-      if (!overwrite && harnesses.length > 0) {
+      if (!forceHarnesses && harnesses.length > 0) {
         assertNoUnmanagedHarnessConflicts(d.slug, harnesses, prevState, opts);
       }
     }
@@ -188,6 +191,7 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
         slug: d.slug,
         collectionId,
         overwrite: opts?.overwrite ?? sameCollection,
+        forceHarnesses,
       });
       installedSlugs.push(installed.slug);
     }

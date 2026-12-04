@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -262,5 +272,28 @@ describe("archive pack and unpack", () => {
       }),
     ).toThrow("fresh failure");
     expect(existsSync(fresh)).toBe(false);
+
+    // Best-effort backup cleanup failure does NOT fail the already-published replacement
+    const nextDir = path.join(root, "next-skill");
+    mkdirSync(nextDir, { recursive: true });
+    writeFileSync(path.join(nextDir, "SKILL.md"), "new-content");
+    replacePathAtomic(
+      target,
+      () => {
+        mkdirSync(target, { recursive: true });
+        writeFileSync(path.join(target, "SKILL.md"), "published");
+      },
+      () => {
+        throw new Error("EPERM");
+      },
+    );
+    expect(readFileSync(path.join(target, "SKILL.md"), "utf8")).toBe("published");
+
+    // packSkillDir refuses directories with unsafe scan problems (e.g. symlink cycle)
+    const cycleDir = path.join(root, "cycle-pack");
+    mkdirSync(cycleDir, { recursive: true });
+    writeFileSync(path.join(cycleDir, "SKILL.md"), "---\nname: cycle-pack\ndescription: Bad\n---\n");
+    symlinkSync(cycleDir, path.join(cycleDir, "loop"), process.platform === "win32" ? "junction" : "dir");
+    expect(() => packSkillDir(cycleDir)).toThrow("cannot pack skill");
   });
 });

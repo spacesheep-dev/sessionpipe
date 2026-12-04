@@ -21,10 +21,10 @@ export function isValidSlug(slug: string): boolean {
   return SKILL_SLUG_RE.test(slug) && !slug.includes("..") && !isIgnoredSkillName(slug);
 }
 
-/** Strict relative POSIX path check: no leading slash, backslashes, NUL, control chars, or dot segments. */
+/** Strict relative POSIX path check: no leading slash, backslashes, colons, NUL, control chars, or dot segments. */
 export function isSafeRelPath(relPath: string): boolean {
   if (!relPath || Buffer.byteLength(relPath, "utf8") > SKILL_LIMITS.pathBytes) return false;
-  if (relPath.startsWith("/") || relPath.endsWith("/") || relPath.includes("\\")) return false;
+  if (relPath.startsWith("/") || relPath.endsWith("/") || relPath.includes("\\") || relPath.includes(":")) return false;
   for (let i = 0; i < relPath.length; i++) {
     const code = relPath.charCodeAt(i);
     if (code < 0x20 || code === 0x7f) return false;
@@ -34,6 +34,25 @@ export function isSafeRelPath(relPath: string): boolean {
     if (part === "" || part === "." || part === "..") return false;
   }
   return true;
+}
+
+const UNSAFE_PROBLEM_RE =
+  /^(?:symlink |broken symlink|unsafe file path|unsupported file type|exceeds |file |skill exceeds |unreadable )/;
+
+/** True when `readSkillDir` problems indicate a security, limit, or readability violation. */
+export function hasUnsafeScanProblem(problems: readonly string[]): boolean {
+  return problems.some((p) => UNSAFE_PROBLEM_RE.test(p));
+}
+
+const META_KEY_RE = /^[A-Za-z0-9_.-]+$/;
+const FIELD_KEY_RE = /^[A-Za-z0-9_-]+$/;
+
+function splitMappingLine(line: string, keyRe: RegExp): { key: string; value: string } | null {
+  const colon = line.indexOf(":");
+  if (colon <= 0) return null;
+  const key = line.slice(0, colon).trimEnd();
+  if (!keyRe.test(key)) return null;
+  return { key, value: line.slice(colon + 1).trim() };
 }
 
 export interface ParsedFrontmatter {
@@ -86,20 +105,20 @@ export function parseFrontmatter(markdown: string): ParsedFrontmatter {
     const line = lines[i]!;
     if (!line.trim() || line.trimStart().startsWith("#")) continue;
 
-    if (inMetadata && /^\s+/.test(line)) {
-      const m = /^\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
-      if (m) metadata[m[1]!] = unquoteScalar(m[2]!);
+    if (inMetadata && line !== line.trimStart()) {
+      const m = splitMappingLine(line.trimStart(), META_KEY_RE);
+      if (m) metadata[m.key] = unquoteScalar(m.value);
       continue;
     }
     inMetadata = false;
 
-    const match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    const match = splitMappingLine(line, FIELD_KEY_RE);
     if (!match) {
       problems.push(`frontmatter line ${i + 1} is not a key: value mapping`);
       continue;
     }
-    const key = match[1]!;
-    const rawVal = match[2]!.trim();
+    const key = match.key;
+    const rawVal = match.value;
 
     if (key === "metadata" && rawVal === "") {
       inMetadata = true;

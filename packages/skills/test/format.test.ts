@@ -50,6 +50,8 @@ describe("slug and path validation", () => {
     expect(isSafeRelPath("a//b")).toBe(false);
     expect(isSafeRelPath("a\x00b")).toBe(false);
     expect(isSafeRelPath("a\x7fb")).toBe(false);
+    expect(isSafeRelPath("SKILL.md:hidden")).toBe(false);
+    expect(isSafeRelPath("dir/file:$DATA")).toBe(false);
     expect(isSafeRelPath("a".repeat(SKILL_LIMITS.pathBytes + 1))).toBe(false);
   });
 });
@@ -96,10 +98,15 @@ describe("parseFrontmatter", () => {
     expect(parseFrontmatter("---\nname: x\n").problems).toEqual(["SKILL.md frontmatter is not closed with ---"]);
   });
 
-  it("handles literal block reaching the closing fence", () => {
+  it("handles literal block reaching the closing fence and rejects invalid/indented keys in linear time", () => {
     const parsed = parseFrontmatter("---\nname: x\ndescription: |-\n  hello\n---\nbody");
     expect(parsed.fields.description).toBe("hello");
     expect(parsed.problems).toEqual([]);
+
+    const badKeys = parseFrontmatter(
+      `---\nname: ok\ndescription: ok\n  indented: val\nbad key: val\n${"a".repeat(20_000)} ${" ".repeat(20_000)}\n---\n`,
+    );
+    expect(badKeys.problems).toHaveLength(3);
   });
 });
 
