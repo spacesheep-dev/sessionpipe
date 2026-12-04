@@ -698,6 +698,7 @@ describe.skipIf(process.platform === "win32")("doctor and reinstall, of the same
       where: prefix.replace(home, "~"),
       prefix,
       slot: "global",
+      managed: null,
       not: null,
       aside: false,
       version: NEWEST,
@@ -754,6 +755,7 @@ describe.skipIf(process.platform === "win32")("doctor and reinstall, of the same
       where: "~/.local/lib/node_modules/sessionpipe",
       prefix: null,
       slot: null,
+      managed: null,
       not: "it has no package.json that can be read (an install that was cut off?)",
       aside: false,
       version: null,
@@ -770,6 +772,7 @@ describe.skipIf(process.platform === "win32")("doctor and reinstall, of the same
       where: "~/.nvm/versions/node/v22.1.0",
       prefix: nvm,
       slot: "global",
+      managed: null,
       not: null,
       version: NEWEST,
       bins: [bin(nvm)],
@@ -1131,5 +1134,155 @@ describe.skipIf(process.platform === "win32")("doctor and reinstall, at real fol
     expect(started.filter((s) => s.includes(home) && !s.includes("--version"))).toEqual([]);
     expect(started.filter((s) => /\b(npm|npx|launchctl|systemctl|loginctl)\b/.test(s))).toEqual([]);
     expect(started.some((s) => s.includes("hook.js"))).toBe(true);
+  });
+
+  it("standalone & Homebrew installs: doctor and reinstall agree across healthy, leftover npm copies, dangling links, and broken installs", async () => {
+    const local = path.join(home, ".local");
+    const dataDir = path.join(local, "share", "sessionpipe");
+    const appDir = path.join(dataDir, "app");
+    const binFile = path.join(local, "bin", "sessionpipe");
+    const put = (file: string, body: string | object, mode?: number) => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, typeof body === "string" ? body : JSON.stringify(body), mode ? { mode } : undefined);
+    };
+    const mkStandalone = (version: string, withCli = true) => {
+      put(path.join(appDir, "package.json"), { name: "sessionpipe", version });
+      put(path.join(appDir, ".standalone"), '{"installer":"curl"}\n');
+      if (withCli) put(path.join(appDir, "dist", "cli.js"), "#!/usr/bin/env node\n", 0o755);
+      put(
+        binFile,
+        `#!/bin/sh\n# sessionpipe ${version} launcher, written by https://sessionpipe.org/install.sh\nDATA_DIR='${dataDir}'\nexec node "$DATA_DIR/app/dist/cli.js" "$@"\n`,
+        0o755,
+      );
+    };
+    const install = (prefix: string, version: string, link = true) => {
+      const dir = path.join(prefix, "lib", "node_modules", "sessionpipe");
+      put(path.join(dir, "package.json"), { name: "sessionpipe", version });
+      put(path.join(dir, "dist", "cli.js"), "#!/usr/bin/env node\n", 0o755);
+      if (link) {
+        mkdirSync(path.join(prefix, "bin"), { recursive: true });
+        symlinkSync(
+          path.join("..", "lib", "node_modules", "sessionpipe", "dist", "cli.js"),
+          path.join(prefix, "bin", "sessionpipe"),
+        );
+      }
+      return dir;
+    };
+    vi.mocked(spawnSync).mockImplementation(((_cmd: string, argv: string[]) => ({
+      status: argv.some((a) => a.endsWith("hook.js")) || argv[1] === "--version" ? 0 : 1,
+      stdout: argv[1] === "--version" ? `${NEWEST}\n` : "",
+      stderr: "",
+    })) as never);
+
+    mkStandalone(NEWEST);
+    const alone = await both(null);
+    expect(alone.verdict).toBe("✓ All good");
+    expect(alone.row).toBe(false);
+    expect(alone.warnings).toEqual([]);
+    expect(alone.info).toBe("Typing `sessionpipe` starts the standalone install, in ~/.local/share/sessionpipe/app");
+    expect(alone.plan.nothing).toBe(NOTHING);
+    expect(alone.plan.steps).toEqual([]);
+    expect(alone.refused).toEqual([]);
+
+    const oldLocal = install(local, "0.18.6", false);
+    const misha = await both(null);
+    expect(misha.verdict).toBe("! 1 thing needs attention");
+    expect(misha.row).toBe(true);
+    expect(misha.warnings[0]).toContain("2 copies of sessionpipe are on this computer");
+    expect(misha.warnings[0]).not.toContain("not whole");
+    const docPage = (await run("doctor")).text;
+    expect(docPage).toContain(NEWEST);
+    expect(docPage).toContain("A leftover npm copy of sessionpipe is on this computer beside your standalone install.");
+    expect(docPage).toContain("sessionpipe reinstall");
+    expect(misha.refused).toEqual([]);
+    expect(misha.plan.managed).toEqual({ via: "standalone", dir: appDir, shown: "~/.local/share/sessionpipe/app" });
+    expect(misha.plan.steps.map((s) => s.do)).toEqual(["remove", "prove"]);
+
+    const nvmPrefix = path.join(home, ".nvm", "versions", "node", "v22.1.0");
+    const oldNvm = install(nvmPrefix, "0.18.5", true);
+    const twoLeft = (await run("doctor")).text;
+    expect(twoLeft).toContain(
+      "2 leftover npm copies of sessionpipe are on this computer beside your standalone install.",
+    );
+    rmSync(oldLocal, { recursive: true, force: true });
+    rmSync(oldNvm, { recursive: true, force: true });
+
+    const dang = await both(null);
+    expect(dang.verdict).toBe("! 1 thing needs attention");
+    expect(dang.warnings[0]).toContain("a leftover link to a sessionpipe copy that is gone");
+    const dangDoc = (await run("doctor")).text;
+    expect(dangDoc).toContain("A link to a sessionpipe copy that is gone is left on this computer.");
+    expect(dangDoc).toContain("sessionpipe reinstall");
+    rmSync(path.join(nvmPrefix, "bin", "sessionpipe"), { force: true });
+
+    rmSync(path.join(appDir, "dist", "cli.js"));
+    const brokenSt = await both(null);
+    expect(brokenSt.verdict).toBe("! 1 thing needs attention");
+    expect(brokenSt.warnings[0]).toContain("the standalone copy of sessionpipe on this computer is not whole");
+    expect((await run("doctor")).text).toContain("curl -fsSL https://sessionpipe.org/install.sh | sh");
+    expect(brokenSt.refused[0]).toContain("curl -fsSL https://sessionpipe.org/install.sh | sh");
+
+    const brewRoot = path.join(home, "homebrew");
+    const cellar = path.join(brewRoot, "Cellar", "sessionpipe", NEWEST);
+    const libexec = path.join(cellar, "libexec");
+    put(path.join(libexec, "dist", "cli.js"), "#!/usr/bin/env node\n", 0o755);
+    put(
+      path.join(cellar, "bin", "sessionpipe"),
+      `#!/bin/sh\nexec "${brewRoot}/opt/node/bin/node" "${cellar}/libexec/dist/cli.js" "$@"\n`,
+      0o755,
+    );
+    mkdirSync(path.join(brewRoot, "bin"), { recursive: true });
+    symlinkSync(path.join(cellar, "bin", "sessionpipe"), path.join(brewRoot, "bin", "sessionpipe"));
+    vi.stubEnv("PATH", path.join(brewRoot, "bin"));
+    const brokenBrew = await both(null);
+    expect(brokenBrew.verdict).toBe("! 1 thing needs attention");
+    expect(brokenBrew.warnings[0]).toContain("the Homebrew copy of sessionpipe on this computer is not whole");
+    expect(brokenBrew.warnings[0]).toContain("`brew reinstall sessionpipe` repairs it");
+    expect((await run("doctor")).text).toContain("brew reinstall sessionpipe");
+    expect(brokenBrew.refused[0]).toContain("brew reinstall sessionpipe");
+
+    // Healthy Homebrew + leftover npm copy -> doctor names Homebrew install + reinstall
+    put(path.join(libexec, "package.json"), { name: "sessionpipe", version: NEWEST });
+    install(local, "0.18.6", false);
+    const brewDoc = (await run("doctor")).text;
+    expect(brewDoc).toContain("beside your Homebrew install");
+    expect(brewDoc).toContain("Homebrew; you type this");
+
+    // Synthetic managed Homebrew with non-Cellar path (tests formula fallback in doctor)
+    const fakeBrewInv: Inventory = {
+      reach: true,
+      copies: [
+        {
+          dir: "/custom/libexec",
+          where: "/custom/libexec",
+          prefix: null,
+          slot: null,
+          managed: "homebrew",
+          not: "Homebrew keeps it",
+          aside: false,
+          version: null,
+          wrong: "its dist/cli.js is missing",
+          bins: [],
+          uses: ["typed"],
+          onPath: true,
+          writable: true,
+          keeper: "brew uninstall sessionpipe",
+        },
+      ],
+      dangling: [],
+      strangers: [],
+      onPath: [{ file: "/custom/bin/sessionpipe", dir: "/custom/libexec" }],
+      typed: "/custom/libexec",
+      unsure: null,
+      inferred: null,
+      loose: null,
+      spare: {},
+      home: null,
+      taken: null,
+      prefixes: [],
+      npx: path.join(home, ".npm", "_npx"),
+    };
+    const fakeBrew = await both(fakeBrewInv);
+    expect(fakeBrew.warnings[0]).toContain("`brew reinstall sessionpipe` repairs it");
   });
 });

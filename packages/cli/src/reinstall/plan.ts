@@ -11,7 +11,8 @@
 import path from "node:path";
 import { isNewer } from "@sessionpipe/core/version";
 import { shq } from "../shell.js";
-import type { Copy, Home, Inventory } from "./find.js";
+import { homebrewFormula } from "../update.js";
+import type { Copy, Home, Inventory, Managed } from "./find.js";
 
 /** What was found beside the copies. */
 export interface Facts {
@@ -85,8 +86,13 @@ export interface Plan {
   /** The release the one copy is, and where it lives. */
   target: string | null;
   home: Home | null;
+  /** A managed copy (standalone or Homebrew) that typing starts and this plan keeps in
+   *  place while cleaning up leftover npm copies or refreshing hooks/service. Null when
+   *  `home` (an npm prefix) is the one copy, or when the plan refuses / does nothing. */
+  managed: { via: Managed; dir: string; shown: string } | null;
   /** The home's copy is not installed again: it is whole and the newest, where this user
-   *  may not write. The words of its row. Null: it is installed fresh. */
+   *  may not write (or a healthy standalone/Homebrew install). The words of its row. Null:
+   *  it is installed fresh. */
   stays: string | null;
   steps: Step[];
   /** What keeps a run safe, under the rows: a line each. */
@@ -142,17 +148,22 @@ export function typing(inv: Inventory, show: (p: string) => string = (p) => p): 
 }
 
 /** What typing `sessionpipe` starts, where that is something other than a copy npm
- *  installed: a contributor's checkout, a linked folder, the copy Volta keeps. Nothing is
- *  wrong with that, and it is not this command's to change: it is said as what is so. */
+ *  installed: a standalone install, Homebrew's copy, a contributor's checkout, a linked
+ *  folder, the copy Volta keeps. Nothing is wrong with that, and it is not this command's
+ *  to replace: it is said as what is so. */
 export function typedAs(inv: Inventory, show: (p: string) => string = (p) => p): string | null {
   const typed = inv.copies.find((c) => c.dir === inv.typed);
   if (!inv.typed || typed?.slot === "global") return null;
   const where = typed?.where ?? show(inv.typed);
-  return typed?.keeper
-    ? `Typing \`sessionpipe\` starts the copy Volta keeps, in ${where}.`
-    : cutOff(inv)
-      ? `Typing \`sessionpipe\` starts ${where}, which is no whole install of it.`
-      : `Typing \`sessionpipe\` starts ${where}, which npm did not install (a checkout, a linked folder).`;
+  return typed?.managed === "standalone"
+    ? `Typing \`sessionpipe\` starts the standalone install, in ${where}.`
+    : typed?.managed === "homebrew"
+      ? `Typing \`sessionpipe\` starts the copy Homebrew keeps, in ${where}.`
+      : typed?.keeper
+        ? `Typing \`sessionpipe\` starts the copy Volta keeps, in ${where}.`
+        : cutOff(inv)
+          ? `Typing \`sessionpipe\` starts ${where}, which is no whole install of it.`
+          : `Typing \`sessionpipe\` starts ${where}, which npm did not install (a checkout, a linked folder).`;
 }
 
 /** What is typed is a folder where npm keeps the package, and not provably an install of
@@ -175,6 +186,7 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
     refuse: null,
     target: null,
     home: null,
+    managed: null,
     stays: null,
     steps: [],
     safety: [],
@@ -188,9 +200,11 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
     return stop(`${f.apart.said}, so it leaves this computer's copies alone. Nothing was changed`, f.apart.line);
   const home = inv.home;
   const ours = inv.copies.filter((c) => c.slot);
+  const typed = inv.copies.find((c) => c.dir === inv.typed);
+  const managed = typed?.managed ? typed : null;
   const left: Left[] = [
     ...inv.copies
-      .filter((c) => !c.slot)
+      .filter((c) => !c.slot && c.dir !== managed?.dir)
       .map((c) => ({
         where: c.where,
         path: c.dir,
@@ -222,7 +236,6 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
   // What can't be known, said beside a computer that is otherwise fine. It is no finding:
   // a file first on PATH that npm did not make may well be the shim that starts this copy.
   const own = typedAs(inv, show);
-  const typed = inv.copies.find((c) => c.dir === inv.typed);
   const inSlot = cutOff(inv);
   // What typing starts was not read: taken from how this command was started (a file
   // first on PATH that npm did not make), or from a PATH with an entry that is no absolute
@@ -232,7 +245,7 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
     ? `Typing \`sessionpipe\` starts ${show(inv.inferred)}, which is no link of npm's: which copy it starts is not known`
     : `\`${inv.loose}\` on your PATH is not an absolute folder: what typing \`sessionpipe\` starts depends on where you stand`;
   const unknown = [
-    ...(own ? [own] : []),
+    ...(own && !managed ? [own] : []),
     ...(inv.loose !== null ? [`${unread}.`] : []),
     ...(inv.unsure
       ? [
@@ -247,7 +260,8 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
   const live = ours.filter((c) => !idle(c));
   const one = live.length === 1 ? (live[0] as Copy) : null;
   const known = "version" in f.latest ? f.latest.version : null;
-  const target = known ?? one?.version ?? null;
+  const sole = managed ? (live.length === 0 ? managed : null) : one?.slot === "global" ? one : null;
+  const target = managed ? managed.version : (known ?? one?.version ?? null);
   const hooksFine = !f.harnesses.length || (f.hooks.version === target && !f.hooks.wrong.length);
   const serviceFine =
     idleService ||
@@ -255,25 +269,21 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
       ? f.wanted &&
         f.service.loaded &&
         f.service.nodeOk &&
-        !!one?.uses.includes("service") &&
+        !!(managed ?? one)?.uses.includes("service") &&
         f.daemon?.version === target &&
         !twins(f.service, f.daemon)
       : !f.daemon || f.daemon.version === target);
+  const soleCurrent = managed
+    ? sole?.version !== null && (!known || !isNewer(known, sole?.version as string))
+    : sole?.version === target;
   // (Not where what is typed is a folder in npm's own place that is no install: typing
   // `sessionpipe` then starts that, whatever whole copy is elsewhere.)
-  if (
-    one?.slot === "global" &&
-    !inSlot &&
-    !one.wrong &&
-    one.version === target &&
-    !inv.dangling.length &&
-    hooksFine &&
-    serviceFine
-  ) {
+  if (sole && !inSlot && !sole.wrong && soleCurrent && !inv.dangling.length && hooksFine && serviceFine) {
     if (!known)
       unknown.push(
-        `npm couldn't be asked whether ${one.version} is the newest release: ${(f.latest as { error: string }).error}.`,
+        `npm couldn't be asked whether ${sole.version} is the newest release: ${(f.latest as { error: string }).error}.`,
       );
+    const newest = known !== null && sole.version === known;
     return {
       ...none,
       target,
@@ -294,8 +304,8 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
       // "Nothing to repair" wherever nothing was found that is not as it should be: the
       // same computers `doctor` calls all good. What can't be known is said beside it.
       nothing: notes.length
-        ? `One sessionpipe on this computer: ${one.version}${known ? ", the newest release" : ""}.`
-        : `Nothing to repair: one sessionpipe, ${one.version}${known ? ", the newest release" : ""}.`,
+        ? `One sessionpipe on this computer: ${sole.version}${newest ? ", the newest release" : ""}.`
+        : `Nothing to repair: one sessionpipe, ${sole.version}${newest ? ", the newest release" : ""}.`,
     };
   }
 
@@ -303,7 +313,7 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
   // installed is here: nothing is this command's to repair, and `doctor` says the same.
   // (Not where what is typed sits where npm keeps the package: that is what an install
   // that was cut off left, and it is in the way. Nor with two daemons to sort out.)
-  if (own && !inSlot && !live.length && !inv.dangling.length && !twins(f.service, f.daemon))
+  if (own && !managed && !inSlot && !live.length && !inv.dangling.length && !twins(f.service, f.daemon))
     return {
       ...none,
       target,
@@ -314,112 +324,156 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
     };
 
   // --- something to repair: what must hold before anything is touched ----------------------
-  if (!known)
-    return stop(
-      `npm couldn't be asked for the newest release (${(f.latest as { error: string }).error}), and a fresh copy comes from npm. Nothing was changed`,
-      "sessionpipe reinstall",
+  let targetVer: string;
+  let at: string;
+  let stays: string | null;
+  let there: Copy | undefined;
+  let needUse = true;
+  if (managed) {
+    const formula = homebrewFormula(path.join(managed.dir, "dist")) ?? "sessionpipe";
+    const label = managed.managed === "standalone" ? "the standalone install" : "the copy Homebrew keeps";
+    if (managed.wrong)
+      return stop(
+        `${label} in ${managed.where} is not whole (${managed.wrong}). Nothing was changed. ${
+          managed.managed === "standalone" ? "Re-run the installer to repair it" : "Reinstall it with Homebrew"
+        }`,
+        managed.managed === "standalone"
+          ? "curl -fsSL https://sessionpipe.org/install.sh | sh"
+          : `brew reinstall ${formula}`,
+      );
+    const ver = managed.version as string;
+    if (known && isNewer(known, ver))
+      return stop(
+        `${label} in ${managed.where} is ${ver}, and ${known} is out. Nothing was changed. ${
+          managed.managed === "standalone" ? "Update it" : "Upgrade it with Homebrew"
+        }, then run this again`,
+        managed.managed === "standalone"
+          ? "curl -fsSL https://sessionpipe.org/install.sh | sh"
+          : `brew upgrade ${formula}`,
+      );
+    const ahead = [...live.map((c) => c.version), f.hooks.version, f.daemon?.version ?? null].find(
+      (v) => v && isNewer(v, ver, true),
     );
-  if (!f.npm)
-    return stop(
-      "npm is not beside this Node nor on PATH, and a fresh copy comes from npm. Nothing was changed. Install npm, then run this again",
-      "sessionpipe reinstall",
+    if (ahead)
+      return stop(
+        `sessionpipe ${ahead} is on this computer, newer than ${label} (${ver}): a reinstall would move it back. Nothing was changed`,
+        "sessionpipe doctor",
+      );
+    targetVer = ver;
+    at = managed.dir;
+    stays = `${ver} in ${managed.where} (${managed.managed === "standalone" ? "standalone install" : "Homebrew"})`;
+    needUse = !hooksFine || !serviceFine;
+  } else {
+    if (!known)
+      return stop(
+        `npm couldn't be asked for the newest release (${(f.latest as { error: string }).error}), and a fresh copy comes from npm. Nothing was changed`,
+        "sessionpipe reinstall",
+      );
+    if (!f.npm)
+      return stop(
+        "npm is not beside this Node nor on PATH, and a fresh copy comes from npm. Nothing was changed. Install npm, then run this again",
+        "sessionpipe reinstall",
+      );
+    // What npx fetched to run this is not what this computer runs: a newer runner
+    // (`npx sessionpipe@next reinstall`) moves nothing back, and goes with the rest.
+    const ahead = [...live.map((c) => c.version), f.hooks.version, f.daemon?.version ?? null].find(
+      (v) => v && isNewer(v, known, true),
     );
-  // What npx fetched to run this is not what this computer runs: a newer runner
-  // (`npx sessionpipe@next reinstall`) moves nothing back, and goes with the rest.
-  const ahead = [...live.map((c) => c.version), f.hooks.version, f.daemon?.version ?? null].find(
-    (v) => v && isNewer(v, known, true),
-  );
-  if (ahead)
-    return stop(
-      `sessionpipe ${ahead} is on this computer, newer than npm's newest release (${known}): a reinstall would move it back. Nothing was changed`,
-      "sessionpipe doctor",
-    );
-  // What typing starts must end up the one clean copy, or nothing is changed. A file first
-  // on PATH that is no link of npm's (a version manager's shim, a wrapper) starts a copy
-  // this command can't name unless it was started through it.
-  if (inv.unsure)
-    return stop(
-      `${show(inv.unsure)} is the first \`sessionpipe\` on your PATH and no link of npm's: this command can't tell which copy that file starts, so it can't tell where the one clean copy goes. Nothing was changed. If the file is yours, point it at one copy or take it off your PATH (\`which -a sessionpipe\` shows what your PATH finds), then run this again`,
-      // No command leads out by itself (installing another copy leads back here): none is named.
-      "",
-    );
-  /** The line that moves something out of the way, and writes over nothing. Once it has
-   *  run, `sessionpipe` may be nowhere to type: the repair goes on through npx, in the
-   *  same line. */
-  const aside = (file: string): string =>
-    `mv -n ${shq(file, "linux")} ${shq(inv.spare[file] ?? `${file}.old`, "linux")} && ${NPX}`;
-  const ASIDE = "The line moves it aside and runs the repair again, through npx";
-  if (inv.typed && typed?.slot !== "global")
-    return stop(
-      `${(own as string).slice(0, -1)}${
-        typed?.not && !typed.keeper ? `: ${typed.not}` : ""
-      }. This command leaves it alone, so it can't put one clean copy in its place. Nothing was changed${
-        inSlot ? `. ${ASIDE}` : ""
-      }`,
-      // A folder where npm keeps the package (what an install that was cut off left, a
-      // build) is in the way of the one copy, and the person's to move: the line moves it,
-      // and deletes nothing. For anything else there is nothing of sessionpipe's to run:
-      // what the person's own PATH finds, in its order.
-      inSlot ? aside(inv.typed) : "which -a sessionpipe",
-    );
-  if (!home && inv.taken)
-    return stop(
-      `${show(inv.taken.dir)} is not provably sessionpipe's (${inv.taken.why}), and it is where the one copy goes. Nothing was changed. ${ASIDE}`,
-      aside(inv.taken.dir),
-    );
-  if (!home)
-    return stop(
-      "no folder on this computer can hold the one copy of sessionpipe. Nothing was changed",
-      // Not `doctor`, which would name this command: what the PATH finds, in its order.
-      "which -a sessionpipe",
-    );
-  const at = slotIn(home.prefix);
-  // npm refuses to put its link over a file it didn't make (EEXIST: it installs nothing),
-  // and what is not provably ours is never moved by this command.
-  if (home.blocked)
-    return stop(
-      `${show(home.blocked)} is not sessionpipe's, and it is where the fresh copy's link goes: npm won't write over it. Nothing was changed. ${ASIDE}`,
-      aside(home.blocked),
-    );
-  if (!inv.typed && !home.onPath)
-    return stop(
-      `${show(home.bin)} is not on your PATH, so \`sessionpipe\` would not be found when you type it. Nothing was changed. Add it, then run this again`,
-      `export PATH=${shq(home.bin, "linux")}:"$PATH"`,
-    );
-  // A home this user may not write is never answered with a second copy somewhere else.
-  // Its copy stays where it is whole and the newest; where it is not, the one line that
-  // updates it in place comes first, and this command finishes the job after it.
-  // The copy that is there now; a folder left behind in its place is no copy.
-  const there = ours.find((c) => c.dir === at && !c.aside);
-  const sound = !!there && !there.wrong && there.version === known;
-  if (!home.writable && !sound)
-    return stop(
-      `${home.shown} ${
-        there
-          ? `holds ${inv.typed ? "the copy you type" : "the copy that is to stay"} (${there.version})`
-          : `is where \`sessionpipe\` goes (${home.why})`
-      }, and you may not write there. Nothing was changed. ${there ? "Update" : "Install"} it there, then run this again`,
-      `sudo npm install -g --prefix ${shq(home.prefix, "linux")} sessionpipe@${known}`,
-    );
-  const stays = home.writable ? null : `${known} in ${home.shown} as it is: whole, the newest, and not yours to write`;
+    if (ahead)
+      return stop(
+        `sessionpipe ${ahead} is on this computer, newer than npm's newest release (${known}): a reinstall would move it back. Nothing was changed`,
+        "sessionpipe doctor",
+      );
+    // What typing starts must end up the one clean copy, or nothing is changed. A file first
+    // on PATH that is no link of npm's (a version manager's shim, a wrapper) starts a copy
+    // this command can't name unless it was started through it.
+    if (inv.unsure)
+      return stop(
+        `${show(inv.unsure)} is the first \`sessionpipe\` on your PATH and no link of npm's: this command can't tell which copy that file starts, so it can't tell where the one clean copy goes. Nothing was changed. If the file is yours, point it at one copy or take it off your PATH (\`which -a sessionpipe\` shows what your PATH finds), then run this again`,
+        // No command leads out by itself (installing another copy leads back here): none is named.
+        "",
+      );
+    /** The line that moves something out of the way, and writes over nothing. Once it has
+     *  run, `sessionpipe` may be nowhere to type: the repair goes on through npx, in the
+     *  same line. */
+    const aside = (file: string): string =>
+      `mv -n ${shq(file, "linux")} ${shq(inv.spare[file] ?? `${file}.old`, "linux")} && ${NPX}`;
+    const ASIDE = "The line moves it aside and runs the repair again, through npx";
+    if (inv.typed && typed?.slot !== "global")
+      return stop(
+        `${(own as string).slice(0, -1)}${
+          typed?.not && !typed.keeper ? `: ${typed.not}` : ""
+        }. This command leaves it alone, so it can't put one clean copy in its place. Nothing was changed${
+          inSlot ? `. ${ASIDE}` : ""
+        }`,
+        // A folder where npm keeps the package (what an install that was cut off left, a
+        // build) is in the way of the one copy, and the person's to move: the line moves it,
+        // and deletes nothing. For anything else there is nothing of sessionpipe's to run:
+        // what the person's own PATH finds, in its order.
+        inSlot ? aside(inv.typed) : "which -a sessionpipe",
+      );
+    if (!home && inv.taken)
+      return stop(
+        `${show(inv.taken.dir)} is not provably sessionpipe's (${inv.taken.why}), and it is where the one copy goes. Nothing was changed. ${ASIDE}`,
+        aside(inv.taken.dir),
+      );
+    if (!home)
+      return stop(
+        "no folder on this computer can hold the one copy of sessionpipe. Nothing was changed",
+        // Not `doctor`, which would name this command: what the PATH finds, in its order.
+        "which -a sessionpipe",
+      );
+    at = slotIn(home.prefix);
+    // npm refuses to put its link over a file it didn't make (EEXIST: it installs nothing),
+    // and what is not provably ours is never moved by this command.
+    if (home.blocked)
+      return stop(
+        `${show(home.blocked)} is not sessionpipe's, and it is where the fresh copy's link goes: npm won't write over it. Nothing was changed. ${ASIDE}`,
+        aside(home.blocked),
+      );
+    if (!inv.typed && !home.onPath)
+      return stop(
+        `${show(home.bin)} is not on your PATH, so \`sessionpipe\` would not be found when you type it. Nothing was changed. Add it, then run this again`,
+        `export PATH=${shq(home.bin, "linux")}:"$PATH"`,
+      );
+    // A home this user may not write is never answered with a second copy somewhere else.
+    // Its copy stays where it is whole and the newest; where it is not, the one line that
+    // updates it in place comes first, and this command finishes the job after it.
+    // The copy that is there now; a folder left behind in its place is no copy.
+    there = ours.find((c) => c.dir === at && !c.aside);
+    const sound = !!there && !there.wrong && there.version === known;
+    if (!home.writable && !sound)
+      return stop(
+        `${home.shown} ${
+          there
+            ? `holds ${inv.typed ? "the copy you type" : "the copy that is to stay"} (${there.version})`
+            : `is where \`sessionpipe\` goes (${home.why})`
+        }, and you may not write there. Nothing was changed. ${there ? "Update" : "Install"} it there, then run this again`,
+        `sudo npm install -g --prefix ${shq(home.prefix, "linux")} sessionpipe@${known}`,
+      );
+    targetVer = known;
+    stays = home.writable ? null : `${known} in ${home.shown} as it is: whole, the newest, and not yours to write`;
+  }
 
   // --- the steps, in the order they are taken ------------------------------------------------
   const steps: Step[] = [];
-  if (!stays)
+  if (!stays) {
+    const h = home as Home;
     steps.push(
-      { do: "fetch", version: known, touches: [] },
+      { do: "fetch", version: targetVer, touches: [] },
       {
         do: "install",
-        version: known,
-        prefix: home.prefix,
+        version: targetVer,
+        prefix: h.prefix,
         dir: at,
         replaces: !!there,
-        touches: [at, path.join(home.bin, "sessionpipe")],
+        touches: [at, path.join(h.bin, "sessionpipe")],
         // Why this folder: the table's row for it says what uses the copy that is there;
         // where none is, the reason is said here.
-        say: `${known}, the newest release, fresh in ${home.shown} (${there ? `replaces ${there.version}` : home.why})`,
+        say: `${targetVer}, the newest release, fresh in ${h.shown} (${there ? `replaces ${there.version}` : h.why})`,
       },
     );
+  }
   // Two daemons: the one someone started by hand is stopped, and the service takes over.
   if (f.daemon && twins(f.service, f.daemon))
     steps.push({
@@ -433,19 +487,20 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
     ...(f.harnesses.length ? ["the hooks"] : []),
     ...(serve ? ["the background service"] : f.daemon ? ["the daemon that runs here"] : []),
   ];
-  steps.push({
-    do: "use",
-    serve: serve || !!f.daemon,
-    touches: [
-      ...(f.harnesses.length ? f.hookFiles : []),
-      ...(serve ? [(f.service as NonNullable<Facts["service"]>).file] : []),
-    ],
-    // What moves onto the copy: the hooks where an agent is hooked, and what runs in the
-    // background where something does.
-    say: moved.length ? `${moved.join(" and ")} to it` : null,
-  });
+  if (needUse)
+    steps.push({
+      do: "use",
+      serve: serve || !!f.daemon,
+      touches: [
+        ...(f.harnesses.length ? f.hookFiles : []),
+        ...(serve ? [(f.service as NonNullable<Facts["service"]>).file] : []),
+      ],
+      // What moves onto the copy: the hooks where an agent is hooked, and what runs in the
+      // background where something does.
+      say: moved.length ? `${moved.join(" and ")} to it` : null,
+    });
   // The home's own link is written again by the install; any other that leads nowhere goes.
-  for (const file of inv.dangling.filter((f) => path.dirname(f) !== home.bin))
+  for (const file of inv.dangling.filter((f) => path.dirname(f) !== home?.bin))
     steps.push({
       do: "remove",
       path: file,
@@ -490,17 +545,18 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
   steps.push({ do: "prove", touches: [] });
   return {
     ...none,
-    target: known,
+    target: targetVer,
     home,
+    managed: managed ? { via: managed.managed as Managed, dir: managed.dir, shown: managed.where } : null,
     stays,
     steps,
     // npm installs beside the copy that is there and the fresh one is seen to run before
     // the two change places: a download or an install that fails has touched nothing.
     safety: [
-      ...(stays ? [] : [`Nothing is touched until ${known} has been downloaded and seen to run.`]),
-      ...(serve
+      ...(stays ? [] : [`Nothing is touched until ${targetVer} has been downloaded and seen to run.`]),
+      ...(needUse && serve
         ? ["The service keeps its environment and restarts once it holds nothing."]
-        : f.daemon
+        : needUse && f.daemon
           ? ["The daemon restarts once it holds nothing."]
           : []),
     ],
@@ -513,6 +569,11 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
     notes: [
       ...notes.filter((n) => n !== astray),
       ...(taken !== null ? [`${unread}${kept ? ", so no other installed copy is removed" : ""}.`] : []),
+      ...(managed && !known
+        ? [
+            `npm couldn't be asked whether ${targetVer} is the newest release: ${(f.latest as { error: string }).error}.`,
+          ]
+        : []),
     ],
   };
 }

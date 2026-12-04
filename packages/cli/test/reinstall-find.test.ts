@@ -38,6 +38,7 @@ import {
   type Home,
   type Inventory,
   type Looking,
+  launcherTarget,
   look,
   prefixesOf,
   spelled,
@@ -217,6 +218,7 @@ const row = (prefix: string, o: Partial<Copy> = {}): Copy => ({
   where: tilde(prefix),
   prefix,
   slot: "global",
+  managed: null,
   not: null,
   aside: false,
   version: "0.15.0",
@@ -239,6 +241,7 @@ const stray = (dir: string, o: Partial<Copy> = {}): Copy => ({
   where: tilde(dir),
   prefix: null,
   slot: null,
+  managed: null,
   not: NO_SLOT,
   aside: false,
   version: "0.15.0",
@@ -291,6 +294,7 @@ const cachedRow = (e: { entry: string; bin: string; dir: string }, o: Partial<Co
   where: tilde(e.entry),
   prefix: null,
   slot: "npx",
+  managed: null,
   not: null,
   aside: false,
   version: "0.15.0",
@@ -3060,5 +3064,208 @@ describe.skipIf(win32)("reported, not decided here: what the look answers today"
       globalCopy(at(n), { raw: JSON.stringify({ name: "sessionpipe", version }) });
     const inv = look(looking({ env: { PATH: PATH(...Object.keys(written).map((n) => path.join(at(n), "bin"))) } }));
     expect(inv.copies.map((c) => [c.version, c.slot])).toEqual(Object.values(written).map((v) => [v, "global"]));
+  });
+});
+
+describe.skipIf(win32)("standalone (`install.sh`) and Homebrew launchers", () => {
+  const standaloneApp = (dataDir: string, version = "0.21.0", o: { cli?: boolean; marker?: boolean } = {}): string => {
+    const appDir = path.join(dataDir, "app");
+    pkg(appDir, { version, cli: o.cli ?? true });
+    if (o.marker !== false) writeFileSync(path.join(appDir, ".standalone"), '{"installer":"curl"}\n');
+    return appDir;
+  };
+  const writeStandaloneLauncher = (file: string, dataDir: string, version = "0.21.0", quoted = true): void => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    const rhs = quoted ? `'${dataDir.replaceAll("'", "'\\''")}'` : dataDir;
+    writeFileSync(
+      file,
+      `#!/bin/sh\n# sessionpipe ${version} launcher, written by https://sessionpipe.org/install.sh\nDATA_DIR=${rhs}\nexec node "$DATA_DIR/app/dist/cli.js" "$@"\n`,
+      { mode: 0o755 },
+    );
+  };
+  const homebrewInstall = (
+    brewRoot: string,
+    formula = "sessionpipe",
+    version = "0.21.0",
+    o: { cli?: boolean; pkg?: boolean } = {},
+  ) => {
+    const cellar = path.join(brewRoot, "Cellar", formula, version);
+    const libexec = path.join(cellar, "libexec");
+    if (o.pkg === false) {
+      mkdirSync(path.join(libexec, "dist"), { recursive: true });
+      if (o.cli !== false)
+        writeFileSync(path.join(libexec, "dist", "cli.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
+    } else {
+      pkg(libexec, { version, cli: o.cli ?? true });
+    }
+    mkdirSync(path.join(brewRoot, "opt"), { recursive: true });
+    const optFormula = path.join(brewRoot, "opt", formula);
+    symlinkSync(cellar, optFormula);
+    const cellarBin = path.join(cellar, "bin", "sessionpipe");
+    mkdirSync(path.dirname(cellarBin), { recursive: true });
+    writeFileSync(
+      cellarBin,
+      `#!/bin/sh\nexec "${brewRoot}/opt/node/bin/node" "${optFormula}/libexec/dist/cli.js" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const binFile = path.join(brewRoot, "bin", "sessionpipe");
+    mkdirSync(path.dirname(binFile), { recursive: true });
+    symlinkSync(cellarBin, binFile);
+    return { cellar, libexec, optFormula, cellarBin, binFile };
+  };
+
+  it("launcherTarget parses valid standalone and Homebrew launchers and rejects unsafe, oversized, or malformed files", () => {
+    // POSIX single-quoted with escaped apostrophe
+    const oddData = path.join(home, "o'neil", "data");
+    const oddApp = standaloneApp(oddData);
+    const oddBin = path.join(home, "bin-odd", "sessionpipe");
+    writeStandaloneLauncher(oddBin, oddData, "0.21.0", true);
+    expect(launcherTarget(oddBin)).toBe(oddApp);
+
+    // Unquoted DATA_DIR
+    const plainData = path.join(home, "plain-data");
+    const plainApp = standaloneApp(plainData);
+    const plainBin = path.join(home, "bin-plain", "sessionpipe");
+    writeStandaloneLauncher(plainBin, plainData, "0.21.0", false);
+    expect(launcherTarget(plainBin)).toBe(plainApp);
+
+    // Rejected shapes: missing DATA_DIR, unterminated single quote, unquoted with spaces,
+    // relative DATA_DIR, missing .standalone, non-sh, >4KiB, directory, nonexistent, outside reach
+    const badDir = path.join(home, "bad-launchers");
+    mkdirSync(badDir, { recursive: true });
+    const put = (name: string, body: string) => {
+      const f = path.join(badDir, name);
+      writeFileSync(f, body, { mode: 0o755 });
+      return f;
+    };
+    const banner = "#!/bin/sh\n# sessionpipe 0.21.0 launcher, written by https://sessionpipe.org/install.sh\n";
+    expect(launcherTarget(put("no-data", `${banner}exec node cli.js\n`))).toBeNull();
+    expect(launcherTarget(put("bad-quote", `${banner}DATA_DIR='/unclosed\n`))).toBeNull();
+    expect(launcherTarget(put("spaces", `${banner}DATA_DIR=/a/b c\n`))).toBeNull();
+    expect(launcherTarget(put("relative", `${banner}DATA_DIR=relative/dir\n`))).toBeNull();
+    const noMarkerData = path.join(home, "no-marker");
+    standaloneApp(noMarkerData, "0.21.0", { marker: false });
+    expect(launcherTarget(put("no-marker", `${banner}DATA_DIR='${noMarkerData}'\n`))).toBeNull();
+    expect(launcherTarget(put("non-sh", "#!/usr/bin/env bash\necho hi\n"))).toBeNull();
+    expect(launcherTarget(put("huge", `${banner}DATA_DIR='${plainData}'\n#${"x".repeat(5000)}\n`))).toBeNull();
+    expect(launcherTarget(put("other-sh", '#!/bin/sh\nexec /usr/bin/node /tmp/other.js "$@"\n'))).toBeNull();
+    expect(launcherTarget(badDir)).toBeNull();
+    expect(launcherTarget(path.join(badDir, "missing"))).toBeNull();
+    expect(launcherTarget(plainBin, () => false)).toBeNull();
+    expect(launcherTarget(plainBin, (p) => p === plainBin)).toBeNull();
+
+    // Homebrew launcher (opt symlink + missing libexec + outside reach)
+    const brewRoot = path.join(home, "homebrew");
+    const brew = homebrewInstall(brewRoot, "sessionpipe@0.21", "0.21.0");
+    expect(launcherTarget(brew.binFile)).toBe(path.join(brew.optFormula, "libexec"));
+    expect(launcherTarget(brew.binFile, (p) => p === brew.cellarBin)).toBeNull();
+    const badBrew = put(
+      "bad-brew",
+      `#!/bin/sh\nexec "/opt/homebrew/opt/node/bin/node" "${brewRoot}/opt/sessionpipe/libexec/dist/cli.js" "$@"\n`,
+    );
+    expect(launcherTarget(badBrew)).toBeNull();
+  });
+
+  it("recognizes standalone launcher in ~/.local/bin beside a leftover npm copy in ~/.local without flagging it as a stranger or inWay", () => {
+    const local = path.join(home, ".local");
+    // Old npm 0.18.6 install in ~/.local whose symlink was replaced by install.sh
+    pkg(slot(local), { version: "0.18.6" });
+    const dataDir = path.join(local, "share", "sessionpipe");
+    const appDir = standaloneApp(dataDir, "0.21.0");
+    const binFile = path.join(local, "bin", "sessionpipe");
+    writeStandaloneLauncher(binFile, dataDir, "0.21.0");
+
+    const { asked, runs } = runner({ [path.join(appDir, "dist", "cli.js")]: "0.21.0" });
+    const inv = look(looking({ env: { PATH: path.join(local, "bin") }, runs }));
+    expect(inv.strangers).toEqual([]);
+    expect(inv.typed).toBe(appDir);
+    expect(inv.unsure).toBeNull();
+    expect(inv.home).toBeNull();
+    expect(inv.onPath).toEqual([{ file: binFile, dir: appDir }]);
+    expect(asked).toEqual([path.join(appDir, "dist", "cli.js")]);
+    const st = inv.copies.find((c) => c.dir === appDir);
+    expect(st).toMatchObject({
+      slot: null,
+      managed: "standalone",
+      not: "installed by the standalone installer",
+      keeper: null,
+      version: "0.21.0",
+      wrong: null,
+      uses: ["typed"],
+      onPath: true,
+    });
+    const old = inv.copies.find((c) => c.dir === slot(local));
+    expect(old).toMatchObject({
+      slot: "global",
+      managed: null,
+      version: "0.18.6",
+      wrong: "npm's link to it is gone",
+      uses: [],
+    });
+  });
+
+  it("detects broken standalone installs (missing dist/cli.js, non-executable launcher, and standalone run off PATH)", () => {
+    const local = path.join(home, ".local");
+    const dataDir = path.join(local, "share", "sessionpipe");
+    const appDir = standaloneApp(dataDir, "0.21.0", { cli: false });
+    const binFile = path.join(local, "bin", "sessionpipe");
+    writeStandaloneLauncher(binFile, dataDir, "0.21.0");
+    const missingCli = look(looking({ env: { PATH: path.join(local, "bin") } }));
+    expect(missingCli.copies.find((c) => c.dir === appDir)?.wrong).toBe(
+      "its dist/cli.js is missing (an install that was cut off?)",
+    );
+
+    // Non-executable launcher with non-executable cli.js
+    mkdirSync(path.join(appDir, "dist"), { recursive: true });
+    writeFileSync(path.join(appDir, "dist", "cli.js"), "#!/usr/bin/env node\n", { mode: 0o644 });
+    chmodSync(binFile, 0o644);
+    const noExec = look(looking({ env: { PATH: path.join(local, "bin") } }));
+    expect(noExec.copies.find((c) => c.dir === appDir)?.wrong).toBe(
+      "its launcher is not executable, so a shell can't start it",
+    );
+
+    // Executable launcher with non-executable cli.js is healthy (launcher invokes node on cli.js)
+    chmodSync(binFile, 0o755);
+    const okExec = look(looking({ env: { PATH: path.join(local, "bin") } }));
+    expect(okExec.copies.find((c) => c.dir === appDir)?.wrong).toBeNull();
+
+    // Standalone discovered as `mine` when not on PATH
+    const offPath = look(looking({ env: { PATH: "" }, distDir: path.join(appDir, "dist") }));
+    expect(offPath.copies.find((c) => c.dir === appDir)).toMatchObject({
+      managed: "standalone",
+      wrong: null,
+      onPath: false,
+      uses: ["this"],
+    });
+  });
+
+  it("recognizes Homebrew launcher and Cellar copy (healthy and broken without package.json)", () => {
+    const brewRoot = path.join(home, "homebrew");
+    const brew = homebrewInstall(brewRoot, "sessionpipe", "0.21.0");
+    const inv = look(looking({ env: { PATH: path.join(brewRoot, "bin") } }));
+    expect(inv.strangers).toEqual([]);
+    expect(inv.typed).toBe(brew.libexec);
+    expect(inv.home).toBeNull();
+    expect(inv.copies.find((c) => c.dir === brew.libexec)).toMatchObject({
+      slot: null,
+      managed: "homebrew",
+      not: "Homebrew keeps it",
+      keeper: "brew uninstall sessionpipe",
+      version: "0.21.0",
+      wrong: null,
+      uses: ["typed"],
+      onPath: true,
+    });
+
+    // Broken Homebrew copy with missing package.json
+    const brokenRoot = path.join(home, "homebrew-broken");
+    const broken = homebrewInstall(brokenRoot, "sessionpipe", "0.21.0", { pkg: false });
+    const invBroken = look(looking({ env: { PATH: path.join(brokenRoot, "bin") } }));
+    expect(invBroken.typed).toBe(broken.libexec);
+    expect(invBroken.copies.find((c) => c.dir === broken.libexec)).toMatchObject({
+      managed: "homebrew",
+      version: null,
+      wrong: "its package.json names no release of sessionpipe",
+    });
   });
 });

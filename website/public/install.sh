@@ -298,6 +298,10 @@ rm -rf "$APP_EXTRACT" "$APP_BACKUP"
 
 BIN_FILE="$BIN_DIR/sessionpipe"
 BIN_TMP="$BIN_DIR/.sessionpipe.$$.tmp"
+REPLACED_NPM=0
+if [ -L "$BIN_FILE" ] && [ -f "$BIN_DIR/../lib/node_modules/sessionpipe/package.json" ]; then
+  REPLACED_NPM=1
+fi
 cat > "$BIN_TMP" <<EOF
 #!/bin/sh
 # sessionpipe ${RESOLVED_VERSION} launcher, written by https://sessionpipe.org/install.sh
@@ -332,6 +336,11 @@ if [ "$POST_CMD" = "install" ]; then
   exec "$BIN_FILE" install "$@"
 elif [ "$POST_CMD" = "connect" ]; then
   exec "$BIN_FILE" connect "$POST_ARG" "$@"
+fi
+
+if [ "$REPLACED_NPM" = "1" ]; then
+  say ""
+  say "Note: an older npm copy remains in $(cd "$BIN_DIR/.." && pwd)/lib/node_modules/sessionpipe; run \`sessionpipe reinstall\` to remove it."
 fi
 
 if [ -x "$DATA_DIR/sessionpipe-hook" ]; then

@@ -390,4 +390,34 @@ exec "${process.execPath}" -e 'const fs=require("node:fs");fetch(process.argv[1]
     expect(badOpt.stderr).toContain("unknown option: --bogus");
     chmodSync(installScript, 0o755);
   });
+
+  it("prints a cleanup note pointing to `sessionpipe reinstall` when replacing an existing npm global symlink", async () => {
+    const local = path.join(tmp, "local");
+    const binDir = path.join(local, "bin");
+    const npmPkg = path.join(local, "lib", "node_modules", "sessionpipe");
+    const dataDir = path.join(tmp, "data");
+    mkdirSync(path.join(npmPkg, "dist"), { recursive: true });
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(path.join(npmPkg, "package.json"), JSON.stringify({ name: "sessionpipe", version: "0.18.5" }));
+    writeFileSync(path.join(npmPkg, "dist", "cli.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
+    const { symlinkSync } = await import("node:fs");
+    symlinkSync(
+      path.join("..", "lib", "node_modules", "sessionpipe", "dist", "cli.js"),
+      path.join(binDir, "sessionpipe"),
+    );
+
+    const { stdout } = await execFileAsync("/bin/sh", [installScript], {
+      env: {
+        ...process.env,
+        HOME: tmp,
+        SESSIONPIPE_REGISTRY: registryUrl,
+        SESSIONPIPE_DATA: dataDir,
+        SESSIONPIPE_BIN_DIR: binDir,
+      },
+    });
+    expect(stdout).toContain(`Installed sessionpipe ${pkgNew.version}`);
+    expect(stdout).toContain("an older npm copy remains in");
+    expect(stdout).toContain("sessionpipe reinstall");
+    expect((await execFileAsync(path.join(binDir, "sessionpipe"), ["--version"])).stdout.trim()).toBe(pkgNew.version);
+  });
 });

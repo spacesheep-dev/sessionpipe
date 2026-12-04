@@ -267,6 +267,7 @@ const copy = (prefix: string, o: Partial<Copy> = {}): Copy => ({
   where: shown(prefix),
   prefix,
   slot: "global",
+  managed: null,
   not: null,
   aside: false,
   version: NEWEST,
@@ -4956,5 +4957,58 @@ describe.skipIf(process.platform === "win32")("sessionpipe reinstall on real fol
     expect(readFileSync(binOf(LOCAL()), "utf8")).toBe("#!/bin/sh\n");
     expect(versionOf(slotOf(LOCAL()))).toBe(NEWEST);
     expect(beside(LOCAL())).toEqual(["sessionpipe"]);
+  });
+
+  it("Misha's exact bug on disk: standalone install in ~/.local/bin + leftover npm 0.18.6 in ~/.local removes the npm copy, keeps the standalone install, and proves it runs", async () => {
+    const w = onDisk();
+    installed(LOCAL(), "0.18.6");
+    rmSync(binOf(LOCAL()));
+    const dataDir = path.join(LOCAL(), "share", "sessionpipe");
+    const appDir = path.join(dataDir, "app");
+    put(path.join(appDir, "package.json"), { name: "sessionpipe", version: NEWEST });
+    put(path.join(appDir, ".standalone"), '{"installer":"curl"}\n');
+    put(path.join(appDir, "dist", "cli.js"), "#!/usr/bin/env node\n");
+    const launcherBody = `#!/bin/sh\n# sessionpipe ${NEWEST} launcher, written by https://sessionpipe.org/install.sh\nDATA_DIR='${dataDir}'\nexec node "$DATA_DIR/app/dist/cli.js" "$@"\n`;
+    put(binOf(LOCAL()), launcherBody);
+    chmodSync(binOf(LOCAL()), 0o755);
+    onPath(path.join(LOCAL(), "bin"));
+
+    // Run reinstall --yes: keeps standalone, removes leftover npm 0.18.6, never calls npmDo/installInto!
+    const r = await w.run({}, "reinstall", "--yes");
+    expect(r.err).not.toHaveBeenCalled();
+    expect(r.exit).not.toHaveBeenCalled();
+    expect(w.m.npmDo).not.toHaveBeenCalled();
+    expect(w.m.installInto).not.toHaveBeenCalled();
+    expect(r.text).toContain(`= keep     ${NEWEST} in ~/.local/share/sessionpipe/app (standalone install)`);
+    expect(r.text).toContain("- remove   0.18.6 in ~/.local");
+    expect(r.text).toContain(
+      `This computer has one sessionpipe: ${NEWEST}, in ~/.local/share/sessionpipe/app (standalone install)`,
+    );
+    expect(existsSync(slotOf(LOCAL()))).toBe(false);
+    expect(existsSync(appDir)).toBe(true);
+    expect(existsSync(binOf(LOCAL()))).toBe(true);
+
+    // Running again reports Nothing to repair!
+    const again = await w.run({}, "reinstall", "--dry-run");
+    expect(again.err).not.toHaveBeenCalled();
+    expect(again.text).toContain(`Nothing to repair: one sessionpipe, ${NEWEST}, the newest release.`);
+
+    // If the standalone launcher disappears before prove(), prove reports runs: null and refuses without removing anything
+    rmSync(binOf(LOCAL()));
+    installed(LOCAL(), "0.18.6");
+    rmSync(binOf(LOCAL()));
+    put(binOf(LOCAL()), launcherBody);
+    chmodSync(binOf(LOCAL()), 0o755);
+    const prevSpawn = w.m.spawnSync.getMockImplementation();
+    vi.mocked(w.m.spawnSync).mockImplementationOnce((() => {
+      rmSync(binOf(LOCAL()), { force: true });
+      return { status: 0, stdout: `${NEWEST}\n`, stderr: "" };
+    }) as never);
+    const broken = await w.run({}, "reinstall", "--yes");
+    expect(broken.err).toHaveBeenCalledWith(
+      expect.stringContaining("Next: curl -fsSL https://sessionpipe.org/install.sh | sh"),
+    );
+    expect(existsSync(slotOf(LOCAL()))).toBe(true);
+    if (prevSpawn) w.m.spawnSync.mockImplementation(prevSpawn);
   });
 });

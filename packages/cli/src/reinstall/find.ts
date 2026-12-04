@@ -12,6 +12,7 @@
 import { accessSync, constants, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseVersion } from "@sessionpipe/core/version";
+import { homebrewFormula, standaloneRoot } from "../update.js";
 import {
   ASIDE,
   binsOf,
@@ -26,6 +27,7 @@ import {
 } from "./ours.js";
 
 export type Use = "typed" | "service" | "hooks" | "this";
+export type Managed = "standalone" | "homebrew";
 
 export interface Copy {
   /** The package folder. */
@@ -37,6 +39,8 @@ export interface Copy {
   prefix: string | null;
   /** Ours to remove, and in which kind of slot; null where it is not, with why in `not`. */
   slot: Slot | null;
+  /** Managed by our standalone installer (`install.sh`) or Homebrew; null otherwise. */
+  managed: Managed | null;
   not: string | null;
   /** A folder left behind: npm's own from an install that was cut off, this command's
    *  from a run that was, or an empty folder of the name (what is left of a copy that
@@ -252,6 +256,47 @@ const packageOf = (cli: string | null): string | null =>
     ? path.dirname(path.dirname(cli))
     : null;
 
+/** Max launcher script size read from disk; anything larger is no official launcher. */
+const LAUNCHER_MAX = 4096;
+const STANDALONE_BANNER = /^# sessionpipe \S+ launcher, written by https:\/\/sessionpipe\.org\/install\.sh$/m;
+const BREW_EXEC = /^exec\s+"[^"]+"\s+"([^"]+\/libexec\/dist\/cli\.js)"\s+"\$@"$/m;
+
+/** Parse a `DATA_DIR=...` line from an `install.sh` launcher (POSIX single-quoted or unquoted). */
+function parseDataDir(text: string): string | null {
+  const raw = /^DATA_DIR=(.+)$/m.exec(text)?.[1]?.trim();
+  if (!raw) return null;
+  if (raw.startsWith("'")) return /^'(?:[^']|'\\'')*'$/.test(raw) ? raw.slice(1, -1).replaceAll("'\\''", "'") : null;
+  return /\s/.test(raw) ? null : raw;
+}
+
+/** Package folder started by a standalone (`install.sh`) or Homebrew launcher script,
+ *  read as a bounded plain file and never executed; null for anything else. */
+export function launcherTarget(file: string, allowed: (p: string) => boolean = () => true): string | null {
+  try {
+    const real = realpathSync(file);
+    if (!allowed(real)) return null;
+    const st = statSync(real);
+    if (!st.isFile() || st.size > LAUNCHER_MAX) return null;
+    const text = readFileSync(real, "utf8");
+    if (!text.startsWith("#!/bin/sh\n")) return null;
+    if (STANDALONE_BANNER.test(text)) {
+      const dataDir = parseDataDir(text);
+      if (!dataDir || !path.isAbsolute(dataDir)) return null;
+      const appDir = path.join(dataDir, "app");
+      return allowed(appDir) && standaloneRoot(path.join(appDir, "dist")) ? appDir : null;
+    }
+    const brew = BREW_EXEC.exec(text);
+    if (brew) {
+      const dist = path.dirname(brew[1] as string);
+      const libexec = path.dirname(dist);
+      return allowed(libexec) && homebrewFormula(dist) && isThere(libexec) ? libexec : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function look(o: Looking): Inventory {
   // One spelling for one folder, for the whole look: the plan compares the paths of an
   // inventory as they are, so a folder reached by two names (another case on a disk that
@@ -343,13 +388,17 @@ export function look(o: Looking): Inventory {
       continue;
     }
     // A link of someone's own to a `…/dist/cli.js`: the folder it starts is known without
-    // running it (a checkout, a build). Any other file says nothing of what it starts.
+    // running it (a checkout, a build). Official standalone (`install.sh`) and Homebrew
+    // launchers are also read (bounded plain files, never executed). Any other file says
+    // nothing of what it starts.
     let folder: string | null = null;
     try {
       folder = linked ? packageOf(realpathSync(file)) : null;
     } catch {}
-    onPath.push({ file, dir: folder && one(folder) });
-    if (folder) add(one(folder));
+    if (!folder) folder = launcherTarget(file, (p) => inReach(one(p)));
+    const resolved = folder ? one(folder) : null;
+    onPath.push({ file, dir: resolved });
+    if (resolved) add(resolved);
     else strangers.push({ file, why: linked ? "a link to no install of sessionpipe" : "a file npm didn't put there" });
   }
   for (const p of prefixes) {
@@ -414,22 +463,29 @@ export function look(o: Looking): Inventory {
       };
       if (j.name === "sessionpipe" && typeof j.version === "string" && parseVersion(j.version)) version = j.version;
     } catch {}
-    const cli = path.join(dir, "dist", "cli.js");
+    const dist = path.join(dir, "dist");
+    const cli = path.join(dist, "cli.js");
     // Left behind: by its name, or ours with no release to name (the proof takes such a
     // folder only when it is empty).
     const aside = ASIDE.test(path.basename(dir)) || (slot !== null && version === null);
     const prefix = slot === "global" ? prefixOfSlot(dir) : null;
     const kept = same(prefixOfSlot(dir), volta(o));
+    const brew = slot === null ? homebrewFormula(dist) : null;
+    const standalone = slot === null && !brew && standaloneRoot(dist) !== null;
+    const managed: Managed | null = standalone ? "standalone" : brew ? "homebrew" : null;
     const bins = binsOf(dir, proving);
     let whole = false;
     try {
       whole = statSync(cli).isFile();
     } catch {}
-    // Whole, and a shell can start it: npm's link leads to the cli.js itself.
-    const starts = whole && startable(cli);
+    const launcher = managed ? (onPath.find((e) => e.dir === dir)?.file ?? null) : null;
+    // Whole, and a shell can start it: npm's link leads to the cli.js itself; standalone
+    // and Homebrew launchers invoke node on dist/cli.js, so the launcher must be executable.
+    const starts = whole && (managed ? !launcher || startable(launcher) : startable(cli));
     // The one copy that is asked whether it runs: what typing starts, where that is a
-    // folder the proof accepts and not the copy running now.
-    const ran = starts && slot && !kept && dir === typed && dir !== mine && o.runs ? { said: o.runs(cli) } : null;
+    // folder the proof accepts (or a standalone/Homebrew install) and not the copy running now.
+    const ran =
+      starts && (slot || managed) && !kept && dir === typed && dir !== mine && o.runs ? { said: o.runs(cli) } : null;
     return {
       dir,
       // An npx cache entry by its own folder (`~/.npm/_npx/<id>` says what it is); what is
@@ -437,7 +493,16 @@ export function look(o: Looking): Inventory {
       where: o.tilde(slot === "npx" ? path.dirname(path.dirname(dir)) : slot === "global" ? prefixOfSlot(dir) : dir),
       prefix,
       slot: kept ? null : slot,
-      not: kept ? "Volta keeps it" : proof.is === "not" ? proof.why : null,
+      managed,
+      not: kept
+        ? "Volta keeps it"
+        : brew
+          ? "Homebrew keeps it"
+          : standalone
+            ? "installed by the standalone installer"
+            : proof.is === "not"
+              ? proof.why
+              : null,
       aside,
       version,
       wrong: aside
@@ -445,25 +510,31 @@ export function look(o: Looking): Inventory {
         : !whole
           ? "its dist/cli.js is missing (an install that was cut off?)"
           : !starts
-            ? "its dist/cli.js is not executable, so a shell can't start it"
-            : ran && ran.said === null
-              ? "it doesn't run: `--version` printed nothing"
-              : ran && ran.said !== version
-                ? `it says it is ${ran.said}, and its package.json says ${version}`
-                : // Whole, and nothing can start it: npm's link to it was taken away or written
-                  // over. (An npx cache entry is started by npx, by its path.)
-                  slot === "global" && !bins.length
-                  ? "npm's link to it is gone"
-                  : null,
+            ? managed
+              ? "its launcher is not executable, so a shell can't start it"
+              : "its dist/cli.js is not executable, so a shell can't start it"
+            : managed && version === null
+              ? "its package.json names no release of sessionpipe"
+              : ran && ran.said === null
+                ? "it doesn't run: `--version` printed nothing"
+                : ran && ran.said !== version
+                  ? `it says it is ${ran.said}, and its package.json says ${version}`
+                  : // Whole, and nothing can start it: npm's link to it was taken away or written
+                    // over. (An npx cache entry is started by npx, by its path.)
+                    slot === "global" && !bins.length
+                    ? "npm's link to it is gone"
+                    : null,
       bins,
       uses: [
         ...(dir === typed ? (["typed"] as const) : []),
         ...(dir === serving ? (["service"] as const) : []),
         ...(dir === mine ? (["this"] as const) : []),
       ],
-      onPath: slot === "global" && pathDirs.includes(one(path.join(prefixOfSlot(dir), "bin"))),
+      onPath:
+        (slot === "global" && pathDirs.includes(one(path.join(prefixOfSlot(dir), "bin")))) ||
+        (managed !== null && onPath.some((e) => e.dir === dir)),
       writable: canWrite(path.dirname(dir)),
-      keeper: kept ? "volta uninstall sessionpipe" : null,
+      keeper: kept ? "volta uninstall sessionpipe" : brew ? `brew uninstall ${brew}` : null,
     };
   });
   // The hooks run files of their own, written by one release: the copy of that release

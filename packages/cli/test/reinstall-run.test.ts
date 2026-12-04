@@ -103,6 +103,7 @@ const plan = (steps: Step[], o: Partial<Plan> = {}): Plan => ({
     blocked: null,
     writable: true,
   },
+  managed: null,
   stays: null,
   steps,
   // The plan's screen says it; the run has nothing to do with it.
@@ -2088,3 +2089,67 @@ describe.skipIf(process.platform === "win32" || path.sep !== "/")(
     });
   },
 );
+
+describe("carryOut for kept managed (standalone and Homebrew) plans", () => {
+  const managedPlan = (via: "standalone" | "homebrew", shown: string, dir: string): Plan =>
+    plan(
+      [
+        {
+          do: "remove",
+          path: slotOf("/w/home/.local"),
+          touches: [slotOf("/w/home/.local")],
+          say: "0.18.6 in ~/.local",
+        },
+        { do: "prove", touches: [] },
+      ],
+      {
+        home: null,
+        managed: { via, dir, shown },
+        stays: `2.0.0 in ${shown} (${via === "standalone" ? "standalone install" : "Homebrew"})`,
+        safety: [],
+      },
+    );
+
+  it("finishes cleanly for standalone and Homebrew plans with their install tag", async () => {
+    for (const [via, shown, dir, tag] of [
+      ["standalone", "~/.local/share/sessionpipe/app", "/w/home/.local/share/sessionpipe/app", "(standalone install)"],
+      [
+        "homebrew",
+        "/opt/homebrew/Cellar/sessionpipe/2.0.0/libexec",
+        "/opt/homebrew/Cellar/sessionpipe/2.0.0/libexec",
+        "(Homebrew)",
+      ],
+    ] as const) {
+      const { d } = start({ there: [slotOf("/w/home/.local")] });
+      const done = await carryOut(managedPlan(via, shown, dir), d);
+      expect(done).toEqual({
+        state: "one",
+        said: `This computer has one sessionpipe: 2.0.0, in ${shown} ${tag}. Pairings and settings are as they were.`,
+        warn: [],
+      });
+    }
+  });
+
+  it("names the standalone installer or doctor (not npx) when prove fails on a managed copy", async () => {
+    const st = start({ proof: { runs: null, typed: true, onPath: [], named: [] } });
+    expect(await carryOut(managedPlan("standalone", "~/.local/share/sessionpipe/app", "/w/app"), st.d)).toEqual({
+      state: "failed",
+      error:
+        "the copy in ~/.local/share/sessionpipe/app doesn't run as it should (`--version` printed nothing): no other copy was removed",
+      next: "curl -fsSL https://sessionpipe.org/install.sh | sh",
+    });
+
+    const br = start({ proof: { runs: null, typed: true, onPath: [], named: [] } });
+    expect(
+      await carryOut(
+        managedPlan("homebrew", "/opt/homebrew/Cellar/sessionpipe/2.0.0/libexec", "/opt/homebrew/libexec"),
+        br.d,
+      ),
+    ).toEqual({
+      state: "failed",
+      error:
+        "the copy in /opt/homebrew/Cellar/sessionpipe/2.0.0/libexec doesn't run as it should (`--version` printed nothing): no other copy was removed",
+      next: "sessionpipe doctor",
+    });
+  });
+});
