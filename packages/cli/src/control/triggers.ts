@@ -299,6 +299,11 @@ export class TriggerEngine {
   /** Notices this engine was given by `fire`, and those already given their final ack. */
   private readonly heard = new Set<string>();
   private readonly finals = new Set<string>();
+  /** Notices given to `fire` whose first ack has not gone out (a run still looking before it
+   *  begins or waits): one sent again meanwhile is held, never `duplicate` ahead of its outcome.
+   *  Every other way through `fire` says something at once, and a rule runs one at a time (the
+   *  next waits, told `taken`), so this holds at most one notice per rule. */
+  private readonly unsaid = new Set<string>();
   /** The daemon stopped (`suspend`): nothing more is done, said or saved. */
   private stopped = false;
 
@@ -403,6 +408,11 @@ export class TriggerEngine {
     return this.file ? firstRule({ ...this.file, rules: this.rules() }, receiver, n) : null;
   }
 
+  /** A notice from `receiver` this engine took and has said nothing of yet. */
+  inHand(receiver: string, id: string): boolean {
+    return this.unsaid.has(`${receiver}\n${id}`);
+  }
+
   /** The rules the machine has paused itself, by name. */
   pausedByMachine(): string[] {
     return Object.entries(this.state.rules)
@@ -434,6 +444,7 @@ export class TriggerEngine {
       const k = `${cause.receiver}\n${cause.notice.id}`;
       this.heard.add(k);
       if (this.heard.size > 10_000) this.heard.delete(this.heard.values().next().value as string);
+      this.unsaid.add(k);
     }
     let taken: Waiting | null = null;
     try {
@@ -856,6 +867,7 @@ export class TriggerEngine {
   private tell(cause: Cause, r: NoticeResult): void {
     if (cause.kind !== "notice") return;
     const key = `${cause.receiver}\n${cause.notice.id}`;
+    this.unsaid.delete(key);
     if (!this.heard.has(key) && !this.deps.received?.(cause.receiver, cause.notice.id)) return;
     if (r.outcome !== "taken") {
       if (this.finals.has(key)) return;

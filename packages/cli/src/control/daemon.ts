@@ -92,6 +92,7 @@ import { Lines, type Turn } from "./line.js";
 import { type AskRequest, ask, type Health, type LocalReply, type LocalRequest } from "./local.js";
 import { type Held, lockHolder, takeLock as takeLockFile } from "./lockfile.js";
 import {
+  NOTICE_ACK_RETRY_MS,
   NOTICE_ACK_WAIT_MS,
   NOTICE_ACKS_PER_POST,
   NOTICE_POLL_GAP_MS,
@@ -1128,6 +1129,7 @@ export class ControlDaemon {
     if (this.helloSoon) clearTimeout(this.helloSoon);
     if (this.ownTimer) clearInterval(this.ownTimer);
     if (this.triggerTimer) clearInterval(this.triggerTimer);
+    clearTimeout(this.noticeRetry);
     // A triggered run that waits in a session's line, or for the headless slot, waits again in the
     // record: the next daemon takes it up (§14.7).
     // Only the daemon that holds the claim ever wrote the record, and it lets go of the claim.
@@ -2255,11 +2257,16 @@ export class ControlDaemon {
           seen,
           receiver,
           match: (n) => engine.firstMatch(name as string, n),
+          inHand: (id) => engine.inHand(name as string, id),
         });
         if (step.do === "ack") box.add({ receiver, ...noticeAck(step.id, step.result, now) });
-        else if (step.do === "fire")
+        else if (step.do === "fire") {
+          // Its outcome goes back to this pairing, whatever pairs with its host by then.
+          this.noticeFrom.set(`${name}\0${step.id}`, receiver);
+          if (this.noticeFrom.size > this.noticeFromMax)
+            this.noticeFrom.delete(this.noticeFrom.keys().next().value as string);
           engine.fire(step.rule, { kind: "notice", receiver: name as string, notice: step.notice });
-        else if (step.do === "hold") held++;
+        } else if (step.do === "hold" && step.why === "unrecorded") held++;
       }
       if (held) this.deps.log(`${r.url}: ${held} notice(s) could not be recorded; they come again`);
     });
@@ -2268,15 +2275,28 @@ export class ControlDaemon {
 
   /** The engine's outcome for a notice from the receiver named `name`, kept until it is accepted. */
   private ackNotice(box: NoticeAckOutbox, name: string, id: string, result: NoticeResult): void {
-    // A name no longer one pairing's alone has nobody to tell.
+    // The pairing the notice came from; one a run read from the record names, the name's own
+    // (a name no longer one pairing's alone has nobody to tell). A pairing gone by the time the
+    // ack is sent drops it (sendNoticeAcks).
+    const k = `${name}\0${id}`;
     const r = this.receiverNamed(name);
-    if (r) {
-      box.add({ receiver: r.control + r.machine, ...noticeAck(id, result, this.deps.now()) });
+    const to = this.noticeFrom.get(k) ?? (r ? r.control + r.machine : null);
+    if (result.outcome !== "taken") this.noticeFrom.delete(k);
+    if (to !== null) {
+      box.add({ receiver: to, ...noticeAck(id, result, this.deps.now()) });
       void this.flushNoticeAcks();
     }
   }
 
+  /** Notices taken from a poll, by receiver name and id: the pairing each came from, until its
+   *  final ack is kept. */
+  private readonly noticeFrom = new Map<string, string>();
+  /** A notice whose final the engine never says (it was already said once) would stay: the
+   *  oldest go past this many, their acks then routed by name. */
+  private noticeFromMax = 10_000;
+
   private noticeFlush: Promise<void> | null = null;
+  private noticeRetry: NodeJS.Timeout | undefined;
   private noticeFlushAgain = false;
   /** Send the notice acks that wait to `POST {control}/notices/ack`, NOTICE_ACKS_PER_POST at a
    *  time; a 2xx takes a batch off. One send at a time; asked again meanwhile, it goes again
@@ -2290,7 +2310,14 @@ export class ControlDaemon {
       try {
         do {
           this.noticeFlushAgain = false;
-          await this.sendNoticeAcks();
+          // A disk that won't take the outbox is said in the log, and tried again soon: this runs
+          // with nobody waiting on it, and a receiver that took the acks sends nothing to poll for.
+          await this.sendNoticeAcks().catch((e) => {
+            this.deps.log(`notice acks: ${String(e)}; tried again in ${NOTICE_ACK_RETRY_MS / 1000} s`);
+            clearTimeout(this.noticeRetry);
+            this.noticeRetry = setTimeout(() => void this.flushNoticeAcks(), NOTICE_ACK_RETRY_MS);
+            this.noticeRetry.unref();
+          });
         } while (this.noticeFlushAgain && this.running);
       } finally {
         this.noticeFlush = null;

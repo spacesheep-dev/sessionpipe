@@ -18,7 +18,8 @@ import {
   openSync,
   readFileSync,
   renameSync,
-  writeFileSync,
+  unlinkSync,
+  writeSync,
 } from "node:fs";
 import path from "node:path";
 import {
@@ -29,17 +30,24 @@ import {
   noticeId,
   parseNotice,
   type TriggerRule,
+  writeWhole,
 } from "@sessionpipe/core";
 
 /** Live ids a machine keeps per receiver. Notices are unsigned, so a paired receiver could send
  *  fresh ids without end: past this many, a notice is held (not acked, nothing runs) until the
  *  oldest age out. A day of an honest board is far below it. */
 export const NOTICE_SEEN_MAX = 20_000;
+/** Acks a machine keeps waiting for one receiver. A receiver that answers every ack with an error
+ *  while it sends fresh ids that are refused at once could otherwise grow the outbox without end:
+ *  past this many, the oldest that is neither `ran` nor `taken` gives way. */
+export const NOTICE_ACK_MAX = 2_000;
 /** The pause before polling again after an answer that carried notices. */
 export const NOTICE_POLL_GAP_MS = 1_000;
 /** How long a poll that produced acks waits for them to land before it polls again (§14.4: a
  *  machine SHOULD ack every notice of an answer before it polls that receiver again). */
 export const NOTICE_ACK_WAIT_MS = 3_000;
+/** How soon a send of the acks that failed on this machine's own disk is tried again. */
+export const NOTICE_ACK_RETRY_MS = 5_000;
 /** Acks per `POST {control}/notices/ack` (control-notice-ack.json). */
 export const NOTICE_ACKS_PER_POST = 50;
 const DAY_MS = 24 * 3600_000;
@@ -121,10 +129,31 @@ export class NoticeSeen {
     // Only a smaller file: one that can't be rewritten is still read whole, and `record` says
     // whether the disk takes anything.
     try {
-      mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      writeFileSync(`${this.file}.tmp`, lines.length ? `${lines.join("\n")}\n` : "", { mode: 0o600 });
-      renameSync(`${this.file}.tmp`, this.file);
+      writeSynced(this.file, lines.length ? `${lines.join("\n")}\n` : "");
     } catch {}
+  }
+}
+
+/** Write a file whole and on disk before it takes the old one's place, so a crash or a power cut
+ *  leaves the old file or the new one, never an empty one. The file beside it goes if anything
+ *  fails. */
+function writeSynced(file: string, text: string): void {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const beside = `${file}.${process.pid}.tmp`;
+  try {
+    const fd = openSync(beside, "w", 0o600);
+    try {
+      writeSync(fd, text);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(beside, file);
+  } catch (e) {
+    try {
+      unlinkSync(beside);
+    } catch {}
+    throw e;
   }
 }
 
@@ -134,14 +163,26 @@ export interface StoredNoticeAck extends NoticeAck {
 }
 
 const isFinal = (o: NoticeAck["outcome"]): boolean => o !== "taken" && o !== "duplicate";
+const keyOf = (a: StoredNoticeAck): string => `${a.receiver}\0${a.id}`;
+/** What waits for a notice once `a` is added to `was`: only a final replaces what waits, and only
+ *  what is not final itself. */
+const merged = (was: StoredNoticeAck | undefined, a: StoredNoticeAck): StoredNoticeAck =>
+  !was || (isFinal(a.outcome) && !isFinal(was.outcome)) ? a : was;
+/** Worth more than the rest when one must give way: the session a run went to, a run that waits. */
+const precious = (a: StoredNoticeAck): boolean => a.outcome === "ran" || a.outcome === "taken";
 
 /** Notice acks not yet accepted, as AckOutbox keeps a command's: on disk before they are sent,
  *  so a restart sends rather than forgets. At most one waits per notice: a `taken` gives way to
  *  the final that follows it, a `duplicate` is not added while anything waits for that notice
  *  (the receiver would learn it before the session), and nothing ever goes back to `taken`. One
- *  older than 25 hours is no use to anyone (its notice expired) and is dropped. */
+ *  older than 25 hours is no use to anyone (its notice expired) and is dropped, and a receiver has
+ *  at most NOTICE_ACK_MAX waiting. Every change is on disk before it is made here: a write that
+ *  fails throws and changes nothing. */
 export class NoticeAckOutbox {
-  private list: StoredNoticeAck[] = [];
+  /** By receiver and id, oldest first. */
+  private pending = new Map<string, StoredNoticeAck>();
+  /** How many wait for each receiver. */
+  private counts = new Map<string, number>();
 
   constructor(
     private readonly file: string,
@@ -151,75 +192,105 @@ export class NoticeAckOutbox {
     try {
       raw = readFileSync(file, "utf8");
     } catch {}
-    for (const line of raw.split("\n")) {
-      if (!line) continue;
+    const lines = raw.split("\n").filter(Boolean);
+    let next = new Map<string, StoredNoticeAck>();
+    for (const line of lines) {
       try {
         const a = JSON.parse(line) as StoredNoticeAck;
         if (typeof a?.receiver === "string" && typeof a.id === "string" && typeof a.outcome === "string")
-          this.list.push(a);
+          next = this.with(next, a);
       } catch {}
     }
-    this.prune();
+    next = this.live(next);
+    this.keep(next);
+    // Written back only when reading changed it: a line cut short, one past its time, two for one
+    // notice. Not written, it is read the same way next time.
+    if (next.size !== lines.length)
+      try {
+        this.write(next);
+      } catch {}
   }
 
-  private prune(): boolean {
+  /** `list` with `a` added under the outbox's rules, the receiver's cap kept. */
+  private with(list: Map<string, StoredNoticeAck>, a: StoredNoticeAck): Map<string, StoredNoticeAck> {
+    const k = keyOf(a);
+    const next = new Map(list);
+    next.set(k, merged(list.get(k), a));
+    const theirs = [...next.values()].filter((x) => x.receiver === a.receiver);
+    if (theirs.length > NOTICE_ACK_MAX) {
+      const out = theirs.find((x) => !precious(x)) ?? theirs.find((x) => x.outcome !== "ran") ?? theirs[0];
+      next.delete(keyOf(out as StoredNoticeAck));
+    }
+    return next;
+  }
+
+  private live(list: Map<string, StoredNoticeAck>): Map<string, StoredNoticeAck> {
     const cut = this.now() - NOTICE_SEEN_MS;
-    const n = this.list.length;
-    this.list = this.list.filter((a) => Date.parse(a.at) > cut);
-    return this.list.length !== n;
+    return new Map([...list].filter(([, a]) => Date.parse(a.at) > cut));
+  }
+
+  private write(list: Map<string, StoredNoticeAck>): void {
+    mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const body = [...list.values()].map((a) => JSON.stringify(a)).join("\n");
+    writeWhole(this.file, body ? `${body}\n` : "");
+  }
+
+  private keep(next: Map<string, StoredNoticeAck>): void {
+    this.pending = next;
+    this.counts = new Map();
+    for (const a of next.values()) this.counts.set(a.receiver, (this.counts.get(a.receiver) ?? 0) + 1);
+  }
+
+  /** Make `next` the outbox: on disk first. */
+  private commit(next: Map<string, StoredNoticeAck>): void {
+    this.write(next);
+    this.keep(next);
   }
 
   /** Every ack that waits, oldest first. */
   all(): StoredNoticeAck[] {
-    if (this.prune()) this.write();
-    return [...this.list];
+    const next = this.live(this.pending);
+    if (next.size !== this.pending.size) this.commit(next);
+    return [...this.pending.values()];
   }
 
   add(a: StoredNoticeAck): void {
-    this.prune();
-    const i = this.list.findIndex((x) => x.receiver === a.receiver && x.id === a.id);
-    if (i < 0) {
-      this.list.push(a);
+    const k = keyOf(a);
+    const was = this.pending.get(k);
+    if (merged(was, a) === was) return;
+    // A new ack under the receiver's cap: one line appended, then one entry. A final in place of
+    // `taken`, or one that makes room: the file rewritten.
+    const n = this.counts.get(a.receiver) ?? 0;
+    if (!was && n < NOTICE_ACK_MAX) {
       mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       appendFileSync(this.file, `${JSON.stringify(a)}\n`, { mode: 0o600 });
-      return;
-    }
-    const was = this.list[i] as StoredNoticeAck;
-    // Only a final replaces what waits, and only what is not final itself.
-    if (!isFinal(a.outcome) || isFinal(was.outcome)) return;
-    this.list[i] = a;
-    this.write();
+      this.pending.set(k, a);
+      this.counts.set(a.receiver, n + 1);
+    } else this.commit(this.with(this.pending, a));
   }
 
   /** Accepted by their receiver: gone, unless something replaced them meanwhile. */
   sent(acks: readonly StoredNoticeAck[]): void {
-    const n = this.list.length;
-    this.list = this.list.filter((x) => !acks.includes(x));
-    if (this.list.length !== n) this.write();
+    const next = new Map(this.pending);
+    for (const a of acks) if (next.get(keyOf(a)) === a) next.delete(keyOf(a));
+    if (next.size !== this.pending.size) this.commit(next);
   }
 
   /** Only these pairings' acks are kept: one no longer paired has nobody to tell. */
   only(receivers: ReadonlySet<string>): void {
-    const n = this.list.length;
-    this.list = this.list.filter((x) => receivers.has(x.receiver));
-    if (this.list.length !== n) this.write();
-  }
-
-  private write(): void {
-    mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const body = this.list.map((a) => JSON.stringify(a)).join("\n");
-    writeFileSync(`${this.file}.tmp`, body ? `${body}\n` : "", { mode: 0o600 });
-    renameSync(`${this.file}.tmp`, this.file);
+    const next = new Map([...this.pending].filter(([, a]) => receivers.has(a.receiver)));
+    if (next.size !== this.pending.size) this.commit(next);
   }
 }
 
 /** What to do with one notice of a poll answer. `drop`: nothing to ack, its id can't be read.
- *  `hold`: no ack and nothing runs, so the receiver sends it again (it could not be recorded).
+ *  `hold`: no ack and nothing runs, so the receiver sends it again (it could not be recorded, or
+ *  its first ack has not gone out yet).
  *  `ack`: answered here, nothing runs. `fire`: the engine runs `rule` for it, and says its
  *  outcome. */
 export type NoticeStep =
   | { do: "drop" }
-  | { do: "hold"; id: string }
+  | { do: "hold"; id: string; why: "unrecorded" | "in_hand" }
   | { do: "ack"; id: string; result: NoticeResult }
   | { do: "fire"; id: string; rule: string; notice: ControlNotice };
 
@@ -232,6 +303,9 @@ export interface NoticeCtx {
   receiver: string;
   /** The first rule that takes it (§14.7 step 6), the machine's pauses counted. */
   match(n: ControlNotice): TriggerRule | null;
+  /** The engine has this notice in hand and has said nothing of it yet (a run that is still
+   *  looking before it begins or waits). */
+  inHand(id: string): boolean;
 }
 
 /** One notice, §14.7 steps 1 to 6 in order, stopping at the first that fails. The id is recorded
@@ -248,11 +322,14 @@ export function takeNotice(raw: unknown, ctx: NoticeCtx): NoticeStep {
       id,
       result: r.code === "expired" ? { outcome: "expired" } : { outcome: "refused", code: "bad_notice" },
     };
-  if (ctx.seen.has(ctx.receiver, id)) return { do: "ack", id, result: { outcome: "duplicate" } };
+  // Sent again before its first ack went out: held, so `duplicate` never reaches the receiver
+  // ahead of the `taken` or `ran` that is coming.
+  if (ctx.seen.has(ctx.receiver, id))
+    return ctx.inHand(id) ? { do: "hold", id, why: "in_hand" } : { do: "ack", id, result: { outcome: "duplicate" } };
   try {
     ctx.seen.record(ctx.receiver, id);
   } catch {
-    return { do: "hold", id };
+    return { do: "hold", id, why: "unrecorded" };
   }
   const rule = ctx.match(r.notice);
   return rule
