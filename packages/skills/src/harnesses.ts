@@ -94,7 +94,7 @@ export function detectedHarnesses(opts?: SkillsEnv): SkillHarnessId[] {
 /** Resolve real path when possible, returning null if missing or broken. */
 export function safeRealpath(p: string): string | null {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return null;
   }

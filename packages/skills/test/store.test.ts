@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -455,5 +464,108 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     installSkillFromDir(devTarget, { ...env, linkOnly: true, harnesses: [] });
     symlinkSync(devTarget, path.join(home, ".claude", "skills", "shared-target"), dirLinkType);
     expect(unlinkSkill("shared-target", ["claude-code"], env)).toEqual(["claude-code"]);
+
+    // 8. Nested subdir and case-variant self-symlink via linkOnly + overwrite refused without data loss
+    const nestedSrc = writeSkill(path.join(home, ".agents", "skills", "nested-parent", "inner"), "nested-parent", "In");
+    expect(() =>
+      installSkillFromDir(nestedSrc, {
+        ...env,
+        slug: "nested-parent",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+      }),
+    ).toThrow("cannot symlink skill");
+    expect(existsSync(path.join(nestedSrc, "SKILL.md"))).toBe(true);
+    if (process.platform === "darwin" || process.platform === "win32") {
+      expect(() =>
+        installSkillFromDir(path.join(home, ".agents", "skills", "SELF-SKILL"), {
+          ...env,
+          slug: "self-skill",
+          linkOnly: true,
+          overwrite: true,
+          harnesses: [],
+        }),
+      ).toThrow("cannot symlink skill");
+      expect(existsSync(path.join(canonSelf, "SKILL.md"))).toBe(true);
+    }
+
+    // 9. Canonical skillsDir equal to a harness skillsDir never self-destructs on link/unlink
+    const sharedHome = makeHome();
+    const sharedDir = path.join(sharedHome.home, ".claude", "skills");
+    const sharedEnv: SkillsEnv = { ...sharedHome.env, skillsDir: sharedDir };
+    const sharedSrc = writeSkill(path.join(sharedHome.home, "src", "same-dir"), "same-dir", "Same");
+    installSkillFromDir(sharedSrc, { ...sharedEnv, harnesses: ["claude-code"] });
+    expect(existsSync(path.join(sharedDir, "same-dir", "SKILL.md"))).toBe(true);
+    expect(discoverSkills(sharedEnv)[0]?.links.find((l) => l.harness === "claude-code")?.status).toBe("native");
+    expect(linkSkill("same-dir", ["claude-code"], sharedEnv)[0]?.status).toBe("native");
+    expect(unlinkSkill("same-dir", ["claude-code"], { ...sharedEnv, force: true })).toEqual([]);
+    expect(existsSync(path.join(sharedDir, "same-dir", "SKILL.md"))).toBe(true);
+
+    // 10. Stale managedCopies record after user edits harness copy refuses link/unlink without force;
+    //     dangling canonical symlink passes pre-flight conflict check on reinstall
+    const editHome = makeHome();
+    const editSrc = writeSkill(path.join(editHome.home, "src", "edited-copy"), "edited-copy", "Original");
+    installSkillFromDir(editSrc, {
+      ...editHome.env,
+      harnesses: ["claude-code"],
+      linkDeps: {
+        symlink: () => {
+          throw new Error("EPERM");
+        },
+      },
+    });
+    // User edits the managed copy in claude-code
+    writeSkill(path.join(editHome.home, ".claude", "skills", "edited-copy"), "edited-copy", "User edited");
+    expect(() => linkSkill("edited-copy", ["claude-code"], editHome.env)).toThrow("refusing to overwrite unmanaged");
+    expect(() => unlinkSkill("edited-copy", ["claude-code"], editHome.env)).toThrow("refusing to remove unmanaged");
+    // Dangling canonical symlink passes conflict check on reinstall
+    const dangSrc = writeSkill(path.join(editHome.home, "src", "dangling-re"), "dangling-re", "Dangling");
+    installSkillFromDir(dangSrc, { ...editHome.env, harnesses: ["claude-code"] });
+    rmSync(path.join(editHome.home, ".agents", "skills", "dangling-re"), { recursive: true, force: true });
+    expect(installSkillFromDir(dangSrc, { ...editHome.env, harnesses: ["claude-code"] }).slug).toBe("dangling-re");
+
+    // 11. Reserved slug "synced" refused in claude-code (even with force/overwrite), but removeSkill still works
+    const syncedSrc = writeSkill(path.join(home, "src", "synced"), "synced", "Reserved");
+    expect(() => installSkillFromDir(syncedSrc, { ...env, harnesses: ["claude-code"], overwrite: true })).toThrow(
+      'skill slug "synced" is reserved in claude-code',
+    );
+    installSkillFromDir(syncedSrc, { ...env, harnesses: ["codex"] });
+    expect(() => linkSkill("synced", ["claude-code"], { ...env, force: true })).toThrow(
+      'skill slug "synced" is reserved in claude-code',
+    );
+    expect(() => unlinkSkill("synced", ["claude-code"], { ...env, force: true })).toThrow(
+      'skill slug "synced" is reserved in claude-code',
+    );
+    expect(removeSkill("synced", { ...env, removeCanonical: true }).removedCanonical).toBe(true);
+
+    // 12. removeSkill checks canonical permission BEFORE unlinking harnesses
+    const permHome = makeHome();
+    const unmanCanon = writeSkill(path.join(permHome.home, ".agents", "skills", "unman-c"), "unman-c", "Manual");
+    mkdirSync(path.join(permHome.home, ".claude", "skills"), { recursive: true });
+    symlinkSync(unmanCanon, path.join(permHome.home, ".claude", "skills", "unman-c"), dirLinkType);
+    expect(() => removeSkill("unman-c", { ...permHome.env, removeCanonical: true })).toThrow(
+      "refusing to remove unmanaged canonical skill",
+    );
+    // Harness symlink MUST remain intact because canonical check ran first!
+    expect(readSymlinkTarget(path.join(permHome.home, ".claude", "skills", "unman-c"))).toBe(unmanCanon);
+
+    // 13. writeSkillsState cleans up temp file on rename failure (e.g. stateFile is a directory)
+    const dirState = path.join(home, "state-as-dir");
+    mkdirSync(dirState, { recursive: true });
+    expect(() => writeSkillsState({ version: 1, skills: {}, collections: [] }, { stateFile: dirState })).toThrow();
+    expect(readdirSync(home).filter((n) => n.startsWith("state-as-dir.tmp-"))).toEqual([]);
+
+    // 14. Unreadable harness directory (chmod 000 on POSIX) never crashes discoverSkills
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const lockedSkills = path.join(permHome.home, ".cursor", "skills");
+      mkdirSync(lockedSkills, { recursive: true });
+      chmodSync(lockedSkills, 0o000);
+      try {
+        expect(discoverSkills(permHome.env).some((s) => s.slug === "unman-c")).toBe(true);
+      } finally {
+        chmodSync(lockedSkills, 0o755);
+      }
+    }
   });
 });

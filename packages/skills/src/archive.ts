@@ -2,15 +2,16 @@
 // Pure-TypeScript POSIX ustar .tar.gz packer and hardened unpacker for skill bundles.
 // Zero external dependencies and zero shell calls: validates checksums, entry types,
 // relative paths, file/byte limits, and optional expected content hash before writing.
-import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
   hashSkillFiles,
+  isIgnoredSkillName,
   isSafeRelPath,
   readSkillDir,
   type ScannedSkillFile,
-  SKILL_IGNORED_NAMES,
   sha256Hex,
 } from "./format.js";
 import { SKILL_LIMITS, type SkillFileEntry, type SkillMeta } from "./types.js";
@@ -183,12 +184,12 @@ export function unpackSkillBundle(bundleBytes: Uint8Array, expectedHash?: string
     }
 
     const cleanPath = rawPath.replace(/^\.\//, "");
-    if (!isSafeRelPath(cleanPath) || cleanPath.split("/").some((seg) => SKILL_IGNORED_NAMES.has(seg))) {
+    if (!isSafeRelPath(cleanPath) || cleanPath.split("/").some((seg) => isIgnoredSkillName(seg))) {
       throw new Error(`unsafe archive path "${rawPath}"`);
     }
-    const lowerPath = cleanPath.toLowerCase();
-    if (seen.has(lowerPath)) throw new Error(`duplicate archive path "${cleanPath}"`);
-    seen.add(lowerPath);
+    const normPath = cleanPath.normalize("NFC").toLowerCase();
+    if (seen.has(normPath)) throw new Error(`duplicate archive path "${cleanPath}"`);
+    seen.add(normPath);
 
     if (files.length >= SKILL_LIMITS.files) {
       throw new Error(`archive exceeds maximum file count (${SKILL_LIMITS.files})`);
@@ -223,6 +224,31 @@ export function unpackSkillBundle(bundleBytes: Uint8Array, expectedHash?: string
   return { files, hash, totalBytes };
 }
 
+/** Atomically replace `destPath` by moving any existing entry to a hidden backup sibling first,
+ *  restoring the backup if `placeNew` throws so neither old nor new versions are lost. */
+export function replacePathAtomic(destPath: string, placeNew: () => void): void {
+  const parent = path.dirname(destPath);
+  mkdirSync(parent, { recursive: true });
+  let hadExisting = false;
+  try {
+    lstatSync(destPath);
+    hadExisting = true;
+  } catch {
+    hadExisting = false;
+  }
+  const backup = hadExisting
+    ? path.join(parent, `.${path.basename(destPath)}.bak-${process.pid}-${randomBytes(4).toString("hex")}`)
+    : null;
+  if (backup) renameSync(destPath, backup);
+  try {
+    placeNew();
+  } catch (err) {
+    if (backup) renameSync(backup, destPath);
+    throw err;
+  }
+  if (backup) rmSync(backup, { recursive: true, force: true });
+}
+
 /** Atomically write validated skill files into `destDir` using a hidden staging directory. */
 export function writeSkillFilesAtomic(
   files: readonly { path: string; bytes: Uint8Array; executable?: boolean }[],
@@ -230,11 +256,7 @@ export function writeSkillFilesAtomic(
 ): void {
   const parent = path.dirname(destDir);
   mkdirSync(parent, { recursive: true });
-  const staging = path.join(
-    parent,
-    `.${path.basename(destDir)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
-  );
-  rmSync(staging, { recursive: true, force: true });
+  const staging = path.join(parent, `.${path.basename(destDir)}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
   mkdirSync(staging, { recursive: true });
   try {
     for (const f of files) {
@@ -243,8 +265,7 @@ export function writeSkillFilesAtomic(
       writeFileSync(target, f.bytes);
       if (f.executable) chmodSync(target, 0o755);
     }
-    rmSync(destDir, { recursive: true, force: true });
-    renameSync(staging, destDir);
+    replacePathAtomic(destDir, () => renameSync(staging, destDir));
   } catch (err) {
     rmSync(staging, { recursive: true, force: true });
     throw err;

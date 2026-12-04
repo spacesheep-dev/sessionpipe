@@ -2,7 +2,7 @@
 // Agent Skills (SKILL.md) parser, validator, safe directory scanner, and deterministic
 // content hasher. Pure Node builtins, zero runtime dependencies.
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { type Dirent, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { SKILL_LIMITS, type SkillFileEntry, type SkillMeta } from "./types.js";
 
@@ -10,9 +10,15 @@ import { SKILL_LIMITS, type SkillFileEntry, type SkillMeta } from "./types.js";
 export const SKILL_SLUG_RE = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 
 export const SKILL_IGNORED_NAMES = new Set([".git", "node_modules", ".DS_Store", "__MACOSX"]);
+const SKILL_IGNORED_LOWER = new Set([...SKILL_IGNORED_NAMES].map((n) => n.toLowerCase()));
+const MAX_WALK_DIRS = 1024;
+
+export function isIgnoredSkillName(name: string): boolean {
+  return SKILL_IGNORED_LOWER.has(name.toLowerCase());
+}
 
 export function isValidSlug(slug: string): boolean {
-  return SKILL_SLUG_RE.test(slug) && !slug.includes("..");
+  return SKILL_SLUG_RE.test(slug) && !slug.includes("..") && !isIgnoredSkillName(slug);
 }
 
 /** Strict relative POSIX path check: no leading slash, backslashes, NUL, control chars, or dot segments. */
@@ -169,7 +175,7 @@ export function readSkillDir(dir: string, slugOverride?: string): ReadSkillResul
 
   let rootReal: string;
   try {
-    rootReal = realpathSync(dir);
+    rootReal = realpathSync.native(dir);
     if (!statSync(rootReal).isDirectory()) {
       return { meta: null, files: [], problems: [...problems, "skill path is not a directory"] };
     }
@@ -180,11 +186,28 @@ export function readSkillDir(dir: string, slugOverride?: string): ReadSkillResul
   const files: ScannedSkillFile[] = [];
   const ancestors = new Set<string>([rootReal]);
   let totalBytes = 0;
+  let visitedDirs = 0;
+  let dirLimitHit = false;
 
   const walk = (absDir: string, relPrefix: string, dirReal: string): void => {
-    const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"));
+    visitedDirs++;
+    if (visitedDirs > MAX_WALK_DIRS) {
+      dirLimitHit = true;
+      problems.push(`exceeds maximum directory count (${MAX_WALK_DIRS})`);
+      return;
+    }
+
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"));
+    } catch {
+      problems.push(`unreadable directory "${relPrefix || "."}"`);
+      return;
+    }
+
     for (const entry of entries) {
-      if (SKILL_IGNORED_NAMES.has(entry.name)) continue;
+      if (dirLimitHit) return;
+      if (isIgnoredSkillName(entry.name)) continue;
       const absPath = path.join(absDir, entry.name);
       const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
       if (!isSafeRelPath(relPath)) {
@@ -192,46 +215,54 @@ export function readSkillDir(dir: string, slugOverride?: string): ReadSkillResul
         continue;
       }
 
-      const lst = lstatSync(absPath);
-      if (lst.isSymbolicLink()) {
-        let targetReal: string;
-        try {
-          targetReal = realpathSync(absPath);
-        } catch {
-          problems.push(`broken symlink "${relPath}"`);
-          continue;
-        }
-        if (!isInsideRoot(rootReal, targetReal)) {
-          problems.push(`symlink escapes skill directory: "${relPath}"`);
-          continue;
-        }
-        const st = statSync(targetReal);
-        if (st.isDirectory()) {
-          if (ancestors.has(targetReal)) {
-            problems.push(`symlink cycle "${relPath}"`);
+      try {
+        const lst = lstatSync(absPath);
+        if (lst.isSymbolicLink()) {
+          let targetReal: string;
+          try {
+            targetReal = realpathSync.native(absPath);
+          } catch {
+            problems.push(`broken symlink "${relPath}"`);
             continue;
           }
-          ancestors.add(targetReal);
-          walk(absPath, relPath, targetReal);
-          ancestors.delete(targetReal);
+          if (!isInsideRoot(rootReal, targetReal)) {
+            problems.push(`symlink escapes skill directory: "${relPath}"`);
+            continue;
+          }
+          const st = statSync(targetReal);
+          if (st.isDirectory()) {
+            if (ancestors.has(targetReal)) {
+              problems.push(`symlink cycle "${relPath}"`);
+              continue;
+            }
+            ancestors.add(targetReal);
+            walk(absPath, relPath, targetReal);
+            ancestors.delete(targetReal);
+            continue;
+          }
+          if (!st.isFile()) {
+            problems.push(`unsupported file type "${relPath}"`);
+            continue;
+          }
+          addFile(targetReal, relPath, st.mode, st.size);
           continue;
         }
-        addFile(targetReal, relPath, st.mode, st.size);
-        continue;
-      }
 
-      if (lst.isDirectory()) {
-        const childReal = path.join(dirReal, entry.name);
-        ancestors.add(childReal);
-        walk(absPath, relPath, childReal);
-        ancestors.delete(childReal);
-        continue;
+        if (lst.isDirectory()) {
+          const childReal = path.join(dirReal, entry.name);
+          ancestors.add(childReal);
+          walk(absPath, relPath, childReal);
+          ancestors.delete(childReal);
+          continue;
+        }
+        if (!lst.isFile()) {
+          problems.push(`unsupported file type "${relPath}"`);
+          continue;
+        }
+        addFile(absPath, relPath, lst.mode, lst.size);
+      } catch {
+        problems.push(`unreadable file "${relPath}"`);
       }
-      if (!lst.isFile()) {
-        problems.push(`unsupported file type "${relPath}"`);
-        continue;
-      }
-      addFile(absPath, relPath, lst.mode, lst.size);
     }
   };
 

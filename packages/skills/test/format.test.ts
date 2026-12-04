@@ -34,6 +34,8 @@ describe("slug and path validation", () => {
     expect(isValidSlug("-bad")).toBe(false);
     expect(isValidSlug("BadCase")).toBe(false);
     expect(isValidSlug("a..b")).toBe(false);
+    expect(isValidSlug("node_modules")).toBe(false);
+    expect(isValidSlug("__macosx")).toBe(false);
   });
 
   it("validates safe relative POSIX paths", () => {
@@ -213,9 +215,11 @@ describe("hashSkillFiles and readSkillDir", () => {
       }
       writeFileSync(path.join(cur, "deep.txt"), "x");
 
-      // Non-regular file (FIFO on POSIX)
+      // Non-regular file (FIFO on POSIX) — both direct and behind a symlink must not hang readFileSync
       if (process.platform !== "win32") {
-        execFileSync("mkfifo", [path.join(skillDir, "pipe")]);
+        const pipePath = path.join(skillDir, "pipe");
+        execFileSync("mkfifo", [pipePath]);
+        symlinkSync(pipePath, path.join(skillDir, "pipe-link"));
       }
 
       const res = readSkillDir(skillDir);
@@ -223,7 +227,8 @@ describe("hashSkillFiles and readSkillDir", () => {
       expect(res.problems.some((p) => p.includes("broken symlink"))).toBe(true);
       expect(res.problems.some((p) => p.includes("unsafe file path"))).toBe(true);
       if (process.platform !== "win32") {
-        expect(res.problems.some((p) => p.includes("unsupported file type"))).toBe(true);
+        expect(res.problems).toContain('unsupported file type "pipe"');
+        expect(res.problems).toContain('unsupported file type "pipe-link"');
       }
     },
   );
@@ -272,5 +277,57 @@ describe("hashSkillFiles and readSkillDir", () => {
     expect(res.problems).toContain('symlink cycle "loop-b"');
     expect(res.problems).toContain('symlink cycle "sub/up"');
     expect(res.files.map((f) => f.path)).toEqual(["SKILL.md", "sub/a.txt"]);
+
+    // Case-variant symlink cycle on case-insensitive FS (macOS/Windows) still caught via realpathSync.native
+    if (process.platform === "darwin" || process.platform === "win32") {
+      const caseDir = path.join(root, "case-cycle");
+      mkdirSync(path.join(caseDir, "sub"), { recursive: true });
+      writeFileSync(path.join(caseDir, "SKILL.md"), "---\nname: case-cycle\ndescription: Case cycle\n---\n");
+      symlinkSync(path.join(caseDir, "SUB"), path.join(caseDir, "sub", "loop"), linkType);
+      expect(readSkillDir(caseDir).problems).toContain('symlink cycle "sub/loop"');
+    }
+
+    // Exponential symlink diamond DAG (2^11 = 2048 visits > MAX_WALK_DIRS) terminates quickly and flags limit
+    const dagDir = path.join(root, "dag-skill");
+    mkdirSync(dagDir, { recursive: true });
+    writeFileSync(path.join(dagDir, "SKILL.md"), "---\nname: dag-skill\ndescription: DAG\n---\n");
+    for (let i = 0; i <= 11; i++) mkdirSync(path.join(dagDir, `d${i}`), { recursive: true });
+    for (let i = 0; i < 11; i++) {
+      symlinkSync(path.join(dagDir, `d${i + 1}`), path.join(dagDir, `d${i}`, "a"), linkType);
+      symlinkSync(path.join(dagDir, `d${i + 1}`), path.join(dagDir, `d${i}`, "b"), linkType);
+    }
+    const dagRes = readSkillDir(dagDir);
+    expect(dagRes.problems.some((p) => p.includes("exceeds maximum directory count"))).toBe(true);
   });
+
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
+    "records unreadable directories and files as problems instead of throwing",
+    () => {
+      const root = makeTmp();
+      const skillDir = path.join(root, "perm-skill");
+      const lockedSub = path.join(skillDir, "locked-sub");
+      const lockedFile = path.join(skillDir, "secret.txt");
+      const lockedRoot = path.join(root, "locked-root");
+      mkdirSync(lockedSub, { recursive: true });
+      mkdirSync(lockedRoot, { recursive: true });
+      writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: perm-skill\ndescription: ok\n---\n");
+      writeFileSync(lockedFile, "nope");
+
+      chmodSync(lockedSub, 0o000);
+      chmodSync(lockedFile, 0o000);
+      chmodSync(lockedRoot, 0o000);
+      try {
+        const res = readSkillDir(skillDir);
+        expect(res.problems).toContain('unreadable directory "locked-sub"');
+        expect(res.problems).toContain('unreadable file "secret.txt"');
+
+        const rootRes = readSkillDir(lockedRoot);
+        expect(rootRes.problems).toContain('unreadable directory "."');
+      } finally {
+        chmodSync(lockedSub, 0o755);
+        chmodSync(lockedFile, 0o644);
+        chmodSync(lockedRoot, 0o755);
+      }
+    },
+  );
 });

@@ -4,7 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { extractSkillBundle, packSkillDir, packSkillFiles, unpackSkillBundle } from "../src/archive.js";
+import {
+  extractSkillBundle,
+  packSkillDir,
+  packSkillFiles,
+  replacePathAtomic,
+  unpackSkillBundle,
+} from "../src/archive.js";
 import { SKILL_LIMITS } from "../src/types.js";
 
 const tmps: string[] = [];
@@ -209,23 +215,52 @@ describe("archive pack and unpack", () => {
     const unpacked = unpackSkillBundle(packed);
     expect(unpacked.files.map((f) => f.path)).toEqual([deepPath, "SKILL.md"]);
 
-    // Case-insensitive duplicate paths (would clobber on macOS/Windows) rejected
+    // Case-insensitive & Unicode NFC/NFD duplicate paths (would clobber on macOS/Windows) rejected
     const caseDup = packSkillFiles([
       { path: "SKILL.md", bytes: skill },
       { path: "skill.md", bytes: Buffer.from("---\nname: evil\ndescription: overwrite\n---\n") },
     ]);
     expect(() => unpackSkillBundle(caseDup)).toThrow("duplicate archive path");
+    const unicodeDup = packSkillFiles([
+      { path: "SKILL.md", bytes: skill },
+      { path: "references/caf\u00e9.md", bytes: Buffer.from("nfc") },
+      { path: "references/cafe\u0301.md", bytes: Buffer.from("nfd") },
+    ]);
+    expect(() => unpackSkillBundle(unicodeDup)).toThrow("duplicate archive path");
 
-    // Ignored segments (.git, node_modules) rejected so extracted dir matches verified bundle hash
+    // Ignored segments (.git, .GIT, node_modules, NODE_MODULES) rejected case-insensitively
     const smuggledGit = packSkillFiles([
       { path: "SKILL.md", bytes: skill },
-      { path: "references/.git/config", bytes: Buffer.from("[core]\n") },
+      { path: "references/.GIT/config", bytes: Buffer.from("[core]\n") },
     ]);
     expect(() => unpackSkillBundle(smuggledGit)).toThrow("unsafe archive path");
     const smuggledMods = packSkillFiles([
       { path: "SKILL.md", bytes: skill },
-      { path: "assets/node_modules/x.js", bytes: Buffer.from("x") },
+      { path: "assets/NODE_MODULES/x.js", bytes: Buffer.from("x") },
     ]);
     expect(() => unpackSkillBundle(smuggledMods)).toThrow("unsafe archive path");
+  });
+
+  it("restores the previous directory atomically if replacePathAtomic fails mid-replacement", () => {
+    const root = makeTmp();
+    const target = path.join(root, "existing-skill");
+    mkdirSync(target, { recursive: true });
+    writeFileSync(path.join(target, "SKILL.md"), "original-content");
+
+    expect(() =>
+      replacePathAtomic(target, () => {
+        throw new Error("simulated rename failure");
+      }),
+    ).toThrow("simulated rename failure");
+    expect(readFileSync(path.join(target, "SKILL.md"), "utf8")).toBe("original-content");
+
+    // Also covers error when no prior target existed
+    const fresh = path.join(root, "fresh-skill");
+    expect(() =>
+      replacePathAtomic(fresh, () => {
+        throw new Error("fresh failure");
+      }),
+    ).toThrow("fresh failure");
+    expect(existsSync(fresh)).toBe(false);
   });
 });
