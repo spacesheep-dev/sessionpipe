@@ -239,10 +239,19 @@ describe("control skills unit helpers", () => {
     expect(Array.from(inv.items[1]!.name)).toHaveLength(128);
     expect(inv.items[1]!.collections).toBeUndefined();
 
-    // Unreadable skillsDir (regular file → ENOTDIR) never throws
+    // Non-dir skillsDir and unexpected discovery errors never throw
     const notADir = path.join(tmp, "not-a-dir");
     writeFileSync(notADir, "file");
     expect(helloSkills({ home, env: {}, skillsDir: notADir })).toEqual({ items: [], harnesses: ["claude-code"] });
+    expect(
+      helloSkills({
+        home,
+        env: {},
+        get skillsDir(): string {
+          throw new Error("unexpected discovery error");
+        },
+      }),
+    ).toEqual({ items: [], harnesses: ["claude-code"] });
   });
 
   it("gates executable or non-prompt bundle files behind passkey confirm and pre-checks unmanaged conflicts", async () => {

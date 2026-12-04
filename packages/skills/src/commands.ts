@@ -180,7 +180,7 @@ export function skillsMain(
       const hasGitFlags = flags.has("--ref") || flags.has("--subpath");
       const isBareOrMultiGit =
         hasGitFlags ||
-        trimTrailingSlashes(target).endsWith(".git") ||
+        trimTrailingSlashes(target).toLowerCase().endsWith(".git") ||
         (existsSync(path.join(resolvedTarget, ".git")) &&
           !existsSync(path.join(resolvedTarget, "SKILL.md")) &&
           !existsSync(path.join(resolvedTarget, "skill.md")));

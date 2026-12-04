@@ -196,11 +196,14 @@ describe("skillsMain CLI", () => {
       3,
     );
 
-    // Local non-bare multi-skill git repo, trailing-slash bare repo, and --ref/--subpath flags all route to git sync
+    // Local non-bare multi-skill git repo, trailing-slash bare repo (case-insensitive .GIT), and --ref/--subpath flags
+    const upperBare = `${makeTmp("sp-skills-upper-")}.GIT`;
+    tmps.push(upperBare);
+    execFileSync("git", ["clone", "--bare", repo, upperBare], { stdio: "ignore" });
     expect(runCli(["add", repo, "--collection", "local-git", "--overwrite"], opts)[0]).toContain(
       'Synced 1 skill(s) into collection "local-git"',
     );
-    expect(runCli(["add", `${bare}/`, "--collection", "bare-slash", "--overwrite"], opts)[0]).toContain(
+    expect(runCli(["add", `${upperBare}/`, "--collection", "bare-slash", "--overwrite"], opts)[0]).toContain(
       'Synced 1 skill(s) into collection "bare-slash"',
     );
     expect(

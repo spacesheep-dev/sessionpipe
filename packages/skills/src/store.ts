@@ -2,12 +2,14 @@
 // Canonical skills library (~/.agents/skills) + collections store (~/.config/sessionpipe/skills.json):
 // discover across all harnesses, adopt into canonical library, install from folder or bundle,
 // project via managed symlinks/copies, and manage collections without clobbering user edits.
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -15,8 +17,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { extractSkillBundle, writeSkillFilesAtomic } from "./archive.js";
-import { isValidSlug, readSkillDir, SKILL_IGNORED_NAMES } from "./format.js";
+import { extractSkillBundle, replacePathAtomic, writeSkillFilesAtomic } from "./archive.js";
+import { isIgnoredSkillName, isValidSlug, readSkillDir } from "./format.js";
 import {
   canonicalSkillsDir,
   detectedHarnesses,
@@ -65,16 +67,14 @@ export function readSkillsState(opts?: SkillsEnv): SkillsState {
 export function writeSkillsState(state: SkillsState, opts?: SkillsEnv): void {
   const file = skillsStateFile(opts);
   mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
-}
-
-function listDirNames(dir: string): string[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((name) => !name.startsWith(".") && !SKILL_IGNORED_NAMES.has(name))
-    .sort((a, b) => a.localeCompare(b, "en"));
+  const tmp = `${file}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 function isDirectory(p: string): boolean {
@@ -82,6 +82,17 @@ function isDirectory(p: string): boolean {
     return statSync(p).isDirectory();
   } catch {
     return false;
+  }
+}
+
+function listDirNames(dir: string): string[] {
+  if (!isDirectory(dir)) return [];
+  try {
+    return readdirSync(dir)
+      .filter((name) => !name.startsWith(".") && !isIgnoredSkillName(name))
+      .sort((a, b) => a.localeCompare(b, "en"));
+  } catch {
+    return [];
   }
 }
 
@@ -158,6 +169,8 @@ export function discoverSkills(opts?: SkillsEnv): DiscoveredSkill[] {
         let status: SkillLinkStatus["status"];
         if (isLinkedToCanon) {
           status = "linked";
+        } else if (!symTarget && !!canonReal && entryReal === canonReal) {
+          status = "native";
         } else if (rec?.managedCopies?.[target.id] === scanned.meta.hash) {
           status = "copied";
         } else if (scanned.meta.hash === existing.hash) {
@@ -305,7 +318,23 @@ function attachToCollection(state: SkillsState, collectionId: string, slug: stri
   if (col && !col.skills.includes(slug)) col.skills.push(slug);
 }
 
-function assertNoUnmanagedHarnessConflicts(
+export function assertAllowedHarnessSlug(slug: string, harnesses: readonly SkillHarnessId[]): void {
+  if (slug === "synced" && harnesses.includes("claude-code")) {
+    throw new Error('skill slug "synced" is reserved in claude-code (~/.claude/skills/synced)');
+  }
+}
+
+function isUnmodifiedManagedCopy(
+  dest: string,
+  slug: string,
+  expectedHash: string | undefined,
+  existingSym: string | null,
+): boolean {
+  if (!expectedHash || existingSym !== null) return false;
+  return readSkillDir(dest, slug).meta?.hash === expectedHash;
+}
+
+export function assertNoUnmanagedHarnessConflicts(
   slug: string,
   harnesses: readonly SkillHarnessId[],
   state: SkillsState,
@@ -321,8 +350,8 @@ function assertNoUnmanagedHarnessConflicts(
     const dest = path.join(target.skillsDir, slug);
     const existingSym = readSymlinkTarget(dest);
     if (!existsSync(dest) && !existingSym) continue;
-    if (existingSym && canonReal && safeRealpath(dest) === canonReal) continue;
-    if (rec?.managedCopies?.[h]) continue;
+    if (existingSym === canonPath || (canonReal !== null && safeRealpath(dest) === canonReal)) continue;
+    if (isUnmodifiedManagedCopy(dest, slug, rec?.managedCopies?.[h], existingSym)) continue;
     throw new Error(`refusing to overwrite unmanaged skill at ${dest} (pass force to replace)`);
   }
 }
@@ -334,6 +363,7 @@ export function linkSkill(
   opts?: SkillsEnv & { force?: boolean; linkDeps?: LinkDeps },
 ): SkillLinkStatus[] {
   if (!isValidSlug(slug)) throw new Error(`invalid skill slug "${slug}"`);
+  assertAllowedHarnessSlug(slug, harnesses);
   const canonPath = path.join(canonicalSkillsDir(opts), slug);
   const scanned = readSkillDir(canonPath, slug);
   if (!scanned.meta) throw new Error(`skill "${slug}" is not in canonical library: ${scanned.problems.join("; ")}`);
@@ -357,6 +387,10 @@ export function linkSkill(
     const existingSym = readSymlinkTarget(dest);
     const existingReal = safeRealpath(dest);
 
+    if (existingSym === null && canonReal && existingReal === canonReal) {
+      results.push({ harness: h, status: "native", path: dest, hash: scanned.meta.hash });
+      continue;
+    }
     if (existingSym && canonReal && existingReal === canonReal) {
       results.push({ harness: h, status: "linked", path: dest, target: existingSym, hash: scanned.meta.hash });
       continue;
@@ -392,6 +426,7 @@ export function unlinkSkill(
   opts?: SkillsEnv & { force?: boolean },
 ): SkillHarnessId[] {
   if (!isValidSlug(slug)) throw new Error(`invalid skill slug "${slug}"`);
+  assertAllowedHarnessSlug(slug, harnesses);
   const state = readSkillsState(opts);
   const canonPath = path.join(canonicalSkillsDir(opts), slug);
   const canonReal = safeRealpath(canonPath);
@@ -404,9 +439,10 @@ export function unlinkSkill(
     const dest = path.join(target.skillsDir, slug);
     const sym = readSymlinkTarget(dest);
     if (!existsSync(dest) && !sym) continue;
+    if (!sym && canonReal && safeRealpath(dest) === canonReal) continue;
 
     const isManagedLink = !!sym && (sym === canonPath || (!!canonReal && safeRealpath(dest) === canonReal));
-    const isManagedCopy = !!rec?.managedCopies?.[h];
+    const isManagedCopy = isUnmodifiedManagedCopy(dest, slug, rec?.managedCopies?.[h], sym);
     if (!isManagedLink && !isManagedCopy && !opts?.force) {
       throw new Error(`refusing to remove unmanaged skill at ${dest} (pass force to remove)`);
     }
@@ -434,9 +470,9 @@ export interface InstallOptions extends SkillsEnv {
 }
 
 const UNSAFE_PROBLEM_RE =
-  /^(?:symlink |broken symlink|unsafe file path|unsupported file type|exceeds |file |skill exceeds )/;
+  /^(?:symlink |broken symlink|unsafe file path|unsupported file type|exceeds |file |skill exceeds |unreadable )/;
 
-function hasUnsafeScanProblem(problems: readonly string[]): boolean {
+export function hasUnsafeScanProblem(problems: readonly string[]): boolean {
   return problems.some((p) => UNSAFE_PROBLEM_RE.test(p));
 }
 
@@ -458,11 +494,20 @@ export function installSkillFromDir(sourceDir: string, opts?: InstallOptions): D
   if (destExists && !opts?.overwrite) {
     throw new Error(`skill "${slug}" already exists in ${canonRoot} (pass overwrite to replace)`);
   }
-  if (opts?.linkOnly && (dest === absSource || (destSym === null && safeRealpath(dest) === safeRealpath(absSource)))) {
+  const destReal = safeRealpath(dest);
+  const absSourceReal = realpathSync.native(absSource);
+  if (
+    opts?.linkOnly &&
+    (dest === absSource ||
+      (destSym === null &&
+        destReal !== null &&
+        (absSourceReal === destReal || absSourceReal.startsWith(destReal + path.sep))))
+  ) {
     throw new Error(`cannot symlink skill "${slug}" to itself (${dest})`);
   }
 
   const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
+  assertAllowedHarnessSlug(slug, harnesses);
   const state = readSkillsState(opts);
   if (!opts?.overwrite && harnesses.length > 0) {
     assertNoUnmanagedHarnessConflicts(slug, harnesses, state, opts);
@@ -471,8 +516,7 @@ export function installSkillFromDir(sourceDir: string, opts?: InstallOptions): D
   mkdirSync(canonRoot, { recursive: true });
   const platform = opts?.platform ?? process.platform;
   if (opts?.linkOnly) {
-    if (destExists) rmSync(dest, { recursive: true, force: true });
-    symlinkSync(absSource, dest, platform === "win32" ? "junction" : "dir");
+    replacePathAtomic(dest, () => symlinkSync(absSource, dest, platform === "win32" ? "junction" : "dir"));
   } else {
     writeSkillFilesAtomic(scanned.files, dest);
   }
@@ -513,6 +557,7 @@ export function installSkillBundle(
   }
 
   const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
+  assertAllowedHarnessSlug(slug, harnesses);
   const state = readSkillsState(opts);
   if (!opts?.overwrite && harnesses.length > 0) {
     assertNoUnmanagedHarnessConflicts(slug, harnesses, state, opts);
@@ -590,8 +635,7 @@ export function adoptSkill(slug: string, opts?: AdoptOptions): DiscoveredSkill {
     }
     const platform = opts?.platform ?? process.platform;
     if (symTarget) {
-      rmSync(canonPath, { recursive: true, force: true });
-      symlinkSync(symTarget, canonPath, platform === "win32" ? "junction" : "dir");
+      replacePathAtomic(canonPath, () => symlinkSync(symTarget, canonPath, platform === "win32" ? "junction" : "dir"));
       rmSync(foundPath, { recursive: true, force: true });
       recordSource = "symlink";
       recordTarget = symTarget;
@@ -630,17 +674,24 @@ export function removeSkill(
   opts?: SkillsEnv & { removeCanonical?: boolean; force?: boolean },
 ): { unlinked: SkillHarnessId[]; removedCanonical: boolean } {
   if (!isValidSlug(slug)) throw new Error(`invalid skill slug "${slug}"`);
-  const allHarnesses = harnessTargets(opts).map((t) => t.id);
-  const unlinked = unlinkSkill(slug, allHarnesses, opts);
-
-  let removedCanonical = false;
   const canonPath = path.join(canonicalSkillsDir(opts), slug);
-  if (opts?.removeCanonical && (existsSync(canonPath) || readSymlinkTarget(canonPath) !== null)) {
+  const canonExists = existsSync(canonPath) || readSymlinkTarget(canonPath) !== null;
+  if (opts?.removeCanonical && canonExists) {
     const state = readSkillsState(opts);
     const isManaged = !!state.skills[slug] || lstatSync(canonPath).isSymbolicLink();
     if (!isManaged && !opts.force) {
       throw new Error(`refusing to remove unmanaged canonical skill at ${canonPath} (pass force to remove)`);
     }
+  }
+
+  const allHarnesses = harnessTargets(opts)
+    .map((t) => t.id)
+    .filter((h) => !(slug === "synced" && h === "claude-code"));
+  const unlinked = unlinkSkill(slug, allHarnesses, opts);
+
+  let removedCanonical = false;
+  if (opts?.removeCanonical && canonExists) {
+    const state = readSkillsState(opts);
     rmSync(canonPath, { recursive: true, force: true });
     delete state.skills[slug];
     for (const col of state.collections) {

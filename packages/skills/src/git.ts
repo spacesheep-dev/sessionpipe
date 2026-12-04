@@ -6,9 +6,18 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isValidSlug, readSkillDir, SKILL_IGNORED_NAMES } from "./format.js";
-import { canonicalSkillsDir, type LinkDeps, readSymlinkTarget } from "./harnesses.js";
-import { discoverSkills, installSkillFromDir, listCollections, readSkillsState, upsertCollection } from "./store.js";
+import { isIgnoredSkillName, isValidSlug, readSkillDir } from "./format.js";
+import { canonicalSkillsDir, detectedHarnesses, type LinkDeps, readSymlinkTarget } from "./harnesses.js";
+import {
+  assertAllowedHarnessSlug,
+  assertNoUnmanagedHarnessConflicts,
+  discoverSkills,
+  hasUnsafeScanProblem,
+  installSkillFromDir,
+  listCollections,
+  readSkillsState,
+  upsertCollection,
+} from "./store.js";
 import type { DiscoveredSkill, SkillCollection, SkillHarnessId, SkillsEnv } from "./types.js";
 
 const GITHUB_SHORTHAND_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -47,11 +56,17 @@ function trimChar(s: string, ch: string): string {
   return s.slice(start, end);
 }
 
+function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && (s[end - 1] === "/" || s[end - 1] === "\\")) end--;
+  return s.slice(0, end);
+}
+
 export function deriveCollectionId(repo: string, subpath?: string): string {
-  let trimmed = repo.replace(/\.git$/i, "");
-  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
-  const base = trimmed.split(/[/:]/).pop()!;
-  const raw = subpath ? `${base}-${path.basename(subpath)}` : base;
+  const trimmed = trimTrailingSlashes(trimTrailingSlashes(repo).replace(/\.git$/i, ""));
+  const base = trimmed.split(/[/\\:]/).pop()!;
+  const subBase = subpath ? subpath.split(/[/\\]/).filter(Boolean).pop() : undefined;
+  const raw = subBase ? `${base}-${subBase}` : base;
   const slug = trimChar(raw.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), "-").slice(0, 64);
   return isValidSlug(slug) ? slug : "git-skills";
 }
@@ -70,7 +85,7 @@ function findSkillDirs(root: string, fallbackSlug: string): { slug: string; dir:
     if (depth > 3) return;
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"));
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith(".") || SKILL_IGNORED_NAMES.has(entry.name)) continue;
+      if (!entry.isDirectory() || entry.name.startsWith(".") || isIgnoredSkillName(entry.name)) continue;
       const abs = path.join(dir, entry.name);
       if (existsSync(path.join(abs, "SKILL.md")) || existsSync(path.join(abs, "skill.md"))) {
         const slug = entry.name.toLowerCase();
@@ -120,11 +135,11 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
     git.run(cloneArgs);
 
     const commit = git.run(["rev-parse", "HEAD"], tmp);
-    const tmpReal = realpathSync(tmp);
+    const tmpReal = realpathSync.native(tmp);
     const candidate = opts?.subpath ? path.resolve(tmpReal, opts.subpath) : tmpReal;
     let searchRoot: string;
     try {
-      searchRoot = realpathSync(candidate);
+      searchRoot = realpathSync.native(candidate);
       if (!statSync(searchRoot).isDirectory()) throw new Error("not a directory");
     } catch {
       throw new Error(`subpath "${opts?.subpath}" not found in repository`);
@@ -142,12 +157,26 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
     const prevState = readSkillsState(opts);
     const existing = listCollections(opts).find((c) => c.id === collectionId);
     const canonRoot = canonicalSkillsDir(opts);
+    const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
+    const seenSlugs = new Set<string>();
     for (const d of dirs) {
+      if (seenSlugs.has(d.slug)) {
+        throw new Error(`duplicate skill slug "${d.slug}" found in repository`);
+      }
+      seenSlugs.add(d.slug);
+      const scanned = readSkillDir(d.dir, d.slug);
+      if (hasUnsafeScanProblem(scanned.problems)) {
+        throw new Error(`invalid skill "${d.slug}" in repository: ${scanned.problems.join("; ")}`);
+      }
+      assertAllowedHarnessSlug(d.slug, harnesses);
       const sameCollection = prevState.skills[d.slug]?.collectionId === collectionId;
       const overwrite = opts?.overwrite ?? sameCollection;
       const dest = path.join(canonRoot, d.slug);
       if (!overwrite && (existsSync(dest) || readSymlinkTarget(dest) !== null)) {
         throw new Error(`skill "${d.slug}" already exists in ${canonRoot} (pass overwrite to replace)`);
+      }
+      if (!overwrite && harnesses.length > 0) {
+        assertNoUnmanagedHarnessConflicts(d.slug, harnesses, prevState, opts);
       }
     }
 

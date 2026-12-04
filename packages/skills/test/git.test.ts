@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -49,9 +49,11 @@ describe("git repo normalization and collection id derivation", () => {
 
   it("derives valid collection ids with fallback", () => {
     expect(deriveCollectionId("https://github.com/acme/my-skills.git")).toBe("my-skills");
+    expect(deriveCollectionId("https://github.com/acme/my-skills.git/")).toBe("my-skills");
     expect(deriveCollectionId("https://github.com/acme/my-skills///")).toBe("my-skills");
     expect(deriveCollectionId("https://github.com/acme/---my-skills---")).toBe("my-skills");
     expect(deriveCollectionId("git@github.com:acme/repo.git", "packs/design")).toBe("repo-design");
+    expect(deriveCollectionId("C:\\Users\\dev\\my-repo.git\\", "packs\\design\\")).toBe("my-repo-design");
     expect(deriveCollectionId("///")).toBe("git-skills");
   });
 });
@@ -238,5 +240,69 @@ describe("syncGitCollection", () => {
     } finally {
       if (siblingDir) rmSync(siblingDir, { recursive: true, force: true });
     }
+
+    // Full pre-flight validation: duplicate slugs, unsafe skill, and harness conflict fail BEFORE any skill is installed
+    const preflightHome = makeTmp("sp-skills-pf-");
+    mkdirSync(path.join(preflightHome, ".claude", "skills"), { recursive: true });
+    const fakeSync = (setup: (dest: string) => void, opts?: Parameters<typeof syncGitCollection>[1]) =>
+      syncGitCollection("https://example.com/multi.git", {
+        home: preflightHome,
+        env: {},
+        ...opts,
+        git: {
+          run: (args) => {
+            if (args[0] === "clone") {
+              setup(args[args.length - 1]!);
+              return "";
+            }
+            return "c".repeat(40);
+          },
+        },
+      });
+
+    // Duplicate slugs in one repo
+    expect(() =>
+      fakeSync((dest) => {
+        for (const sub of ["a", "b"]) {
+          mkdirSync(path.join(dest, sub, "dup"), { recursive: true });
+          writeFileSync(path.join(dest, sub, "dup", "SKILL.md"), "---\nname: dup\ndescription: Dup\n---\n");
+        }
+      }),
+    ).toThrow('duplicate skill slug "dup"');
+    expect(existsSync(path.join(preflightHome, ".agents", "skills", "dup"))).toBe(false);
+
+    // Unsafe scan problem (symlink cycle) on second skill aborts BEFORE first skill is installed
+    expect(() =>
+      fakeSync((dest) => {
+        mkdirSync(path.join(dest, "aaa-clean"), { recursive: true });
+        writeFileSync(path.join(dest, "aaa-clean", "SKILL.md"), "---\nname: aaa-clean\ndescription: Clean\n---\n");
+        mkdirSync(path.join(dest, "zzz-cycle"), { recursive: true });
+        writeFileSync(path.join(dest, "zzz-cycle", "SKILL.md"), "---\nname: zzz-cycle\ndescription: Bad\n---\n");
+        symlinkSync(path.join(dest, "zzz-cycle"), path.join(dest, "zzz-cycle", "loop"), linkType);
+      }),
+    ).toThrow("symlink cycle");
+    expect(existsSync(path.join(preflightHome, ".agents", "skills", "aaa-clean"))).toBe(false);
+
+    // Unmanaged harness conflict on second skill aborts BEFORE first skill is installed
+    mkdirSync(path.join(preflightHome, ".claude", "skills", "zzz-conflict"), { recursive: true });
+    writeFileSync(
+      path.join(preflightHome, ".claude", "skills", "zzz-conflict", "SKILL.md"),
+      "---\nname: zzz-conflict\ndescription: Local\n---\n",
+    );
+    expect(() =>
+      fakeSync(
+        (dest) => {
+          mkdirSync(path.join(dest, "aaa-clean"), { recursive: true });
+          writeFileSync(path.join(dest, "aaa-clean", "SKILL.md"), "---\nname: aaa-clean\ndescription: Clean\n---\n");
+          mkdirSync(path.join(dest, "zzz-conflict"), { recursive: true });
+          writeFileSync(
+            path.join(dest, "zzz-conflict", "SKILL.md"),
+            "---\nname: zzz-conflict\ndescription: Remote\n---\n",
+          );
+        },
+        { harnesses: ["claude-code"] },
+      ),
+    ).toThrow("refusing to overwrite unmanaged skill");
+    expect(existsSync(path.join(preflightHome, ".agents", "skills", "aaa-clean"))).toBe(false);
   });
 });
