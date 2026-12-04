@@ -3,7 +3,8 @@
 // hello allows, what waits for delivery, what a machine said it took, and what became of each.
 // Every function but the file pair is pure: it returns a new state and never changes the one
 // it was given. Everything a machine sends is untrusted JSON, read against a schema first.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import {
   type ControlHelloTriggers,
   type ControlNotice,
@@ -190,8 +191,10 @@ function ackOne(m: MachineNotices, a: NoticeAck): MachineNotices {
     return { ...m, held, taken, outcomes: [...others, record] };
   }
   // A duplicate never replaces an outcome. Without one, the machine saw the notice before, so
-  // like a final outcome it ends delivery.
+  // like a final outcome it ends delivery. And once it ran, the session it ran in stays: a
+  // machine gives one final ack, so another one after it is not believed.
   if (a.outcome === "duplicate" && was) return m;
+  if (was?.outcome === "ran" && a.outcome !== "ran") return m;
   return { ...m, held, taken: m.taken.filter((x) => x.notice.id !== a.id), outcomes: [...others, record] };
 }
 
@@ -243,7 +246,9 @@ export function readMachineNotices(file: string): MachineNotices {
   }
 }
 
-/** Write one machine's notices whole: a file beside it, then a rename, mode 0600. */
+/** Write one machine's notices whole: its folder made if need be (0700), a file beside it, then a
+ *  rename, mode 0600. */
 export function writeMachineNotices(file: string, m: MachineNotices): void {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   writeWhole(file, `${JSON.stringify(m)}\n`);
 }
