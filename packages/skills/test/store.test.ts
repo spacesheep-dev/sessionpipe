@@ -23,6 +23,7 @@ import {
   installSkillFromDir,
   linkSkill,
   listCollections,
+  pathTraversesTarget,
   readSkillsState,
   removeSkill,
   unlinkSkill,
@@ -459,11 +460,19 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     symlinkSync(path.join(home, "elsewhere"), path.join(home, ".claude", "skills", "other-link"), dirLinkType);
     expect(() => unlinkSkill("other-link", ["claude-code"], env)).toThrow("refusing to remove unmanaged skill");
 
-    // Symlink pointing directly to the same real target as a linkOnly canonical skill is recognized as managed
+    // Independent symlink to the same external target as a linkOnly canonical skill is unmanaged (refused without force)
     const devTarget = writeSkill(path.join(home, "dev", "shared-target"), "shared-target", "Shared");
     installSkillFromDir(devTarget, { ...env, linkOnly: true, harnesses: [] });
     symlinkSync(devTarget, path.join(home, ".claude", "skills", "shared-target"), dirLinkType);
-    expect(unlinkSkill("shared-target", ["claude-code"], env)).toEqual(["claude-code"]);
+    expect(() => unlinkSkill("shared-target", ["claude-code"], env)).toThrow("refusing to remove unmanaged skill");
+
+    // Indirect symlink resolving to a REAL canonical directory is recognized as managed
+    const realCanonSrc = writeSkill(path.join(home, "src", "indirect-real"), "indirect-real", "Indirect");
+    installSkillFromDir(realCanonSrc, { ...env, harnesses: [] });
+    const midLink = path.join(home, "mid-indirect");
+    symlinkSync(path.join(home, ".agents", "skills", "indirect-real"), midLink, dirLinkType);
+    symlinkSync(midLink, path.join(home, ".claude", "skills", "indirect-real"), dirLinkType);
+    expect(unlinkSkill("indirect-real", ["claude-code"], env)).toEqual(["claude-code"]);
 
     // 8. Nested subdir and case-variant self-symlink via linkOnly + overwrite refused without data loss
     const nestedSrc = writeSkill(path.join(home, ".agents", "skills", "nested-parent", "inner"), "nested-parent", "In");
@@ -490,7 +499,7 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
       expect(existsSync(path.join(canonSelf, "SKILL.md"))).toBe(true);
     }
 
-    // 9. Canonical skillsDir equal to a harness skillsDir never self-destructs on link/unlink
+    // 9. Canonical skillsDir equal to a harness skillsDir never self-destructs on link/unlink (real, linkOnly, or broken)
     const sharedHome = makeHome();
     const sharedDir = path.join(sharedHome.home, ".claude", "skills");
     const sharedEnv: SkillsEnv = { ...sharedHome.env, skillsDir: sharedDir };
@@ -501,6 +510,25 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     expect(linkSkill("same-dir", ["claude-code"], sharedEnv)[0]?.status).toBe("native");
     expect(unlinkSkill("same-dir", ["claude-code"], { ...sharedEnv, force: true })).toEqual([]);
     expect(existsSync(path.join(sharedDir, "same-dir", "SKILL.md"))).toBe(true);
+
+    // Same with linkOnly canonical symlink and symlinked parent alias (plus broken canonical symlink)
+    const linkSharedSrc = writeSkill(path.join(sharedHome.home, "src", "same-link"), "same-link", "Same link");
+    const aliasSkills = path.join(sharedHome.home, "skills-alias");
+    symlinkSync(sharedDir, aliasSkills, dirLinkType);
+    const aliasEnv: SkillsEnv = { ...sharedHome.env, skillsDir: aliasSkills };
+    installSkillFromDir(linkSharedSrc, { ...aliasEnv, linkOnly: true, harnesses: ["claude-code"] });
+    expect(
+      discoverSkills(aliasEnv)
+        .find((s) => s.slug === "same-link")
+        ?.links.find((l) => l.harness === "claude-code")?.status,
+    ).toBe("native");
+    expect(removeSkill("same-link", { ...aliasEnv, removeCanonical: false, force: true }).unlinked).toEqual([]);
+    expect(readSymlinkTarget(path.join(sharedDir, "same-link"))).toBe(linkSharedSrc);
+
+    symlinkSync(path.join(sharedHome.home, "gone-target"), path.join(sharedDir, "broken-native"), dirLinkType);
+    expect(unlinkSkill("broken-native", ["claude-code"], { ...aliasEnv, force: true })).toEqual([]);
+    expect(removeSkill("broken-native", { ...aliasEnv, removeCanonical: false, force: true }).unlinked).toEqual([]);
+    expect(readSymlinkTarget(path.join(sharedDir, "broken-native"))).toBe(path.join(sharedHome.home, "gone-target"));
 
     // 10. Stale managedCopies record after user edits harness copy refuses link/unlink without force;
     //     dangling canonical symlink passes pre-flight conflict check on reinstall
@@ -637,8 +665,72 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
       }),
     ).toThrow("cannot symlink skill");
 
-    // 16. adoptSkill refuses reserved slug "synced" in claude-code BEFORE moving or deleting source files
+    // External symlink traversing dest/alias -> external, symlinked parent + real dest/alias, and symlinked parent + symlink dest
+    const extChain = path.join(travHome.home, "ext-chain");
+    symlinkSync(path.join(destY, "alias"), extChain, dirLinkType);
+    expect(() =>
+      installSkillFromDir(extChain, {
+        ...travHome.env,
+        slug: "y",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+      }),
+    ).toThrow("cannot symlink skill");
+
+    const skillsParentAlias = path.join(travHome.home, "parent-alias");
+    symlinkSync(path.join(travHome.home, ".agents", "skills"), skillsParentAlias, dirLinkType);
+    expect(() =>
+      installSkillFromDir(path.join(skillsParentAlias, "y", "alias"), {
+        ...travHome.env,
+        slug: "y",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+      }),
+    ).toThrow("cannot symlink skill");
+    expect(() =>
+      installSkillFromDir(path.join(skillsParentAlias, "z", "inner"), {
+        ...travHome.env,
+        slug: "z",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+      }),
+    ).toThrow("cannot symlink skill");
+
+    // pathTraversesTarget fails closed on symlink hop limit
+    const loopA = path.join(travHome.home, "loop-a");
+    const loopB = path.join(travHome.home, "loop-b");
+    symlinkSync(loopB, loopA, dirLinkType);
+    symlinkSync(loopA, loopB, dirLinkType);
+    expect(pathTraversesTarget(loopA, destY, false, 4)).toBe(true);
+
+    // Byte-identical managed copy with benign frontmatter warning (missing description) unlinks cleanly without force
+    const warnHome = makeHome();
+    const warnSrc = path.join(warnHome.home, "src", "warn-copy");
+    mkdirSync(warnSrc, { recursive: true });
+    writeFileSync(path.join(warnSrc, "SKILL.md"), "---\nname: warn-copy\n---\nNo description.\n");
+    installSkillFromDir(warnSrc, {
+      ...warnHome.env,
+      harnesses: ["claude-code"],
+      linkDeps: {
+        symlink: () => {
+          throw new Error("EPERM");
+        },
+      },
+    });
+    expect(unlinkSkill("warn-copy", ["claude-code"], warnHome.env)).toEqual(["claude-code"]);
+
+    // 16. adoptSkill refuses reserved slug "synced" in claude-code BEFORE moving or deleting source files,
+    //     and never matches ~/.claude/skills/synced as a candidate when adopting to another harness
     const adoptSyncHome = makeHome();
+    const claudeSyncedDir = writeSkill(path.join(adoptSyncHome.home, ".claude", "skills", "synced"), "synced", "C");
+    expect(() => adoptSkill("synced", { ...adoptSyncHome.env, harnesses: ["codex"] })).toThrow(
+      'skill "synced" not found in any searched harness directory',
+    );
+    expect(existsSync(path.join(claudeSyncedDir, "SKILL.md"))).toBe(true);
+
     const cursorSynced = writeSkill(path.join(adoptSyncHome.home, ".cursor", "skills", "synced"), "synced", "Local");
     expect(() =>
       adoptSkill("synced", {

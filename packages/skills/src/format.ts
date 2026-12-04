@@ -37,7 +37,7 @@ export function isSafeRelPath(relPath: string): boolean {
 }
 
 const UNSAFE_PROBLEM_RE =
-  /^(?:symlink |broken symlink|unsafe file path|unsupported file type|exceeds |file |skill exceeds |unreadable )/;
+  /^(?:symlink |broken symlink|unsafe file path|unsupported file type|exceeds |file |skill exceeds |skill path |skill directory |unreadable |missing SKILL\.md)/;
 
 /** True when `readSkillDir` problems indicate a security, limit, or readability violation. */
 export function hasUnsafeScanProblem(problems: readonly string[]): boolean {
