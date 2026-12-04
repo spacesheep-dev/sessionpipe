@@ -45,6 +45,7 @@ import {
   readConfig,
   realFolderProblem,
   realPath,
+  receiverName,
   ruleFolder,
   type StartPermission,
   sampleNotice,
@@ -708,28 +709,28 @@ function buildRule(p: Parsed, d: TriggerDeps, h: Here, f: TriggersFile) {
   const notes: string[] = [];
 
   // Where it comes from: a receiver's notices on a topic, or a clock.
-  const receiverName = one(p, "--on");
+  const onName = one(p, "--on");
   const every = one(p, "--every");
-  if (!!receiverName === !!every)
+  if (!!onName === !!every)
     throw new Refusal(
       'a rule runs on a receiver\'s notices (--on <receiver> --topic <t>) or on a clock (--every "mon 09:00"): one of the two',
       "sessionpipe trigger add --help",
     );
   let source: TriggerRule["source"];
   let pairedUrl: string | null = null;
-  if (receiverName) {
+  if (onName) {
     const topic = one(p, "--topic");
     if (!topic)
       throw new Refusal(
         "a rule on a receiver's notices names their topic: --topic <topic>",
         "sessionpipe trigger add --help",
       );
-    const host = hostOf(receiverName);
-    const paired = (control?.receivers ?? []).filter((r) => hostOf(r.url) === host);
+    const host = receiverName(onName);
+    const paired = (control?.receivers ?? []).filter((r) => receiverName(r.url) === host);
     if (!paired.length)
       throw new Refusal(
-        `this computer isn't paired with ${visible(host ?? receiverName)}: a rule takes notices only from a receiver it is paired with`,
-        `sessionpipe control pair ${host ?? receiverName}`,
+        `this computer isn't paired with ${visible(host ?? onName)}: a rule takes notices only from a receiver it is paired with`,
+        `sessionpipe control pair ${host ?? onName}`,
       );
     if (paired.length > 1)
       throw new Refusal(
@@ -869,12 +870,12 @@ async function add(p: Parsed, o: TriggerOut, d: TriggerDeps): Promise<void> {
       const wk = await d.wellKnown(pairedUrl);
       if (wk.control?.notices !== true)
         warn.push(
-          `${hostOf(pairedUrl)} doesn't say it sends notices (control.notices in its well-known file), so this rule will never run until it does.`,
+          `${receiverName(pairedUrl)} doesn't say it sends notices (control.notices in its well-known file), so this rule will never run until it does.`,
         );
     } catch (e) {
       warn.push(
         // Never the other side's own text (an error's words carry bytes of the body): ours.
-        `${hostOf(pairedUrl)}'s well-known file couldn't be read now, so whether it sends notices isn't known.`,
+        `${receiverName(pairedUrl)}'s well-known file couldn't be read now, so whether it sends notices isn't known.`,
       );
     }
   }
@@ -950,18 +951,6 @@ async function lineOf(p: Parsed, o: TriggerOut, d: TriggerDeps): Promise<void> {
 function checkWhole(f: TriggersFile, env: NodeJS.ProcessEnv): string | null {
   const v = checkTriggers(f, triggerPlaces(env));
   return v.ok ? null : said(v.problems[0] as string).replace(/^\$\.rules\[\d+\](?: \([^)]*\))?: /, "");
-}
-
-/** The receiver's name as a rule says it: the host (and port, when not the default) of its
- *  address, lowercase. A bracketed IPv6 address is no name a rule takes. */
-export function hostOf(s: string): string | null {
-  try {
-    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`);
-    const host = u.host.toLowerCase();
-    return host.startsWith("[") ? null : host;
-  } catch {
-    return null;
-  }
 }
 
 async function list(p: Parsed, o: TriggerOut, d: TriggerDeps): Promise<void> {
