@@ -310,6 +310,7 @@ function play(c: Case): void {
           seen,
           receiver: s.poll.receiver,
           match: (n) => e.firstMatch((s.poll as NonNullable<Step["poll"]>).receiver, n),
+          inHand: (id) => e.inHand((s.poll as NonNullable<Step["poll"]>).receiver, id),
         });
         expect(step.do, `${where}: nothing is held`).not.toBe("hold");
         if (step.do === "ack") acks.push({ id: step.id, ...step.result });

@@ -2,12 +2,23 @@
 // The notices step's own corners (control/notices.ts): the 25-hour dedup store, the acks that
 // wait for their receiver, and §14.7 steps 1 to 6 in order. The scenario files drive the same
 // function through the engine (trigger-engine-fixtures.test.ts); the daemon's poll, live.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { type ControlNotice, NOTICE_SEEN_MS, type TriggerRule } from "@sessionpipe/core";
 import { afterAll, describe, expect, it } from "vitest";
 import {
+  NOTICE_ACK_MAX,
   NOTICE_SEEN_MAX,
   NoticeAckOutbox,
   NoticeSeen,
@@ -86,6 +97,26 @@ describe("NoticeSeen", () => {
     ]);
   });
 
+  it("compaction is synced and leaves no file beside it; one that fails leaves the old file whole", () => {
+    let now = T0;
+    const file = fresh("notices-seen.jsonl");
+    const s = new NoticeSeen(file, () => now);
+    s.record(R, ID);
+    s.compact();
+    expect(readdirSync(path.dirname(file))).toEqual(["notices-seen.jsonl"]);
+    expect(readFileSync(file, "utf8")).toBe(`${JSON.stringify({ r: R, i: ID, t: T0 })}\n`);
+    if (process.platform === "win32") return;
+    chmodSync(path.dirname(file), 0o500);
+    try {
+      now += NOTICE_SEEN_MS;
+      s.compact();
+    } finally {
+      chmodSync(path.dirname(file), 0o700);
+    }
+    expect(readdirSync(path.dirname(file))).toEqual(["notices-seen.jsonl"]);
+    expect(readFileSync(file, "utf8")).toBe(`${JSON.stringify({ r: R, i: ID, t: T0 })}\n`);
+  });
+
   it("throws when the disk won't take it", () => {
     const file = fresh("notices-seen.jsonl");
     mkdirSync(file, { recursive: true });
@@ -157,6 +188,77 @@ describe("NoticeAckOutbox", () => {
     expect(readFileSync(file, "utf8")).toBe("");
   });
 
+  it(`a hostile receiver's flood: at most ${NOTICE_ACK_MAX} wait for it, ran and taken kept, another receiver untouched`, () => {
+    const file = fresh("notice-acks.jsonl");
+    const o = new NoticeAckOutbox(file, () => T0);
+    const id = (i: number) => `01KB4M2Q8V3T6Y9C0D${String(i).padStart(8, "0")}`;
+    o.add(ack("ran", { id: id(0), session: "codex:1" }));
+    o.add(ack("taken", { id: id(1) }));
+    o.add(ack("no_match", { receiver: "other", id: id(2) }));
+    for (let i = 10; i < 10 + NOTICE_ACK_MAX * 2; i++) o.add(ack("refused", { id: id(i), code: "bad_notice" }));
+    const mine = o.all().filter((a) => a.receiver === R);
+    expect(mine).toHaveLength(NOTICE_ACK_MAX);
+    expect(mine.slice(0, 2).map((a) => a.outcome)).toEqual(["ran", "taken"]);
+    // The newest of the flood are the ones kept.
+    expect(mine.at(-1)?.id).toBe(id(9 + NOTICE_ACK_MAX * 2));
+    expect(o.all().filter((a) => a.receiver === "other")).toHaveLength(1);
+    expect(readFileSync(file, "utf8").trim().split("\n")).toHaveLength(NOTICE_ACK_MAX + 1);
+    // Read again, the same.
+    expect(new NoticeAckOutbox(file, () => T0).all()).toEqual(o.all());
+  });
+
+  it("at the cap with only ran and taken waiting, a taken gives way first, then the oldest", () => {
+    const o = new NoticeAckOutbox(fresh("notice-acks.jsonl"), () => T0);
+    const id = (i: number) => `01KB4M2Q8V3T6Y9C0D${String(i).padStart(8, "0")}`;
+    o.add(ack("ran", { id: id(0), session: "codex:1" }));
+    for (let i = 1; i < NOTICE_ACK_MAX; i++) o.add(ack("taken", { id: id(i) }));
+    o.add(ack("taken", { id: id(NOTICE_ACK_MAX) }));
+    expect(o.all()[0]?.outcome).toBe("ran");
+    expect(o.all().some((a) => a.id === id(1))).toBe(false);
+    const ran = new NoticeAckOutbox(fresh("notice-acks.jsonl"), () => T0);
+    for (let i = 0; i <= NOTICE_ACK_MAX; i++) ran.add(ack("ran", { id: id(i), session: "codex:1" }));
+    expect(ran.all()).toHaveLength(NOTICE_ACK_MAX);
+    expect(ran.all()[0]?.id).toBe(id(1));
+  });
+
+  it("read back, one ack per notice whatever the file says; written again only when reading changed it", () => {
+    const file = fresh("notice-acks.jsonl");
+    mkdirSync(path.dirname(file), { recursive: true });
+    const lines = [ack("taken"), ack("ran", { session: "codex:1" }), ack("duplicate"), ack("taken")];
+    writeFileSync(file, `${lines.map((a) => JSON.stringify(a)).join("\n")}\n`);
+    expect(new NoticeAckOutbox(file, () => T0).all()).toEqual([ack("ran", { session: "codex:1" })]);
+    expect(readFileSync(file, "utf8")).toBe(`${JSON.stringify(ack("ran", { session: "codex:1" }))}\n`);
+  });
+
+  it.skipIf(process.platform === "win32")("a write the disk refuses throws and changes nothing", () => {
+    const file = fresh("notice-acks.jsonl");
+    const o = new NoticeAckOutbox(file, () => T0);
+    o.add(ack("taken"));
+    // Neither beside it nor in place: the folder and the file both refuse.
+    chmodSync(path.dirname(file), 0o500);
+    chmodSync(file, 0o400);
+    try {
+      expect(() => o.add(ack("ran", { session: "codex:1" }))).toThrow();
+      expect(o.all()).toEqual([ack("taken")]);
+      expect(() => o.sent(o.all())).toThrow();
+      expect(() => o.only(new Set())).toThrow();
+      expect(o.all()).toEqual([ack("taken")]);
+    } finally {
+      chmodSync(path.dirname(file), 0o700);
+      chmodSync(file, 0o600);
+    }
+    // A file it can't rewrite on reading is still read.
+    writeFileSync(file, `${JSON.stringify(ack("taken"))}\n{"torn\n`);
+    chmodSync(path.dirname(file), 0o500);
+    chmodSync(file, 0o400);
+    try {
+      expect(new NoticeAckOutbox(file, () => T0).all()).toEqual([ack("taken")]);
+    } finally {
+      chmodSync(path.dirname(file), 0o700);
+      chmodSync(file, 0o600);
+    }
+  });
+
   it("past 25 hours an ack is dropped, and a line a crash cut short is skipped", () => {
     let now = T0;
     const file = fresh("notice-acks.jsonl");
@@ -184,6 +286,7 @@ describe("takeNotice: §14.7 steps 1 to 6, in order", () => {
     seen: new NoticeSeen(fresh("notices-seen.jsonl"), () => T0),
     receiver: R,
     match: () => rule,
+    inHand: () => false,
     ...o,
   });
 
@@ -225,6 +328,12 @@ describe("takeNotice: §14.7 steps 1 to 6, in order", () => {
     });
     expect(c.seen.has(R, other)).toBe(true);
   });
+  it("sent again while the engine still has it in hand with nothing said: held, never duplicate ahead of its outcome", () => {
+    const c = ctx();
+    expect(takeNotice(notice(), c).do).toBe("fire");
+    expect(takeNotice(notice(), { ...c, inHand: (id) => id === ID })).toEqual({ do: "hold", id: ID, why: "in_hand" });
+    expect(takeNotice(notice(), c)).toEqual({ do: "ack", id: ID, result: { outcome: "duplicate" } });
+  });
   it("an id that can't be recorded is held: no ack, and nothing runs", () => {
     const file = fresh("notices-seen.jsonl");
     mkdirSync(file, { recursive: true });
@@ -239,7 +348,7 @@ describe("takeNotice: §14.7 steps 1 to 6, in order", () => {
         },
       }),
     );
-    expect(step).toEqual({ do: "hold", id: ID });
+    expect(step).toEqual({ do: "hold", id: ID, why: "unrecorded" });
     expect(matched).toBe(false);
   });
 });

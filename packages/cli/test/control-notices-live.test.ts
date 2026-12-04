@@ -336,6 +336,18 @@ describe.skipIf(!unix)("notices on the wire", () => {
     const tried = rx.noticeAcks.length;
     await until(() => rx.noticeAcks.length > tried, 10_000);
     expect(jsonLines<{ id: string; outcome: string }>(box)).toMatchObject([{ id: nid(6), outcome: "ran" }]);
+    if (unix) {
+      // The receiver takes them now, but the outbox can't be rewritten: said in the log, kept.
+      chmodSync(state, 0o500);
+      chmodSync(box, 0o400);
+      rx.noticeAckStatus = 202;
+      try {
+        await until(() => logs.some((l) => l.startsWith("notice acks: ") && l.endsWith("tried again in 5 s")));
+      } finally {
+        chmodSync(state, 0o700);
+        chmodSync(box, 0o600);
+      }
+    }
     rx.noticeAckStatus = 202;
     await until(() => rx.notices.outcomes.some((o) => o.id === nid(6) && o.outcome === "ran"), 10_000);
     await until(() => readFileSync(box, "utf8") === "");
@@ -373,12 +385,17 @@ describe.skipIf(!unix)("notices on the wire", () => {
     expect(runs()).toEqual([]);
   });
 
-  it("two pairings on one host: neither triggers a rule; one added says off at once, and a waiting run's ack has nobody to tell", async () => {
+  it("two pairings on one host: neither triggers a rule; one added says off at once, and a waiting run's ack still goes to the pairing it came from", async () => {
     transcript(SID);
     holds(SID);
     file = on(card({ target: { continue: `claude-code:${SID}` } }));
     const d = await startDaemon();
     await until(heard(rx, { on: true, topics: ["acme/tasks"] }));
+    // The daemon keeps the pairing of 10 000 notices at most; here of one, so the first notice's is
+    // let go of when the second comes, and its outcome is routed by name alone.
+    (d as unknown as { noticeFromMax: number }).noticeFromMax = 1;
+    rx.notify({ id: nid(15), subject: "X-002" });
+    await until(() => rx.noticeAcks.some((a) => a.id === nid(15) && a.outcome === "taken"));
     rx.notify({ id: nid(11) });
     await until(() => rx.noticeAcks.some((a) => a.id === nid(11) && a.outcome === "taken"));
     // A second pairing with the same host: whose name it is can't be told any more.
@@ -388,11 +405,34 @@ describe.skipIf(!unix)("notices on the wire", () => {
     await until(() => finals(rx, nid(12)).length > 0);
     rx.rawNotices = null;
     expect(finals(rx, nid(12))[0]).toMatchObject({ outcome: "refused", code: "triggers_off" });
-    // The run taken before goes on, its rule unchanged; its outcome has no one pairing to go to.
+    // The runs taken before go on, their rule unchanged. The one whose pairing is kept is told on
+    // it; the other has nobody to tell, its name no longer one pairing's alone.
     rmSync(holdRow());
-    await until(() => runs().length === 1);
+    expect(await rx.waitNotice(nid(11))).toMatchObject({ outcome: "ran", session: `claude-code:${SID}` });
+    await until(() => runs().length === 2);
     await pause(300);
-    expect(finals(rx, nid(11))).toEqual([]);
+    expect(finals(rx, nid(15))).toEqual([]);
+  });
+
+  it("a notice sent again while its run is still looking (a slow sign-in check) is held: never duplicate before its outcome", async () => {
+    file = on(card());
+    await startDaemon({
+      extra: {
+        login: async () => {
+          await pause(1500);
+          return { loggedIn: true };
+        },
+      },
+    });
+    await until(heard(rx, { on: true, topics: ["acme/tasks"] }));
+    const polled = rx.polls.length;
+    rx.notify({ id: nid(16) });
+    expect(await rx.waitNotice(nid(16))).toMatchObject({ outcome: "ran" });
+    // The receiver sent it again while the run looked: the poll gap is shorter than the look.
+    expect(rx.polls.length).toBeGreaterThanOrEqual(polled + 1);
+    // `taken` once the look is done, then `ran`: nothing before them, and no `duplicate` at all.
+    expect(rx.noticeAcks.filter((a) => a.id === nid(16)).map((a) => a.outcome)).toEqual(["taken", "ran"]);
+    await until(() => runs().length === 1);
   });
 
   it("hello on, off, on in quick succession ends on", async () => {
