@@ -235,6 +235,9 @@ describe("acks", () => {
     m = ack(m, [{ id: id(1), outcome: "ran", at: iso(NOW + 1), session: "codex:s1" }]).m;
     expect(outcome(m, 1)).toMatchObject({ outcome: "ran", session: "codex:s1", until: NOW - 60_000 + 25 * HOUR });
     expect(ack(m, [{ id: id(1), outcome: "duplicate", at: iso(NOW + 2) }]).m).toEqual(m);
+    // A second, different final after `ran` is not believed: the session stays.
+    expect(ack(m, [{ id: id(1), outcome: "failed", at: iso(NOW + 3) }]).m).toEqual(m);
+    expect(ack(m, [{ id: id(1), outcome: "refused", code: "cap", at: iso(NOW + 3) }]).m).toEqual(m);
     const taken = ack(base(), [{ id: id(2), outcome: "taken", at: iso(NOW) }]).m;
     expect(ack(taken, [{ id: id(2), outcome: "duplicate", at: iso(NOW) }]).m).toEqual(taken);
   });
@@ -305,6 +308,13 @@ describe("the file", () => {
     expect(readMachineNotices(file)).toEqual(m);
     if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(readdirSync(dir)).toEqual(["machine.json"]);
+  });
+
+  it("makes the machine's folder when it is not there", () => {
+    const file = path.join(dir, "machines", "m_1", "notices.json");
+    writeMachineNotices(file, on());
+    expect(readMachineNotices(file)).toEqual(on());
+    if (process.platform !== "win32") expect(statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
   });
 
   it("reads a missing, torn or foreign file as empty", () => {
