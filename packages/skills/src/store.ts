@@ -9,7 +9,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -149,6 +148,7 @@ export function discoverSkills(opts?: SkillsEnv): DiscoveredSkill[] {
   }
 
   // 2. Scan each harness directory for links, copies, conflicts, or unmanaged discovered skills.
+  const caseInsensitive = isCaseInsensitivePlatform(opts);
   const isDefaultCanon = !opts?.skillsDir && !(opts?.env ?? process.env).SESSIONPIPE_SKILLS_DIR;
   for (const target of targets) {
     const harnessInstalled = existsSync(target.homeDir) || existsSync(target.skillsDir);
@@ -159,18 +159,16 @@ export function discoverSkills(opts?: SkillsEnv): DiscoveredSkill[] {
       if (!scanned.meta) continue;
 
       const symTarget = readSymlinkTarget(entryPath);
-      const entryReal = safeRealpath(entryPath);
       const existing = bySlug.get(slug);
 
       if (existing?.canonicalPath) {
         const canonReal = safeRealpath(existing.canonicalPath);
         const rec = state.skills[slug];
-        const isLinkedToCanon = !!symTarget && !!canonReal && entryReal === canonReal;
         let status: SkillLinkStatus["status"];
-        if (isLinkedToCanon) {
-          status = "linked";
-        } else if (!symTarget && !!canonReal && entryReal === canonReal) {
+        if (isSameDirEntry(entryPath, existing.canonicalPath, caseInsensitive)) {
           status = "native";
+        } else if (isManagedCanonicalLink(entryPath, symTarget, existing.canonicalPath, canonReal, caseInsensitive)) {
+          status = "linked";
         } else if (rec?.managedCopies?.[target.id] === scanned.meta.hash) {
           status = "copied";
         } else if (scanned.meta.hash === existing.hash) {
@@ -318,6 +316,70 @@ function attachToCollection(state: SkillsState, collectionId: string, slug: stri
   if (col && !col.skills.includes(slug)) col.skills.push(slug);
 }
 
+function isCaseInsensitivePlatform(opts?: SkillsEnv): boolean {
+  const platform = opts?.platform ?? process.platform;
+  return platform === "win32" || platform === "darwin";
+}
+
+function canonicalSlotPath(p: string): string {
+  const abs = path.resolve(p);
+  const dir = path.dirname(abs);
+  const base = path.basename(abs);
+  return path.join(safeRealpath(dir) ?? dir, base);
+}
+
+function isSameDirEntry(a: string, b: string, caseInsensitive: boolean): boolean {
+  const sa = canonicalSlotPath(a);
+  const sb = canonicalSlotPath(b);
+  return caseInsensitive ? sa.toLowerCase() === sb.toLowerCase() : sa === sb;
+}
+
+function splitPathComponents(absPath: string): string[] {
+  const { root } = path.parse(absPath);
+  const rest = absPath.slice(root.length).split(path.sep).filter(Boolean);
+  return [root, ...rest];
+}
+
+/** Walk `sourcePath` component by component following symlinks step by step (up to `maxHops`),
+ *  returning true if any visited entry matches `targetPath` (or symlink hops exceed `maxHops`). */
+export function pathTraversesTarget(
+  sourcePath: string,
+  targetPath: string,
+  caseInsensitive: boolean,
+  maxHops = 40,
+): boolean {
+  let queue = splitPathComponents(path.resolve(sourcePath));
+  let cur = queue.shift()!;
+  let hops = 0;
+
+  while (true) {
+    if (isSameDirEntry(cur, targetPath, caseInsensitive)) return true;
+    const sym = readSymlinkTarget(cur);
+    if (sym !== null) {
+      hops++;
+      if (hops > maxHops) return true;
+      const resolved = splitPathComponents(sym);
+      cur = resolved.shift()!;
+      queue = [...resolved, ...queue];
+      continue;
+    }
+    if (queue.length === 0) return false;
+    cur = path.join(cur, queue.shift()!);
+  }
+}
+
+function isManagedCanonicalLink(
+  dest: string,
+  symTarget: string | null,
+  canonPath: string,
+  canonReal: string | null,
+  caseInsensitive: boolean,
+): boolean {
+  if (!symTarget) return false;
+  if (isSameDirEntry(symTarget, canonPath, caseInsensitive)) return true;
+  return readSymlinkTarget(canonPath) === null && canonReal !== null && safeRealpath(dest) === canonReal;
+}
+
 export function assertAllowedHarnessSlug(slug: string, harnesses: readonly SkillHarnessId[]): void {
   if (slug === "synced" && harnesses.includes("claude-code")) {
     throw new Error('skill slug "synced" is reserved in claude-code (~/.claude/skills/synced)');
@@ -332,7 +394,7 @@ function isUnmodifiedManagedCopy(
 ): boolean {
   if (!expectedHash || existingSym !== null) return false;
   const scanned = readSkillDir(dest, slug);
-  return scanned.problems.length === 0 && scanned.meta!.hash === expectedHash;
+  return !hasUnsafeScanProblem(scanned.problems) && scanned.meta!.hash === expectedHash;
 }
 
 export function assertNoUnmanagedHarnessConflicts(
@@ -343,6 +405,7 @@ export function assertNoUnmanagedHarnessConflicts(
 ): void {
   const canonPath = path.join(canonicalSkillsDir(opts), slug);
   const canonReal = safeRealpath(canonPath);
+  const caseInsensitive = isCaseInsensitivePlatform(opts);
   const targetMap = new Map(harnessTargets(opts).map((t) => [t.id, t]));
   const rec = state.skills[slug];
 
@@ -351,7 +414,8 @@ export function assertNoUnmanagedHarnessConflicts(
     const dest = path.join(target.skillsDir, slug);
     const existingSym = readSymlinkTarget(dest);
     if (!existsSync(dest) && !existingSym) continue;
-    if (existingSym === canonPath || (canonReal !== null && safeRealpath(dest) === canonReal)) continue;
+    if (isSameDirEntry(dest, canonPath, caseInsensitive)) continue;
+    if (isManagedCanonicalLink(dest, existingSym, canonPath, canonReal, caseInsensitive)) continue;
     if (isUnmodifiedManagedCopy(dest, slug, rec?.managedCopies?.[h], existingSym)) continue;
     throw new Error(`refusing to overwrite unmanaged skill at ${dest} (pass force to replace)`);
   }
@@ -380,20 +444,20 @@ export function linkSkill(
   const targetMap = new Map(harnessTargets(opts).map((t) => [t.id, t]));
   const canonReal = safeRealpath(canonPath);
   const platform = opts?.platform ?? process.platform;
+  const caseInsensitive = isCaseInsensitivePlatform(opts);
   const results: SkillLinkStatus[] = [];
 
   for (const h of harnesses) {
     const target = targetMap.get(h)!;
     const dest = path.join(target.skillsDir, slug);
     const existingSym = readSymlinkTarget(dest);
-    const existingReal = safeRealpath(dest);
 
-    if (existingSym === null && canonReal && existingReal === canonReal) {
+    if (isSameDirEntry(dest, canonPath, caseInsensitive)) {
       results.push({ harness: h, status: "native", path: dest, hash: scanned.meta.hash });
       continue;
     }
-    if (existingSym && canonReal && existingReal === canonReal) {
-      results.push({ harness: h, status: "linked", path: dest, target: existingSym, hash: scanned.meta.hash });
+    if (isManagedCanonicalLink(dest, existingSym, canonPath, canonReal, caseInsensitive)) {
+      results.push({ harness: h, status: "linked", path: dest, target: existingSym!, hash: scanned.meta.hash });
       continue;
     }
 
@@ -431,6 +495,7 @@ export function unlinkSkill(
   const state = readSkillsState(opts);
   const canonPath = path.join(canonicalSkillsDir(opts), slug);
   const canonReal = safeRealpath(canonPath);
+  const caseInsensitive = isCaseInsensitivePlatform(opts);
   const targetMap = new Map(harnessTargets(opts).map((t) => [t.id, t]));
   const rec = state.skills[slug];
   const toRemove: { harness: SkillHarnessId; dest: string }[] = [];
@@ -440,9 +505,9 @@ export function unlinkSkill(
     const dest = path.join(target.skillsDir, slug);
     const sym = readSymlinkTarget(dest);
     if (!existsSync(dest) && !sym) continue;
-    if (!sym && canonReal && safeRealpath(dest) === canonReal) continue;
+    if (isSameDirEntry(dest, canonPath, caseInsensitive)) continue;
 
-    const isManagedLink = !!sym && (sym === canonPath || (!!canonReal && safeRealpath(dest) === canonReal));
+    const isManagedLink = isManagedCanonicalLink(dest, sym, canonPath, canonReal, caseInsensitive);
     const isManagedCopy = isUnmodifiedManagedCopy(dest, slug, rec?.managedCopies?.[h], sym);
     if (!isManagedLink && !isManagedCopy && !opts?.force) {
       throw new Error(`refusing to remove unmanaged skill at ${dest} (pass force to remove)`);
@@ -471,12 +536,6 @@ export interface InstallOptions extends SkillsEnv {
   linkDeps?: LinkDeps;
 }
 
-function isPathSelfOrInside(candidate: string, base: string, caseInsensitive: boolean): boolean {
-  const c = caseInsensitive ? candidate.toLowerCase() : candidate;
-  const b = caseInsensitive ? base.toLowerCase() : base;
-  return c === b || c.startsWith(b + path.sep);
-}
-
 /** Install a skill from a local folder into ~/.agents/skills/<slug> and link to harnesses. */
 export function installSkillFromDir(sourceDir: string, opts?: InstallOptions): DiscoveredSkill {
   const absSource = path.resolve(sourceDir);
@@ -496,16 +555,8 @@ export function installSkillFromDir(sourceDir: string, opts?: InstallOptions): D
     throw new Error(`skill "${slug}" already exists in ${canonRoot} (pass overwrite to replace)`);
   }
   const platform = opts?.platform ?? process.platform;
-  const caseInsensitive = platform === "win32" || platform === "darwin";
-  const canonRootReal = safeRealpath(canonRoot);
-  const destCanonLex = canonRootReal ? path.join(canonRootReal, slug) : dest;
-  const destReal = safeRealpath(dest);
-  const absSourceReal = realpathSync.native(absSource);
-  const traversesDest =
-    isPathSelfOrInside(absSource, dest, caseInsensitive) ||
-    isPathSelfOrInside(absSource, destCanonLex, caseInsensitive) ||
-    (destSym === null && destReal !== null && isPathSelfOrInside(absSourceReal, destReal, caseInsensitive));
-  if (opts?.linkOnly && traversesDest) {
+  const caseInsensitive = isCaseInsensitivePlatform(opts);
+  if (opts?.linkOnly && pathTraversesTarget(absSource, dest, caseInsensitive)) {
     throw new Error(`cannot symlink skill "${slug}" to itself (${dest})`);
   }
 
@@ -600,6 +651,7 @@ export function adoptSkill(slug: string, opts?: AdoptOptions): DiscoveredSkill {
   let foundPath: string | null = null;
   let foundHarness: SkillHarnessId | null = null;
   for (const t of candidates) {
+    if (t.id === "claude-code" && slug === "synced") continue;
     const p = path.join(t.skillsDir, slug);
     if (existsSync(p) && readSkillDir(p, slug).meta) {
       foundPath = p;

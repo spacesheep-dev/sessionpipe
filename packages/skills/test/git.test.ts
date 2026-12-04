@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { deriveCollectionId, normalizeGitRepo, syncGitCollection } from "../src/git.js";
-import { listCollections, upsertCollection } from "../src/store.js";
+import { readSymlinkTarget } from "../src/harnesses.js";
+import { installSkillFromDir, listCollections, upsertCollection } from "../src/store.js";
 
 const tmps: string[] = [];
 function makeTmp(prefix = "sp-skills-git-"): string {
@@ -361,5 +362,42 @@ describe("syncGitCollection", () => {
       "---\nname: synced-one\ndescription: User local edit\n---\n",
     );
     expect(() => resyncSync("v3")).toThrow("refusing to overwrite unmanaged skill");
+
+    // Independent harness symlink -> /ext alongside canonical linkOnly -> /ext must refuse in pre-flight
+    // WITHOUT replacing canonical or mutating state
+    const extHome = makeTmp("sp-skills-extlink-");
+    const extDir = makeTmp("sp-skills-extsrc-");
+    writeFileSync(path.join(extDir, "SKILL.md"), "---\nname: ext-one\ndescription: Ext\n---\n");
+    mkdirSync(path.join(extHome, ".claude", "skills"), { recursive: true });
+    installSkillFromDir(extDir, {
+      home: extHome,
+      env: {},
+      slug: "ext-one",
+      collectionId: "ext-col",
+      linkOnly: true,
+      harnesses: [],
+    });
+    symlinkSync(extDir, path.join(extHome, ".claude", "skills", "ext-one"), linkType);
+    expect(() =>
+      syncGitCollection("https://example.com/ext.git", {
+        home: extHome,
+        env: {},
+        collectionId: "ext-col",
+        harnesses: ["claude-code"],
+        git: {
+          run: (args) => {
+            if (args[0] === "clone") {
+              const d = args[args.length - 1]!;
+              mkdirSync(path.join(d, "ext-one"), { recursive: true });
+              writeFileSync(path.join(d, "ext-one", "SKILL.md"), "---\nname: ext-one\ndescription: Updated\n---\n");
+              return "";
+            }
+            return "e".repeat(40);
+          },
+        },
+      }),
+    ).toThrow("refusing to overwrite unmanaged skill");
+    // Canonical symlink must remain untouched!
+    expect(readSymlinkTarget(path.join(extHome, ".agents", "skills", "ext-one"))).toBe(extDir);
   });
 });
