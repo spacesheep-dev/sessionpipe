@@ -34,6 +34,7 @@ const copy = (where: string, over: Partial<Copy> = {}): Copy => {
     where,
     prefix,
     slot: "global",
+    managed: null,
     not: null,
     aside: false,
     version: "1.2.0",
@@ -110,6 +111,7 @@ const aPlan = (over: Partial<Plan> = {}): Plan => ({
   refuse: null,
   target: "1.2.0",
   home: null,
+  managed: null,
   stays: null,
   steps: [FETCH, PROVE],
   safety: [SAFE],
@@ -1820,5 +1822,48 @@ describe("the screen of a home this user may not write, from the plan itself", (
       expect(lines.join("\n")).not.toContain(`${ESC}[32m`);
       expect(plain(lines.at(-1) as string)).toMatch(/`sessionpipe control run` does\.$/);
     }
+  });
+});
+
+describe("standalone and Homebrew copies on the found screen", () => {
+  it("lists standalone, Homebrew, and broken Homebrew copies alongside npm copies", () => {
+    const standalone = copy("~/.local/share/sessionpipe/app", {
+      dir: folder("~/.local/share/sessionpipe/app"),
+      prefix: null,
+      slot: null,
+      managed: "standalone",
+      not: "installed by the standalone installer",
+      version: "0.21.0",
+      uses: ["typed"],
+    });
+    const brew = copy("/opt/homebrew/Cellar/sessionpipe/0.21.0/libexec", {
+      dir: "/opt/homebrew/Cellar/sessionpipe/0.21.0/libexec",
+      prefix: null,
+      slot: null,
+      managed: "homebrew",
+      not: "Homebrew keeps it",
+      keeper: "brew uninstall sessionpipe",
+      version: "0.21.0",
+      uses: [],
+    });
+    const brokenBrew = copy("/opt/homebrew/Cellar/sessionpipe/0.20.0/libexec", {
+      dir: "/opt/homebrew/Cellar/sessionpipe/0.20.0/libexec",
+      prefix: null,
+      slot: null,
+      managed: "homebrew",
+      not: "Homebrew keeps it",
+      keeper: "brew uninstall sessionpipe",
+      version: null,
+      wrong: "its package.json names no release of sessionpipe",
+      uses: [],
+    });
+    const npmOld = copy("~/.local", { version: "0.18.6", wrong: "npm's link to it is gone" });
+    const lines = found(PLAIN, inv([standalone, brew, brokenBrew, npmOld]), facts());
+    expect(lines.join("\n")).toContain("0.21.0 · you type this · standalone");
+    expect(lines.join("\n")).toContain("0.21.0 · nothing uses it · Homebrew");
+    expect(lines.join("\n")).toContain(
+      "broken · nothing uses it · Homebrew · its package.json names no release of sessionpipe",
+    );
+    expect(lines.join("\n")).toContain("0.18.6 · nothing uses it · npm's link to it is gone");
   });
 });

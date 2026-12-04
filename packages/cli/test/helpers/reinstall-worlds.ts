@@ -429,6 +429,7 @@ function seen(m: Model): Inventory {
       ),
       prefix: f.prefix,
       slot: f.kept ? null : f.slot,
+      managed: null,
       not: f.kept ? "Volta keeps it" : f.not,
       aside,
       version: f.version,

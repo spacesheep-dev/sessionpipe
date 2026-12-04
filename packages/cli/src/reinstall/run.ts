@@ -151,7 +151,12 @@ async function fresh(s: Extract<Step, { do: "install" }>, d: Doing): Promise<{ e
 
 export async function carryOut(p: Plan, d: Doing): Promise<Done> {
   const target = p.target as string;
-  const home = (p.home as NonNullable<Plan["home"]>).shown;
+  const home = (p.home ?? (p.managed as NonNullable<Plan["managed"]>)).shown;
+  const recover = p.managed
+    ? p.managed.via === "standalone"
+      ? "curl -fsSL https://sessionpipe.org/install.sh | sh"
+      : "sessionpipe doctor"
+    : NPX;
   const removed: string[] = [];
   const stayed: { what: string; why: string }[] = [];
   const warn: string[] = [];
@@ -229,7 +234,7 @@ export async function carryOut(p: Plan, d: Doing): Promise<Done> {
       // the home runs through its own link, and typing `sessionpipe` starts it.
       if (!proven) {
         const proof = await d.prove([]);
-        if (proof.runs !== target) return failed(`${unfit(proof)}: no other copy was removed`, NPX);
+        if (proof.runs !== target) return failed(`${unfit(proof)}: no other copy was removed`, recover);
         // (Where what typing starts was never read, it is not asked of the proof either.)
         if (!p.inferred && !proof.typed)
           return failed(`${untyped(proof)}: no other copy was removed`, "sessionpipe doctor");
@@ -246,7 +251,7 @@ export async function carryOut(p: Plan, d: Doing): Promise<Done> {
       }
     } else if (!waiting) {
       const proof = await d.prove(removed);
-      if (proof.runs !== target) return failed(unfit(proof), NPX);
+      if (proof.runs !== target) return failed(unfit(proof), recover);
       d.say({ mark: "ok", text: `the copy in ${home} runs: \`--version\` says ${target}` });
       // What a person types is what a shell finds first. What is behind it on PATH is what
       // was left alone, and starts nothing typed.
@@ -301,11 +306,16 @@ export async function carryOut(p: Plan, d: Doing): Promise<Done> {
           .filter(Boolean)
           .join(" && ") || "sessionpipe reinstall",
     };
+  const tag = p.managed
+    ? p.managed.via === "standalone"
+      ? " (standalone install)"
+      : " (Homebrew)"
+    : p.stays
+      ? " (not installed again: it is whole, the newest, and not yours to write)"
+      : "";
   return {
     state: "one",
-    said: `${p.kept ? `sessionpipe ${target} is installed in ${home} and in use` : `This computer has one sessionpipe: ${target}, in ${home}`}${
-      p.stays ? " (not installed again: it is whole, the newest, and not yours to write)" : ""
-    }. Pairings and settings are as they were.`,
+    said: `${p.kept ? `sessionpipe ${target} is installed in ${home} and in use` : `This computer has one sessionpipe: ${target}, in ${home}`}${tag}. Pairings and settings are as they were.`,
     warn,
   };
 }

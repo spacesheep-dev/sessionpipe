@@ -62,11 +62,15 @@ function broken(p: Plan): string[] {
   const fresh = p.steps.filter((s) => s.do === "fetch" || s.do === "install").map((s) => s.do);
   if (p.steps.length && fresh.join() !== (p.stays === null ? "fetch,install" : ""))
     no.push(`it ${p.stays === null ? "installs" : "keeps the copy"}, and downloads and installs: ${fresh.join()}`);
-  if (p.stays !== null && p.home?.writable !== false) no.push("a copy stays that could be installed again");
+  if (p.stays !== null && !p.managed && p.home?.writable !== false)
+    no.push("a copy stays that could be installed again");
   const first = `Nothing is touched until ${p.target} has been downloaded and seen to run.`;
   if (p.safety.filter((s) => s.startsWith("Nothing is touched")).join() !== (fresh.length ? first : ""))
     no.push(`its safety line is ${JSON.stringify(p.safety)}`);
-  const said = JSON.stringify({ ...p, left: p.left.map((l) => (l.line === KEEPER ? { ...l, line: null } : l)) });
+  const said = JSON.stringify({
+    ...p,
+    left: p.left.map((l) => (l.line === KEEPER || l.line?.startsWith("brew uninstall ") ? { ...l, line: null } : l)),
+  });
   if (/uninstall/i.test(said)) no.push("it names an uninstall");
   return no;
 }
@@ -105,6 +109,7 @@ const copy = (prefix: string, over: Partial<Copy> = {}): Copy => ({
   where: prefix,
   prefix,
   slot: "global",
+  managed: null,
   not: null,
   aside: false,
   version: NEW,
@@ -226,6 +231,7 @@ const REFUSED = {
   nothing: null,
   target: null,
   home: null,
+  managed: null,
   stays: null,
   steps: [],
   safety: [],
@@ -309,6 +315,7 @@ describe("nothing to repair", () => {
       refuse: null,
       target: NEW,
       home: home(),
+      managed: null,
       stays: null,
       steps: [],
       safety: [],
@@ -608,6 +615,7 @@ describe("nothing to repair", () => {
       refuse: null,
       target: NEW,
       home: home(),
+      managed: null,
       stays: null,
       steps: [],
       safety: [],
@@ -1062,6 +1070,7 @@ describe("M3: the one copy stays where it is typed, whoever may write there", ()
       refuse: null,
       target: NEW,
       home: sysHome(),
+      managed: null,
       stays: null,
       steps: [],
       safety: [],
@@ -1164,6 +1173,7 @@ describe("M3: the one copy stays where it is typed, whoever may write there", ()
       refuse: null,
       target: NEW,
       home: sysHome(),
+      managed: null,
       stays: "1.2.0 in /usr/local as it is: whole, the newest, and not yours to write",
       steps: [
         { do: "use", serve: true, touches: [...HOOKS, FILE], say: SERVED },
@@ -1748,6 +1758,7 @@ describe("the steps, in the order they are taken", () => {
       refuse: null,
       target: NEW,
       home: home(),
+      managed: null,
       stays: null,
       steps: [
         FETCH,
@@ -3919,7 +3930,7 @@ describe("over computers made up from a seed (helpers/reinstall-worlds.ts): what
           lines++;
         } else if (l.line !== null) {
           // The one other line a row may have: someone else's tool, for its own copy.
-          expect(l.line).toBe(KEEPER);
+          expect(l.line).toMatch(/^(?:volta|brew) uninstall sessionpipe(?:@\S+)?$/);
           kept++;
         }
       }
@@ -3932,5 +3943,288 @@ describe("over computers made up from a seed (helpers/reinstall-worlds.ts): what
     }
     expect(lines).toBeGreaterThan(50);
     expect(kept).toBeGreaterThan(20);
+  });
+});
+
+describe("standalone (`install.sh`) and Homebrew installs", () => {
+  const APP = "/w/home/.local/share/sessionpipe/app";
+  const BREW_CELLAR = "/opt/homebrew/Cellar/sessionpipe/1.2.0/libexec";
+  const BREW_ALT = "/opt/homebrew/Cellar/sessionpipe@0.21/1.2.0/libexec";
+
+  const standalone = (over: Partial<Copy> = {}): Copy =>
+    copy(LOCAL, {
+      dir: APP,
+      where: "~/.local/share/sessionpipe/app",
+      prefix: null,
+      slot: null,
+      managed: "standalone",
+      not: "installed by the standalone installer",
+      keeper: null,
+      version: NEW,
+      bins: [],
+      uses: ["typed", "service", "hooks", "this"],
+      onPath: true,
+      ...over,
+    });
+
+  const homebrew = (over: Partial<Copy> = {}): Copy =>
+    copy(BREW, {
+      dir: BREW_CELLAR,
+      where: BREW_CELLAR,
+      prefix: null,
+      slot: null,
+      managed: "homebrew",
+      not: "Homebrew keeps it",
+      keeper: "brew uninstall sessionpipe",
+      version: NEW,
+      bins: [],
+      uses: ["typed", "service", "hooks", "this"],
+      onPath: true,
+      ...over,
+    });
+
+  it("typedAs distinguishes standalone and Homebrew installs from Volta and checkouts", () => {
+    const stInv = inv({
+      copies: [standalone()],
+      onPath: [{ file: bin(LOCAL), dir: APP }],
+      typed: APP,
+      home: null,
+    });
+    expect(typedAs(stInv)).toBe(
+      "Typing `sessionpipe` starts the standalone install, in ~/.local/share/sessionpipe/app.",
+    );
+
+    const brInv = inv({
+      copies: [homebrew()],
+      onPath: [{ file: bin(BREW), dir: BREW_CELLAR }],
+      typed: BREW_CELLAR,
+      home: null,
+    });
+    expect(typedAs(brInv)).toBe(`Typing \`sessionpipe\` starts the copy Homebrew keeps, in ${BREW_CELLAR}.`);
+  });
+
+  it("Scenario 2: healthy standalone or Homebrew install alone is Nothing to repair (including offline, pre-release, and idle npx cache)", () => {
+    const stInv = inv({
+      copies: [standalone(), cached({ uses: ["this"] })],
+      onPath: [{ file: bin(LOCAL), dir: APP }],
+      typed: APP,
+      home: null,
+    });
+    const p1 = plan(stInv, facts({ npm: false }));
+    expect(p1.nothing).toBe(NOTHING);
+    expect(p1.steps).toEqual([]);
+    expect(p1.notes).toEqual([]);
+    expect(p1.left).toHaveLength(1);
+    expect(p1.left[0]?.why).toBe("npm's cache of what npx ran");
+
+    const pOffline = plan(
+      inv({ copies: [standalone()], onPath: [{ file: bin(LOCAL), dir: APP }], typed: APP, home: null }),
+      facts({ latest: { error: OFFLINE }, npm: false }),
+    );
+    expect(pOffline.nothing).toBe(NOTHING_UNASKED(NEW));
+    expect(pOffline.notes).toEqual([`npm couldn't be asked whether ${NEW} is the newest release: ${OFFLINE}.`]);
+
+    const pre = "1.3.0-rc.1";
+    const pPre = plan(
+      inv({
+        copies: [standalone({ version: pre })],
+        onPath: [{ file: bin(LOCAL), dir: APP }],
+        typed: APP,
+        home: null,
+      }),
+      facts({ hooks: { version: pre, wrong: [] }, daemon: { pid: 100, version: pre, byHand: false } }),
+    );
+    expect(pPre.nothing).toBe(`Nothing to repair: one sessionpipe, ${pre}.`);
+
+    const pBrew = plan(
+      inv({
+        copies: [homebrew()],
+        onPath: [{ file: bin(BREW), dir: BREW_CELLAR }],
+        typed: BREW_CELLAR,
+        home: null,
+      }),
+      facts({ npm: false }),
+    );
+    expect(pBrew.nothing).toBe(NOTHING);
+    expect(pBrew.steps).toEqual([]);
+    expect(pBrew.notes).toEqual([]);
+  });
+
+  it("Scenario 1: healthy standalone or Homebrew install with leftover npm copies keeps the managed install and removes leftovers without needing npm", () => {
+    const oldLocal = copy(LOCAL, {
+      where: "~/.local",
+      version: OLD,
+      bins: [],
+      wrong: "npm's link to it is gone",
+      uses: [],
+    });
+    const oldNvm = copy(NVM, { where: "~/.nvm/versions/node/v22.1.0", version: OLD, uses: [] });
+    const stInv = inv({
+      copies: [standalone(), oldLocal, oldNvm],
+      dangling: [bin(BREW)],
+      onPath: [
+        { file: bin(LOCAL), dir: APP },
+        { file: bin(NVM), dir: oldNvm.dir },
+      ],
+      typed: APP,
+      home: null,
+    });
+    const p = plan(stInv, facts({ npm: false }));
+    expect(p.refuse).toBeNull();
+    expect(p.nothing).toBeNull();
+    expect(p.home).toBeNull();
+    expect(p.managed).toEqual({ via: "standalone", dir: APP, shown: "~/.local/share/sessionpipe/app" });
+    expect(p.stays).toBe(`${NEW} in ~/.local/share/sessionpipe/app (standalone install)`);
+    expect(does(p)).toEqual([`remove ${bin(BREW)}`, `remove ${oldLocal.dir}`, `remove ${oldNvm.dir}`, "prove"]);
+    expect(p.left).toEqual([]);
+    expect(p.safety).toEqual([]);
+
+    const pOffline = plan(stInv, facts({ latest: { error: OFFLINE }, npm: false }));
+    expect(pOffline.refuse).toBeNull();
+    expect(pOffline.notes).toContain(`npm couldn't be asked whether ${NEW} is the newest release: ${OFFLINE}.`);
+
+    const pUse = plan(
+      inv({
+        copies: [standalone({ uses: ["typed"] }), oldLocal],
+        onPath: [{ file: bin(LOCAL), dir: APP }],
+        typed: APP,
+        home: null,
+      }),
+      facts({
+        npm: false,
+        hooks: { version: OLD, wrong: [] },
+        service: null,
+        wanted: false,
+        daemon: { pid: 99, version: OLD, byHand: true },
+      }),
+    );
+    expect(does(pUse)).toEqual(["use", `remove ${oldLocal.dir}`, "prove"]);
+    expect(pUse.safety).toEqual(["The daemon restarts once it holds nothing."]);
+
+    const pBrew = plan(
+      inv({
+        copies: [homebrew({ uses: ["typed"] }), oldLocal],
+        onPath: [{ file: bin(BREW), dir: BREW_CELLAR }],
+        typed: BREW_CELLAR,
+        home: null,
+      }),
+      facts({ npm: false, hooks: { version: OLD, wrong: [] } }),
+    );
+    expect(pBrew.managed).toEqual({ via: "homebrew", dir: BREW_CELLAR, shown: BREW_CELLAR });
+    expect(pBrew.stays).toBe(`${NEW} in ${BREW_CELLAR} (Homebrew)`);
+    expect(does(pBrew)).toEqual(["use", `remove ${oldLocal.dir}`, "prove"]);
+    expect(pBrew.safety).toEqual([SERVICE_RESTARTS]);
+
+    const pBehind = plan(
+      inv({
+        copies: [one({ version: OLD }), homebrew({ uses: [] })],
+        onPath: [
+          { file: bin(LOCAL), dir: slotIn(LOCAL) },
+          { file: bin(BREW), dir: BREW_CELLAR },
+        ],
+        typed: slotIn(LOCAL),
+      }),
+      facts(),
+    );
+    expect(pBehind.left).toContainEqual({
+      where: BREW_CELLAR,
+      path: BREW_CELLAR,
+      version: NEW,
+      why: "Homebrew keeps it",
+      line: "brew uninstall sessionpipe",
+      ours: false,
+    });
+  });
+
+  it("Scenario 3: broken, outdated, or behind standalone/Homebrew installs refuse with the exact native repair command", () => {
+    const pBrokenSt = plan(
+      inv({
+        copies: [standalone({ wrong: "its dist/cli.js is missing (an install that was cut off?)" })],
+        onPath: [{ file: bin(LOCAL), dir: APP }],
+        typed: APP,
+        home: null,
+      }),
+      facts({ npm: false }),
+    );
+    expect(refused(pBrokenSt)).toEqual({
+      error:
+        "the standalone install in ~/.local/share/sessionpipe/app is not whole (its dist/cli.js is missing (an install that was cut off?)). Nothing was changed. Re-run the installer to repair it",
+      next: "curl -fsSL https://sessionpipe.org/install.sh | sh",
+    });
+
+    const pOldSt = plan(
+      inv({
+        copies: [standalone({ version: OLD })],
+        onPath: [{ file: bin(LOCAL), dir: APP }],
+        typed: APP,
+        home: null,
+      }),
+      facts({ npm: false }),
+    );
+    expect(refused(pOldSt)).toEqual({
+      error: `the standalone install in ~/.local/share/sessionpipe/app is ${OLD}, and ${NEW} is out. Nothing was changed. Update it, then run this again`,
+      next: "curl -fsSL https://sessionpipe.org/install.sh | sh",
+    });
+
+    const pBrokenBrew = plan(
+      inv({
+        copies: [
+          homebrew({
+            dir: BREW_ALT,
+            where: BREW_ALT,
+            keeper: "brew uninstall sessionpipe@0.21",
+            wrong: "its package.json names no release of sessionpipe",
+            version: null,
+          }),
+        ],
+        onPath: [{ file: bin(BREW), dir: BREW_ALT }],
+        typed: BREW_ALT,
+        home: null,
+      }),
+      facts({ npm: false }),
+    );
+    expect(refused(pBrokenBrew)).toEqual({
+      error: `the copy Homebrew keeps in ${BREW_ALT} is not whole (its package.json names no release of sessionpipe). Nothing was changed. Reinstall it with Homebrew`,
+      next: "brew reinstall sessionpipe@0.21",
+    });
+
+    const pFallbackBrew = plan(
+      inv({
+        copies: [homebrew({ dir: "/custom/libexec", where: "/custom/libexec", wrong: "broken" })],
+        onPath: [{ file: "/custom/bin/sessionpipe", dir: "/custom/libexec" }],
+        typed: "/custom/libexec",
+        home: null,
+      }),
+      facts({ npm: false }),
+    );
+    expect(refused(pFallbackBrew)?.next).toBe("brew reinstall sessionpipe");
+
+    const pOldBrew = plan(
+      inv({
+        copies: [homebrew({ version: OLD })],
+        onPath: [{ file: bin(BREW), dir: BREW_CELLAR }],
+        typed: BREW_CELLAR,
+        home: null,
+      }),
+      facts({ npm: false }),
+    );
+    expect(refused(pOldBrew)).toEqual({
+      error: `the copy Homebrew keeps in ${BREW_CELLAR} is ${OLD}, and ${NEW} is out. Nothing was changed. Upgrade it with Homebrew, then run this again`,
+      next: "brew upgrade sessionpipe",
+    });
+
+    const pAhead = plan(
+      inv({
+        copies: [standalone({ version: NEW })],
+        onPath: [{ file: bin(LOCAL), dir: APP }],
+        typed: APP,
+        home: null,
+      }),
+      facts({ npm: false, daemon: { pid: 100, version: AHEAD, byHand: false } }),
+    );
+    expect(refused(pAhead)).toEqual({
+      error: `sessionpipe ${AHEAD} is on this computer, newer than the standalone install (${NEW}): a reinstall would move it back. Nothing was changed`,
+      next: "sessionpipe doctor",
+    });
   });
 });

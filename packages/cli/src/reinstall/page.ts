@@ -20,8 +20,8 @@ export const usedBy = (c: Copy): string =>
     .map((u) => USED[u])
     .join(", ") || "nothing uses it";
 
-/** A copy the proof accepts names its release; a folder left behind may not. */
-const version = (c: Copy): string => (c.aside ? "left over" : (c.version as string));
+/** A copy the proof accepts names its release; a folder left behind or broken copy may not. */
+const version = (c: Copy): string => (c.aside ? "left over" : (c.version ?? "broken"));
 
 /** A folder set after `first`, and one longer than the line broken after a `/` or `\`,
  *  each further line starting under the folder's first character: a path has no spaces
@@ -57,9 +57,16 @@ function wrap(ui: Ui, first: string, body: string): string[] {
  *  release, a reason with a file's name in it) is cleaned of what a terminal acts on
  *  before it is set in a line: it can't start a line of its own or carry a colour. */
 export function found(ui: Ui, inv: Inventory, f: Facts, show: (p: string) => string = (p) => p): string[] {
-  const copies = inv.copies.filter((c) => c.slot);
+  const copies = inv.copies.filter((c) => c.slot || c.managed);
   const n = copies.length;
-  const about = (c: Copy): string => clean([usedBy(c), ...(c.wrong ? [c.wrong] : [])].join(" · "));
+  const about = (c: Copy): string =>
+    clean(
+      [
+        usedBy(c),
+        ...(c.managed ? [c.managed === "standalone" ? "standalone" : "Homebrew"] : []),
+        ...(c.wrong ? [c.wrong] : []),
+      ].join(" · "),
+    );
   const sign = (c: Copy): string => mark(ui, c.wrong ? "bad" : "info");
   // One line a copy while the folders are short; a folder too long for that (an fnm or
   // asdf one) gets the line to itself, and the rest goes under it.

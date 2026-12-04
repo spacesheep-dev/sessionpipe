@@ -2124,8 +2124,8 @@ describe("the guard: one file deletes, in one function, and nothing is npm's or 
   /** The line plan.ts prints for a person to paste where they may not write: it is shown,
    *  never run (plan.ts runs nothing: see `inModule`). */
   const SUDO_LINE = q('line: `sudo rm -r @{[c.dir, ...c.bins].map((x) => shq(x, "linux")).join(" ")}`,');
-  /** Volta's own command for its own copy, shown to a person the same way. */
-  const VOLTA_LINE = 'keeper: kept ? "volta uninstall sessionpipe" : null,';
+  /** Volta's and Homebrew's own commands for their own copies, shown to a person the same way. */
+  const VOLTA_LINE = 'keeper: kept ? "volta uninstall sessionpipe" : brew ? `brew uninstall ${brew}` : null,';
 
   /** A bracket after a name or a closing bracket: a member by a computed name, an item of
    *  a list, an array type; and what is between the brackets. */
@@ -2415,7 +2415,7 @@ describe("the guard: one file deletes, in one function, and nothing is npm's or 
     // The two lines that are only shown are there, once each, as this guard knows them.
     expect(code(source("find.ts")).split(VOLTA_LINE)).toHaveLength(2);
     expect(code(source("plan.ts")).split(SUDO_LINE)).toHaveLength(2);
-    expect(source("find.ts").match(/uninstall/gi)).toHaveLength(1);
+    expect(source("find.ts").match(/uninstall/gi)).toHaveLength(2);
     // The comments say why npm is not asked; the code never names its uninstall.
     for (const name of files) expect(code(source(name)), name).not.toMatch(/npm uninstall|"uninstall"/);
   }, 60_000);
@@ -2718,7 +2718,9 @@ describe("the guard: one file deletes, in one function, and nothing is npm's or 
       "install: async (stage, v) => {\n      made.push(stage);\n      const r = await installInto(stage, v, {",
     );
     expect(code(body).match(/\bmade\b/g)).toHaveLength(3);
-    expect(body).toContain("const home = (p.home as NonNullable<typeof p.home>).prefix;\n  const slot = slotIn(home);");
+    expect(body).toContain(
+      "const home = p.home?.prefix ?? null;\n  const slot = home ? slotIn(home) : (p.managed as NonNullable<typeof p.managed>).dir;",
+    );
     expect(body.match(/\bproving\b/g)).toHaveLength(2);
     // What it writes with node:fs: the renames of the swap, and one link, npm's own, made
     // (with the folder it goes in) where it is not there. Nothing else, by any name.
