@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
@@ -153,7 +154,7 @@ export function discoverSkills(opts?: SkillsEnv): DiscoveredSkill[] {
   for (const target of targets) {
     const harnessInstalled = existsSync(target.homeDir) || existsSync(target.skillsDir);
     for (const slug of listDirNames(target.skillsDir)) {
-      if (target.id === "claude-code" && slug === "synced") continue;
+      if (isClaudeSyncedTarget(slug, target.skillsDir, opts)) continue;
       const entryPath = path.join(target.skillsDir, slug);
       const scanned = readSkillDir(entryPath, slug);
       if (!scanned.meta) continue;
@@ -162,12 +163,11 @@ export function discoverSkills(opts?: SkillsEnv): DiscoveredSkill[] {
       const existing = bySlug.get(slug);
 
       if (existing?.canonicalPath) {
-        const canonReal = safeRealpath(existing.canonicalPath);
         const rec = state.skills[slug];
         let status: SkillLinkStatus["status"];
         if (isSameDirEntry(entryPath, existing.canonicalPath, caseInsensitive)) {
           status = "native";
-        } else if (isManagedCanonicalLink(entryPath, symTarget, existing.canonicalPath, canonReal, caseInsensitive)) {
+        } else if (isManagedCanonicalLink(entryPath, symTarget, existing.canonicalPath, caseInsensitive)) {
           status = "linked";
         } else if (rec?.managedCopies?.[target.id] === scanned.meta.hash) {
           status = "copied";
@@ -334,37 +334,64 @@ function isSameDirEntry(a: string, b: string, caseInsensitive: boolean): boolean
   return caseInsensitive ? sa.toLowerCase() === sb.toLowerCase() : sa === sb;
 }
 
-function splitPathComponents(absPath: string): string[] {
-  const { root } = path.parse(absPath);
-  const rest = absPath.slice(root.length).split(path.sep).filter(Boolean);
-  return [root, ...rest];
+function readRawSymlink(p: string): string | null {
+  try {
+    return lstatSync(p).isSymbolicLink() ? readlinkSync(p) : null;
+  } catch {
+    return null;
+  }
 }
 
-/** Walk `sourcePath` component by component following symlinks step by step (up to `maxHops`),
- *  returning true if any visited entry matches `targetPath` (or symlink hops exceed `maxHops`). */
-export function pathTraversesTarget(
-  sourcePath: string,
+function splitRawSegments(raw: string): string[] {
+  return raw.split(/[\\/]+/).filter((s) => s !== "" && s !== ".");
+}
+
+/** POSIX-exact component-by-component symlink walker using raw `readlinkSync` (never lexically collapsing `..`).
+ *  - `mode === "traverse"`: returns true if `startPath` visits `targetPath` at any step (fails closed `true` on `maxHops`).
+ *  - `mode === "resolve"`: returns true if `startPath` resolves to `targetPath` (stopping when reached with no remaining segments; fails safe `false` on `maxHops`). */
+export function walkPathToTarget(
+  startPath: string,
   targetPath: string,
   caseInsensitive: boolean,
+  mode: "traverse" | "resolve",
   maxHops = 40,
 ): boolean {
-  let queue = splitPathComponents(path.resolve(sourcePath));
-  let cur = queue.shift()!;
+  const parsed = path.parse(startPath);
+  let cur: string;
+  let queue: string[];
+  if (parsed.root) {
+    cur = parsed.root;
+    queue = splitRawSegments(startPath.slice(parsed.root.length));
+  } else {
+    const cwd = path.resolve(".");
+    const cwdRoot = path.parse(cwd).root;
+    cur = cwdRoot;
+    queue = [...splitRawSegments(cwd.slice(cwdRoot.length)), ...splitRawSegments(startPath)];
+  }
   let hops = 0;
 
   while (true) {
-    if (isSameDirEntry(cur, targetPath, caseInsensitive)) return true;
-    const sym = readSymlinkTarget(cur);
-    if (sym !== null) {
+    const matched = isSameDirEntry(cur, targetPath, caseInsensitive);
+    if (matched && (mode === "traverse" || queue.length === 0)) return true;
+
+    const raw = readRawSymlink(cur);
+    if (raw !== null) {
       hops++;
-      if (hops > maxHops) return true;
-      const resolved = splitPathComponents(sym);
-      cur = resolved.shift()!;
-      queue = [...resolved, ...queue];
+      if (hops > maxHops) return mode === "traverse";
+      const rawRoot = path.parse(raw).root;
+      if (rawRoot) {
+        cur = rawRoot;
+        queue.unshift(...splitRawSegments(raw.slice(rawRoot.length)));
+      } else {
+        cur = path.dirname(cur);
+        queue.unshift(...splitRawSegments(raw));
+      }
       continue;
     }
-    if (queue.length === 0) return false;
-    cur = path.join(cur, queue.shift()!);
+
+    if (queue.length === 0) return matched;
+    const seg = queue.shift()!;
+    cur = seg === ".." ? path.dirname(cur) : path.join(cur, seg);
   }
 }
 
@@ -372,17 +399,29 @@ function isManagedCanonicalLink(
   dest: string,
   symTarget: string | null,
   canonPath: string,
-  canonReal: string | null,
   caseInsensitive: boolean,
 ): boolean {
   if (!symTarget) return false;
-  if (isSameDirEntry(symTarget, canonPath, caseInsensitive)) return true;
-  return readSymlinkTarget(canonPath) === null && canonReal !== null && safeRealpath(dest) === canonReal;
+  return walkPathToTarget(dest, canonPath, caseInsensitive, "resolve");
 }
 
-export function assertAllowedHarnessSlug(slug: string, harnesses: readonly SkillHarnessId[]): void {
-  if (slug === "synced" && harnesses.includes("claude-code")) {
-    throw new Error('skill slug "synced" is reserved in claude-code (~/.claude/skills/synced)');
+function isClaudeSyncedTarget(slug: string, targetSkillsDir: string, opts?: SkillsEnv): boolean {
+  if (slug !== "synced") return false;
+  const claudeTarget = harnessTargets(opts).find((t) => t.id === "claude-code")!;
+  return isSameDirEntry(
+    path.join(targetSkillsDir, "synced"),
+    path.join(claudeTarget.skillsDir, "synced"),
+    isCaseInsensitivePlatform(opts),
+  );
+}
+
+export function assertAllowedHarnessSlug(slug: string, harnesses: readonly SkillHarnessId[], opts?: SkillsEnv): void {
+  if (slug !== "synced") return;
+  const targetMap = new Map(harnessTargets(opts).map((t) => [t.id, t]));
+  for (const h of harnesses) {
+    if (isClaudeSyncedTarget(slug, targetMap.get(h)!.skillsDir, opts)) {
+      throw new Error('skill slug "synced" is reserved in claude-code (~/.claude/skills/synced)');
+    }
   }
 }
 
@@ -404,7 +443,6 @@ export function assertNoUnmanagedHarnessConflicts(
   opts?: SkillsEnv,
 ): void {
   const canonPath = path.join(canonicalSkillsDir(opts), slug);
-  const canonReal = safeRealpath(canonPath);
   const caseInsensitive = isCaseInsensitivePlatform(opts);
   const targetMap = new Map(harnessTargets(opts).map((t) => [t.id, t]));
   const rec = state.skills[slug];
@@ -415,7 +453,7 @@ export function assertNoUnmanagedHarnessConflicts(
     const existingSym = readSymlinkTarget(dest);
     if (!existsSync(dest) && !existingSym) continue;
     if (isSameDirEntry(dest, canonPath, caseInsensitive)) continue;
-    if (isManagedCanonicalLink(dest, existingSym, canonPath, canonReal, caseInsensitive)) continue;
+    if (isManagedCanonicalLink(dest, existingSym, canonPath, caseInsensitive)) continue;
     if (isUnmodifiedManagedCopy(dest, slug, rec?.managedCopies?.[h], existingSym)) continue;
     throw new Error(`refusing to overwrite unmanaged skill at ${dest} (pass force to replace)`);
   }
@@ -428,7 +466,7 @@ export function linkSkill(
   opts?: SkillsEnv & { force?: boolean; linkDeps?: LinkDeps },
 ): SkillLinkStatus[] {
   if (!isValidSlug(slug)) throw new Error(`invalid skill slug "${slug}"`);
-  assertAllowedHarnessSlug(slug, harnesses);
+  assertAllowedHarnessSlug(slug, harnesses, opts);
   const canonPath = path.join(canonicalSkillsDir(opts), slug);
   const scanned = readSkillDir(canonPath, slug);
   if (!scanned.meta) throw new Error(`skill "${slug}" is not in canonical library: ${scanned.problems.join("; ")}`);
@@ -442,7 +480,6 @@ export function linkSkill(
     ...(symTarget ? { linkedTarget: symTarget } : {}),
   });
   const targetMap = new Map(harnessTargets(opts).map((t) => [t.id, t]));
-  const canonReal = safeRealpath(canonPath);
   const platform = opts?.platform ?? process.platform;
   const caseInsensitive = isCaseInsensitivePlatform(opts);
   const results: SkillLinkStatus[] = [];
@@ -456,7 +493,7 @@ export function linkSkill(
       results.push({ harness: h, status: "native", path: dest, hash: scanned.meta.hash });
       continue;
     }
-    if (isManagedCanonicalLink(dest, existingSym, canonPath, canonReal, caseInsensitive)) {
+    if (isManagedCanonicalLink(dest, existingSym, canonPath, caseInsensitive)) {
       results.push({ harness: h, status: "linked", path: dest, target: existingSym!, hash: scanned.meta.hash });
       continue;
     }
@@ -491,10 +528,9 @@ export function unlinkSkill(
   opts?: SkillsEnv & { force?: boolean },
 ): SkillHarnessId[] {
   if (!isValidSlug(slug)) throw new Error(`invalid skill slug "${slug}"`);
-  assertAllowedHarnessSlug(slug, harnesses);
+  assertAllowedHarnessSlug(slug, harnesses, opts);
   const state = readSkillsState(opts);
   const canonPath = path.join(canonicalSkillsDir(opts), slug);
-  const canonReal = safeRealpath(canonPath);
   const caseInsensitive = isCaseInsensitivePlatform(opts);
   const targetMap = new Map(harnessTargets(opts).map((t) => [t.id, t]));
   const rec = state.skills[slug];
@@ -507,7 +543,7 @@ export function unlinkSkill(
     if (!existsSync(dest) && !sym) continue;
     if (isSameDirEntry(dest, canonPath, caseInsensitive)) continue;
 
-    const isManagedLink = isManagedCanonicalLink(dest, sym, canonPath, canonReal, caseInsensitive);
+    const isManagedLink = isManagedCanonicalLink(dest, sym, canonPath, caseInsensitive);
     const isManagedCopy = isUnmodifiedManagedCopy(dest, slug, rec?.managedCopies?.[h], sym);
     if (!isManagedLink && !isManagedCopy && !opts?.force) {
       throw new Error(`refusing to remove unmanaged skill at ${dest} (pass force to remove)`);
@@ -542,26 +578,27 @@ export function installSkillFromDir(sourceDir: string, opts?: InstallOptions): D
   const slug = opts?.slug ?? path.basename(absSource);
   if (!isValidSlug(slug)) throw new Error(`invalid skill slug "${slug}"`);
 
-  const scanned = readSkillDir(absSource, slug);
+  const canonRoot = canonicalSkillsDir(opts);
+  const dest = path.join(canonRoot, slug);
+  const platform = opts?.platform ?? process.platform;
+  const caseInsensitive = isCaseInsensitivePlatform(opts);
+  if (opts?.linkOnly && walkPathToTarget(sourceDir, dest, caseInsensitive, "traverse")) {
+    throw new Error(`cannot symlink skill "${slug}" to itself (${dest})`);
+  }
+
+  const scanned = readSkillDir(sourceDir, slug);
   if (!scanned.meta || hasUnsafeScanProblem(scanned.problems)) {
     throw new Error(`invalid skill at ${absSource}: ${scanned.problems.join("; ")}`);
   }
 
-  const canonRoot = canonicalSkillsDir(opts);
-  const dest = path.join(canonRoot, slug);
   const destSym = readSymlinkTarget(dest);
   const destExists = existsSync(dest) || destSym !== null;
   if (destExists && !opts?.overwrite) {
     throw new Error(`skill "${slug}" already exists in ${canonRoot} (pass overwrite to replace)`);
   }
-  const platform = opts?.platform ?? process.platform;
-  const caseInsensitive = isCaseInsensitivePlatform(opts);
-  if (opts?.linkOnly && pathTraversesTarget(absSource, dest, caseInsensitive)) {
-    throw new Error(`cannot symlink skill "${slug}" to itself (${dest})`);
-  }
 
   const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
-  assertAllowedHarnessSlug(slug, harnesses);
+  assertAllowedHarnessSlug(slug, harnesses, opts);
   const state = readSkillsState(opts);
   const forceHarnesses = opts?.forceHarnesses ?? !!opts?.overwrite;
   if (!forceHarnesses && harnesses.length > 0) {
@@ -611,7 +648,7 @@ export function installSkillBundle(
   }
 
   const harnesses = opts?.harnesses ?? detectedHarnesses(opts);
-  assertAllowedHarnessSlug(slug, harnesses);
+  assertAllowedHarnessSlug(slug, harnesses, opts);
   const state = readSkillsState(opts);
   if (!opts?.overwrite && harnesses.length > 0) {
     assertNoUnmanagedHarnessConflicts(slug, harnesses, state, opts);
@@ -651,7 +688,7 @@ export function adoptSkill(slug: string, opts?: AdoptOptions): DiscoveredSkill {
   let foundPath: string | null = null;
   let foundHarness: SkillHarnessId | null = null;
   for (const t of candidates) {
-    if (t.id === "claude-code" && slug === "synced") continue;
+    if (isClaudeSyncedTarget(slug, t.skillsDir, opts)) continue;
     const p = path.join(t.skillsDir, slug);
     if (existsSync(p) && readSkillDir(p, slug).meta) {
       foundPath = p;
@@ -664,7 +701,7 @@ export function adoptSkill(slug: string, opts?: AdoptOptions): DiscoveredSkill {
   }
 
   const linkTargets = opts?.harnesses ?? [...new Set([...detectedHarnesses(opts), foundHarness])];
-  assertAllowedHarnessSlug(slug, linkTargets);
+  assertAllowedHarnessSlug(slug, linkTargets, opts);
 
   const symTarget = readSymlinkTarget(foundPath);
   const canonRoot = canonicalSkillsDir(opts);
@@ -742,8 +779,8 @@ export function removeSkill(
   }
 
   const allHarnesses = harnessTargets(opts)
-    .map((t) => t.id)
-    .filter((h) => !(slug === "synced" && h === "claude-code"));
+    .filter((t) => !isClaudeSyncedTarget(slug, t.skillsDir, opts))
+    .map((t) => t.id);
   const unlinked = unlinkSkill(slug, allHarnesses, opts);
 
   let removedCanonical = false;
