@@ -2,7 +2,17 @@
 // A lock file one process holds (control/lockfile.ts): taken once, let go of only by its holder,
 // broken when stale by renaming it aside, and never broken when what was renamed turns out to be
 // another's fresh lock taken in between (put back). The in-between is made by wrapping renameSync.
-import { mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -86,6 +96,53 @@ describe("takeLock", () => {
     held?.release();
     rmSync(file, { force: true });
     expect(() => takeLock(path.join(dir))).toThrow(LockIsFolder);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "a link to a real file is broken as not a file, and never read through or put back",
+    () => {
+      const target = path.join(dir, "elsewhere");
+      writeFileSync(target, `${process.pid} through-a-link\n`);
+      symlinkSync(target, file);
+      const broke: string[] = [];
+      const held = takeLock(file, { broke: (w) => broke.push(w) });
+      expect(held).not.toBeNull();
+      expect(broke).toEqual(["not a file"]);
+      expect(lstatSync(file).isFile()).toBe(true);
+      expect(readFileSync(target, "utf8")).toBe(`${process.pid} through-a-link\n`);
+      held?.release();
+      // A regular file put there between the look and the rename is another's lock: it goes back.
+      symlinkSync(target, file);
+      between.run = (from) => {
+        rmSync(from);
+        writeFileSync(from, `${process.pid} fresh\n`);
+      };
+      expect(takeLock(file)).toBeNull();
+      expect(readFileSync(file, "utf8")).toBe(`${process.pid} fresh\n`);
+      // The link gone from aside before it is looked at: what was renamed was no regular file.
+      rmSync(file);
+      symlinkSync(target, file);
+      between.run = () => {
+        between.lstatGone = true;
+      };
+      const again = takeLock(file);
+      expect(again).not.toBeNull();
+      again?.release();
+      expect(existsSync(target)).toBe(true);
+    },
+  );
+
+  it("a live owner's lock with a time in the future (a clock set back) is kept: only its owner's end breaks it", () => {
+    writeFileSync(file, `${process.pid} ahead\n`);
+    const later = new Date(Date.now() + 3600_000);
+    utimesSync(file, later, later);
+    expect(takeLock(file, { staleMs: 30_000 })).toBeNull();
+    writeFileSync(file, "999999 ahead\n");
+    utimesSync(file, later, later);
+    const broke: string[] = [];
+    const held = takeLock(file, { staleMs: 30_000, broke: (w) => broke.push(w) });
+    expect(broke).toEqual(["its command has ended"]);
+    held?.release();
   });
 
   it("claim mode breaks leftover own-pid, recycled-pid, and pre-boot claims, while keeping a live claim", () => {

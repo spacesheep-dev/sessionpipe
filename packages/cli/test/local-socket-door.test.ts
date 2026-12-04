@@ -50,12 +50,26 @@ describe("local daemon socket door (proto/sessionpipe/v1/local.proto)", () => {
       model: "gpt-5",
       pid: 42,
     },
+    // `sessionpipe trigger resume` for a rule this machine paused itself (CONTROL.md §14.7).
+    { op: "trigger", action: "resume", name: "card-todo" },
   ];
 
   it("accepts every pinned local socket request shape from 0.13–0.19", () => {
     for (const req of validRequests) {
       const got = decodeLocalRequest(JSON.stringify(req));
       expect(got, `request op=${req.op}`).toEqual({ ok: true, request: req });
+    }
+  });
+
+  it("takes a trigger op that resumes a rule by its name, and nothing else", () => {
+    for (const bad of [
+      { op: "trigger", action: "pause", name: "card-todo" },
+      { op: "trigger", action: "resume", name: "Card Todo!" },
+      { op: "trigger", action: "resume" },
+      { op: "trigger", name: "card-todo" },
+    ]) {
+      const got = decodeLocalRequest(JSON.stringify(bad));
+      expect(got.ok, JSON.stringify(bad)).toBe(false);
     }
   });
 

@@ -102,6 +102,16 @@ service TriggerService {
     option (sessionpipe.v1.supports_json) = true;
     option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
   }
+
+  // The one `trigger add` command that makes the rule again, alone on stdout; changes nothing.
+  rpc Line(TriggerServiceLineRequest) returns (TriggerServiceLineResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "trigger line";
+    option (sessionpipe.v1.cli_usage) = "trigger line <name> [--json] (the one trigger add command that makes the rule again, alone on its output; changes nothing)";
+    option (sessionpipe.v1.cli_group) = "Your rules";
+    option (sessionpipe.v1.supports_json) = true;
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
+  }
 }
 
 // Arguments for `sessionpipe triggers`: the same as `triggers status`.
@@ -259,4 +269,19 @@ message TriggerServiceTestRequest {
 message TriggerServiceTestResponse {
   // What the rule would run (config.proto TriggerTestAnswer).
   google.protobuf.Struct answer = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe trigger line`.
+message TriggerServiceLineRequest {
+  // The rule to print as the command that makes it again.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+}
+
+// Result of `sessionpipe trigger line`.
+message TriggerServiceLineResponse {
+  // The line and the words it splits into (config.proto TriggerLine).
+  google.protobuf.Struct line = 1 [(google.api.field_behavior) = REQUIRED];
 }

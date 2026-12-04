@@ -4469,11 +4469,72 @@ export const DOORS: readonly DoorEntry[] = [
         "answer"
       ]
     }
+  },
+  {
+    "id": "TriggerService.Line",
+    "service": "TriggerService",
+    "method": "Line",
+    "summary": "The one `trigger add` command that makes the rule again, alone on stdout; changes nothing.",
+    "description": "The one `trigger add` command that makes the rule again, alone on stdout; changes nothing.",
+    "doors": [
+      "cli"
+    ],
+    "daemon": false,
+    "cli": {
+      "name": "trigger line",
+      "usage": "trigger line <name> [--json] (the one trigger add command that makes the rule again, alone on its output; changes nothing)",
+      "group": "Your rules",
+      "replaces": [],
+      "internal": false,
+      "supports_json": true
+    },
+    "errors": [
+      "not_found"
+    ],
+    "mcp": null,
+    "fields": [
+      {
+        "name": "name",
+        "description": "The rule to print as the command that makes it again.",
+        "required": true,
+        "positional": true,
+        "flag": null,
+        "secret": false,
+        "cli_only": false
+      }
+    ],
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The rule to print as the command that makes it again."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "line"
+      ]
+    }
   }
 ];
 
 export const DOOR_PARENTS: Readonly<Record<string, string>> = {
   "sink": "sink add|list|remove|test (use --help after a subcommand for its options)",
   "control": "control pair|mode|status|keys|off|run (use --help after a subcommand for its options)",
-  "trigger": "trigger add|list|pause|resume|remove|test (use --help after a subcommand for its options)"
+  "trigger": "trigger add|list|pause|resume|remove|test|line (use --help after a subcommand for its options)"
 };

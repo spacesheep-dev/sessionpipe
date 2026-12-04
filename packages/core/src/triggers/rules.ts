@@ -109,12 +109,15 @@ export function expandFolder(folder: string, home: string, platform: NodeJS.Plat
  *  Windows as on macOS and Linux, and the line makes the same rule on another computer. */
 export function ruleFolder(abs: string, home: string, platform: NodeJS.Platform): string {
   const P = platform === "win32" ? path.win32 : path.posix;
-  if (abs === home) return "~";
-  if (!abs.startsWith(home + P.sep)) return abs;
-  return `~/${abs
-    .slice(home.length + 1)
-    .split(P.sep)
-    .join("/")}`;
+  // Resolved (`C:/x` is `C:\x`, a trailing separator dropped but a root's kept), and compared in
+  // one case where the disk ignores case, as the folder's floor compares them.
+  const a = P.resolve(abs);
+  const h = P.resolve(home);
+  const fold = (p: string) => (platform === "win32" || platform === "darwin" ? p.toLowerCase() : p);
+  if (fold(a) === fold(h)) return "~";
+  const under = h.endsWith(P.sep) ? h : h + P.sep;
+  if (!fold(a).startsWith(fold(under))) return a;
+  return `~/${a.slice(under.length).split(P.sep).join("/")}`;
 }
 
 /** A path segment without the trailing dots and spaces Windows ignores. A loop, not a pattern:

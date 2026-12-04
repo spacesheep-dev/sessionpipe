@@ -421,6 +421,24 @@ describe("the switch, and the narrowing commands", () => {
     await run(["trigger", "resume", "nightly"]);
     expect(readRecord(env).rules.nightly?.paused).toBeUndefined();
     expect(text()).toContain("Resumed nightly. Triggers are off");
+    expect(existsSync(path.join(path.dirname(triggerStateFile()), "triggers-state.lock"))).toBe(false);
+    // A daemon that holds the record's claim but doesn't answer (busy): its record is not written.
+    writePrivate(triggerStateFile(), rec);
+    const claim = path.join(path.dirname(triggerStateFile()), "triggers-state.lock");
+    writeFileSync(claim, `${process.ppid} held\n`);
+    expect((await refusal(run(["trigger", "resume", "nightly"]))).message).toBe(
+      "the background service holds the rules' record but didn't answer, so nightly stays paused by this computer: run this again in a moment",
+    );
+    expect(readRecord(env).rules.nightly?.paused).toBeDefined();
+    rmSync(claim);
+    // The record changed while the question waited (the daemon let go of it meanwhile): nothing to take out.
+    await run(["trigger", "resume", "nightly"], {
+      confirm: async () => {
+        writePrivate(triggerStateFile(), { v: 1, rules: {}, waiting: [] });
+        return "yes";
+      },
+    });
+    expect(readRecord(env).rules.nightly).toBeUndefined();
     writePrivate(triggerStateFile(), rec);
     daemon = {};
     await run(["trigger", "resume", "nightly"]);

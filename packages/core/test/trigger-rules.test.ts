@@ -767,4 +767,16 @@ describe("ruleFolder: one spelling on every system (CONTROL.md §14.1)", () => {
     expect(ruleFolder("C:\\Users\\anabel\\work", "C:\\Users\\ana", "win32")).toBe("C:\\Users\\anabel\\work");
     expect(ruleFolder("D:\\work\\acme", "C:\\Users\\ana", "win32")).toBe("D:\\work\\acme");
   });
+  it("compares resolved paths, in one case where the disk ignores case, a root's separator kept", () => {
+    expect(ruleFolder("c:\\users\\alice\\work", "C:\\Users\\Alice", "win32")).toBe("~/work");
+    expect(ruleFolder("c:\\users\\alice", "C:\\Users\\Alice", "win32")).toBe("~");
+    expect(ruleFolder("/users/alice/work", "/Users/Alice", "darwin")).toBe("~/work");
+    expect(ruleFolder("C:/Users/Alice/work", "C:\\Users\\Alice", "win32")).toBe("~/work");
+    expect(ruleFolder("C:\\Users\\Alice\\work", "C:\\Users\\Alice\\", "win32")).toBe("~/work");
+    expect(ruleFolder("C:\\work", "C:\\", "win32")).toBe("~/work");
+    expect(ruleFolder("/home/ana/work/", "/home/ana/", "linux")).toBe("~/work");
+    // Linux tells case apart: another case is another folder.
+    expect(ruleFolder("/home/Ana/work", "/home/ana", "linux")).toBe("/home/Ana/work");
+    expect(ruleFolder("C:/work/acme", "C:\\Users\\Alice", "win32")).toBe("C:\\work\\acme");
+  });
 });
