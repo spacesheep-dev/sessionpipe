@@ -789,10 +789,12 @@ export class TriggerEngine {
         // run's own deadline, refused for what it waits for when that passes.
         running.queued = true;
         w.reason = why;
-        if (!w.told) this.tell(w.cause, { outcome: "taken" });
+        const said = w.told;
         w.told = true;
-        // Its count is on disk from here, as a waiting run's is.
+        // Its count is on disk from here, as a waiting run's is: saved before `taken` is said, so
+        // a crash between the two never leaves a `taken` with no run to give its final ack.
         this.saved();
+        if (!said) this.tell(w.cause, { outcome: "taken" });
       },
       began: (session) => {
         if (gone()) return;
@@ -839,14 +841,15 @@ export class TriggerEngine {
     }
     w.reason = reason;
     this.waits.push(w);
-    if (!w.told) this.tell(w.cause, { outcome: "taken" });
     const said = w.told;
     w.told = true;
-    if (!said)
-      this.deps.log(
-        `trigger ${w.rule}: waits (${reason === "held" ? "a window holds its session" : reason === "busy" ? "its own earlier run is still going" : "the machine's caps on starts are reached"})`,
-      );
+    // On disk before `taken` is said (see `queued`).
     this.saved();
+    if (said) return;
+    this.tell(w.cause, { outcome: "taken" });
+    this.deps.log(
+      `trigger ${w.rule}: waits (${reason === "held" ? "a window holds its session" : reason === "busy" ? "its own earlier run is still going" : "the machine's caps on starts are reached"})`,
+    );
   }
 
   /** A notice's ack: only for a notice this machine received, and one final ack at most. */
