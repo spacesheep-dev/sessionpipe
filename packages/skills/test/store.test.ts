@@ -766,6 +766,83 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     expect(existsSync(path.join(outsideDemo, "SKILL.md"))).toBe(true);
     expect(() => unlinkSkill("demo", ["claude-code"], bridgeHome.env)).toThrow("refusing to remove unmanaged skill");
 
+    // POSIX literal backslash in symlink target (`.agents/skills\demo`) is a filename char, NOT a separator -> unmanaged
+    if (process.platform !== "win32") {
+      const bsHome = makeHome();
+      const bsSrc = writeSkill(path.join(bsHome.home, "src", "demo"), "demo", "Canonical demo");
+      installSkillFromDir(bsSrc, { ...bsHome.env, harnesses: [] });
+      const bsLiteral = writeSkill(path.join(bsHome.home, ".agents", "skills\\demo"), "demo", "Literal backslash");
+      mkdirSync(path.join(bsHome.home, ".claude", "skills"), { recursive: true });
+      symlinkSync("../../.agents/skills\\demo", path.join(bsHome.home, ".claude", "skills", "demo"), "dir");
+      expect(existsSync(path.join(bsLiteral, "SKILL.md"))).toBe(true);
+      expect(
+        discoverSkills(bsHome.env)
+          .find((s) => s.slug === "demo")
+          ?.links.find((l) => l.harness === "claude-code")?.status,
+      ).not.toBe("linked");
+      expect(() => unlinkSkill("demo", ["claude-code"], bsHome.env)).toThrow("refusing to remove unmanaged skill");
+    }
+
+    // linkOnly with `..` traversing symlink (`~/.agents/skills/bridge/../foo` where `bridge -> ~/elsewhere/sub`):
+    // links to the real POSIX-resolved `~/elsewhere/foo` (no ELOOP / no self-destruction), and refuses when resolving to dest
+    const relLinkHome = makeHome();
+    const relElsewhereSub = path.join(relLinkHome.home, "elsewhere", "sub");
+    mkdirSync(relElsewhereSub, { recursive: true });
+    const relElsewhereFoo = writeSkill(path.join(relLinkHome.home, "elsewhere", "foo"), "foo", "Real elsewhere foo");
+    const relCanonFoo = writeSkill(path.join(relLinkHome.home, ".agents", "skills", "foo"), "foo", "Old canon foo");
+    expect(existsSync(path.join(relCanonFoo, "SKILL.md"))).toBe(true);
+    symlinkSync(relElsewhereSub, path.join(relLinkHome.home, ".agents", "skills", "bridge"), dirLinkType);
+    const linkedDotDot = installSkillFromDir(
+      `${path.join(relLinkHome.home, ".agents", "skills", "bridge")}${path.sep}..${path.sep}foo`,
+      { ...relLinkHome.env, slug: "foo", linkOnly: true, overwrite: true, harnesses: [] },
+    );
+    expect(linkedDotDot.description).toBe("Real elsewhere foo");
+    expect(readSymlinkTarget(path.join(relLinkHome.home, ".agents", "skills", "foo"))).toBe(
+      path.join(path.dirname(linkedDotDot.linkedTarget!), "foo"),
+    );
+    expect(existsSync(path.join(relElsewhereFoo, "SKILL.md"))).toBe(true);
+
+    // When `bridge-self/../bar` resolves to dest itself, or `broken-bridge/../bar` falls back to dest -> refused!
+    const relCanonBar = writeSkill(path.join(relLinkHome.home, ".agents", "skills", "bar"), "bar", "Canon bar");
+    mkdirSync(path.join(relLinkHome.home, ".agents", "skills", "sub-real"), { recursive: true });
+    symlinkSync(
+      path.join(relLinkHome.home, ".agents", "skills", "sub-real"),
+      path.join(relLinkHome.home, "bridge-self"),
+      dirLinkType,
+    );
+    expect(() =>
+      installSkillFromDir(`${path.join(relLinkHome.home, "bridge-self")}${path.sep}..${path.sep}bar`, {
+        ...relLinkHome.env,
+        slug: "bar",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+      }),
+    ).toThrow("cannot symlink skill");
+    symlinkSync(
+      path.join(relLinkHome.home, "nonexistent-parent", "sub"),
+      path.join(relLinkHome.home, ".agents", "skills", "broken-bridge"),
+      dirLinkType,
+    );
+    expect(() =>
+      installSkillFromDir(
+        `${path.join(relLinkHome.home, ".agents", "skills", "broken-bridge")}${path.sep}..${path.sep}bar`,
+        {
+          ...relLinkHome.env,
+          slug: "bar",
+          linkOnly: true,
+          overwrite: true,
+          harnesses: [],
+        },
+      ),
+    ).toThrow("cannot symlink skill");
+    expect(existsSync(path.join(relCanonBar, "SKILL.md"))).toBe(true);
+    // Relative sourceDir (non-absolute) works cleanly
+    const relPlain = writeSkill(path.join(relLinkHome.home, "src", "rel-plain"), "rel-plain", "Relative");
+    expect(
+      installSkillFromDir(path.relative(process.cwd(), relPlain), { ...relLinkHome.env, harnesses: [] }).slug,
+    ).toBe("rel-plain");
+
     // Byte-identical managed copy with benign frontmatter warning (missing description) unlinks cleanly without force
     const warnHome = makeHome();
     const warnSrc = path.join(warnHome.home, "src", "warn-copy");
@@ -822,5 +899,18 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     installSkillFromDir(cursorSynced, { ...adoptSyncHome.env, harnesses: ["cursor"], overwrite: true });
     expect(removeSkill("synced", { ...adoptSyncHome.env, removeCanonical: true }).removedCanonical).toBe(true);
     expect(existsSync(path.join(claudeSyncedDir, "SKILL.md"))).toBe(true);
+
+    // Dangling `.codex/skills -> .claude/skills` (before `.claude/skills` exists) still protects reserved slug "synced"
+    const dangAliasHome = makeHome();
+    mkdirSync(path.join(dangAliasHome.home, ".codex"), { recursive: true });
+    symlinkSync(
+      path.join(dangAliasHome.home, ".claude", "skills"),
+      path.join(dangAliasHome.home, ".codex", "skills"),
+      dirLinkType,
+    );
+    const dangSyncedSrc = writeSkill(path.join(dangAliasHome.home, "src", "synced"), "synced", "Synced");
+    expect(() =>
+      installSkillFromDir(dangSyncedSrc, { ...dangAliasHome.env, harnesses: ["codex"], overwrite: true }),
+    ).toThrow('skill slug "synced" is reserved in claude-code');
   });
 });
