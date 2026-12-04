@@ -63,6 +63,7 @@
 | `sessionpipe trigger resume` | Your rules | cli |  | Let a paused rule run again, at this computer's terminal, with a typed yes. |
 | `sessionpipe trigger remove` | Your rules | cli |  | Take one rule away, with what it did. |
 | `sessionpipe trigger test` | Your rules | cli | yes | What a sample notice, or a tick, would run; runs nothing. |
+| `sessionpipe trigger line` | Your rules | cli | yes | The one `trigger add` command that makes the rule again, alone on stdout; changes nothing. |
 
 ### MCP tools (`sessionpipe mcp`)
 

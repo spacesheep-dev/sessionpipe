@@ -15,7 +15,7 @@
 //   nullable                | null
 //   a type of another file  `import type { Name } from "<from>"`, when the file's types are a module
 //                           of their own (config.ts names control.proto's types from v1.ts)
-import { type DescEnum, type DescField, type DescFile, type DescMessage, ScalarType } from "@bufbuild/protobuf";
+import { type DescEnum, type DescField, type DescMessage, ScalarType } from "@bufbuild/protobuf";
 import {
   type Descriptors,
   enumWords,

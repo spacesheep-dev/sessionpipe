@@ -822,6 +822,15 @@ describe("what the second review found", () => {
     expect(fingerprint({ ...card(), subject: "", when: null } as unknown as TriggerRule)).toBe(fingerprint(card()));
     expect(fingerprint(card({ words: "Other." }))).not.toBe(fingerprint(card()));
     expect(fingerprint(card({ level: "edits" }))).not.toBe(fingerprint(card()));
+    // A folder in one spelling: ~ expanded, resolved, and in one case where the disk ignores case.
+    const at = (folder: string, home: string | undefined, p: NodeJS.Platform) => fingerprint(card({ folder }), home, p);
+    expect(at("~/work/acme", "/home/sam", "linux")).toBe(at("/home/sam/work/acme/", "/home/sam", "linux"));
+    expect(at("/home/Sam/work", "/home/sam", "linux")).not.toBe(at("~/work", "/home/sam", "linux"));
+    expect(at("~/work", "/Users/Sam", "darwin")).toBe(at("/users/sam/WORK", "/Users/Sam", "darwin"));
+    const win = "C:\\Users\\Alice";
+    expect(at("~/work/acme", win, "win32")).toBe(at("C:\\Users\\Alice\\work\\acme", win, "win32"));
+    expect(at("~/work/acme", win, "win32")).toBe(at("c:/users/alice/work/acme/", win, "win32"));
+    expect(at("~/work/", undefined, "linux")).toBe(at("~/work", undefined, "linux"));
     // A run that waits through a re-read of the same rule, spelled another way, is still its own.
     const { e, s, take } = rig();
     s.room = false;

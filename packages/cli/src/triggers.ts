@@ -75,6 +75,7 @@ import { installService } from "./control/pair.js";
 import { HEADLESS } from "./control/route.js";
 import {
   harnessSession,
+  lockRecord,
   lockRules,
   type RulesRead,
   readRulesText,
@@ -1190,9 +1191,24 @@ async function resume(p: Parsed, o: TriggerOut, d: TriggerDeps): Promise<void> {
     // else writes its record, and the pause is taken out of it here.
     const said = await d.local({ op: "trigger", action: "resume", name: r.name }, 2000);
     if (!said) {
-      const rec = readRecord(d.env);
-      delete (rec.rules[r.name] as RuleState).paused;
-      writePrivate(triggerStateFile(d.env), rec);
+      // No answer: none runs, or one is busy. The record is written only under the claim a
+      // running daemon holds, so a busy one's record is never written over.
+      const held = lockRecord(d.env);
+      if (!held)
+        throw new Refusal(
+          `the background service holds the rules' record but didn't answer, so ${r.name} stays paused by this computer: run this again in a moment`,
+          "sessionpipe triggers status",
+        );
+      try {
+        const rec = readRecord(d.env);
+        const st = rec.rules[r.name];
+        if (st?.paused) {
+          delete st.paused;
+          writePrivate(triggerStateFile(d.env), rec);
+        }
+      } finally {
+        held.release();
+      }
     } else if (said.op !== "ok") {
       throw new Refusal(
         `the background service couldn't resume ${r.name} (another daemon may hold the rules claim, or the rule isn't paused there)`,

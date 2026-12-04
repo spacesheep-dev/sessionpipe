@@ -22,10 +22,12 @@
 // `<config>/triggers.json` stays exactly what the person confirmed.
 
 import { createHash } from "node:crypto";
+import path from "node:path";
 import {
   type ControlHelloTriggers,
   type ControlNotice,
   type Every,
+  expandFolder,
   firstMatch as firstRule,
   helloTriggers,
   isNoticeSource,
@@ -233,17 +235,22 @@ function canonical(v: unknown): unknown {
   return v === null || v === "" ? undefined : v;
 }
 
-/** A folder in one spelling (`~` expanded against `home`, trailing `/` dropped) so `~/work/acme`
- *  and `/home/sam/work/acme` hash the same (§14.7, *Paused, removed or changed*). */
-function folderKey(f: string, home?: string): string {
-  const abs = home && f.startsWith("~/") ? `${home}${f.slice(1)}` : f;
-  return abs.replace(/\/+$/, "");
+/** A folder in one spelling, so `~/work/acme`, `/home/sam/work/acme/` and, on Windows,
+ *  `C:\Users\Sam\work\acme` hash the same (§14.7, *Paused, removed or changed*): `~` expanded
+ *  against `home` (core's expandFolder), an absolute path resolved in the platform's syntax, and,
+ *  where the disk ignores case (darwin, win32), in one Unicode form and one case, as the folder's
+ *  floor compares them. Without a home, `~` stays as written. */
+function folderKey(f: string, home: string | undefined, platform: NodeJS.Platform): string {
+  const P = platform === "win32" ? path.win32 : path.posix;
+  const abs = home ? expandFolder(f, home, platform) : f;
+  const k = P.isAbsolute(abs) ? P.resolve(abs) : abs.replace(/[\\/]+$/, "");
+  return platform === "win32" || platform === "darwin" ? k.normalize("NFC").toLowerCase() : k;
 }
 
 /** A rule's fingerprint: a hash of what decides what a run of it does (where it comes from and
  *  what it takes, what it runs, where, at which level, with which tools and words), in one
  *  spelling. Its name, its cap and its pause are left out: none of them changes a run. */
-export const fingerprint = (r: TriggerRule, home?: string): string =>
+export const fingerprint = (r: TriggerRule, home?: string, platform: NodeJS.Platform = process.platform): string =>
   createHash("sha256")
     .update(
       JSON.stringify(
@@ -252,7 +259,7 @@ export const fingerprint = (r: TriggerRule, home?: string): string =>
           when: r.when,
           subject: r.subject,
           target: r.target,
-          folder: folderKey(r.folder, home),
+          folder: folderKey(r.folder, home, platform),
           level: r.level,
           tools: r.tools,
           words: r.words,

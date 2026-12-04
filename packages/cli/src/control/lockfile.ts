@@ -4,8 +4,8 @@
 // Made with O_EXCL, so it never follows a link planted there; it holds its owner's token (the pid
 // and a random id), so a release removes only its own lock and a broken lock is told from a fresh
 // one. A lock is stale, and broken, when its owner's process has ended, when it is not a regular
-// file (a dangling link), when its time is in the future, or when it is older than `staleMs`. It
-// is broken by renaming it aside first, so of two processes that find the same stale lock only one
+// file (a link, dangling or not), or when it is older than `staleMs`. A time in the future (a clock
+// set back) never breaks a live owner's lock: two writers would be worse than a wait. It is broken by renaming it aside first, so of two processes that find the same stale lock only one
 // breaks it; what was renamed is checked to be what was judged stale, and put back when it is not.
 import { randomUUID } from "node:crypto";
 import {
@@ -64,6 +64,15 @@ function alive(pid: number): boolean {
     return true;
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Whether `file` is a regular file itself (never followed through a link). */
+function regular(file: string): boolean {
+  try {
+    return lstatSync(file).isFile();
+  } catch {
+    return false;
   }
 }
 
@@ -165,8 +174,10 @@ export function takeLock(
     } catch {
       continue;
     }
-    // What was renamed is what was judged stale, or another's fresh lock, which goes back.
-    if (tokenOf(aside) !== stale.token) {
+    // What was renamed is what was judged stale, or another's fresh lock, which goes back. One
+    // judged not a file (a link, dangling or not) is checked as one, never read through.
+    const same = stale.token === null ? !regular(aside) : tokenOf(aside) === stale.token;
+    if (!same) {
       try {
         linkSync(aside, file);
       } catch {}

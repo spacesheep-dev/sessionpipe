@@ -84,6 +84,13 @@ export function lockRules(env: NodeJS.ProcessEnv = process.env, stale?: (why: st
   });
 }
 
+/** The daemon's claim on its record (`triggers-state.lock`, held by the one daemon that runs the
+ *  rules): a command that writes the record with no daemon answering takes it first, so it never
+ *  writes over the record of a daemon that is running but busy. Null while another holds it. */
+export function lockRecord(env: NodeJS.ProcessEnv = process.env): Held | null {
+  return takeLock(path.join(controlState(env), "triggers-state.lock"), { claim: true });
+}
+
 /** The harness session this command runs inside, by the variable that says so, or null: the
  *  guard `ask on` uses (Claude Code's and Codex's session ids, the daemon's job mark), with
  *  Claude Code's own `CLAUDECODE` beside it (CONTROL.md §14.1). */
