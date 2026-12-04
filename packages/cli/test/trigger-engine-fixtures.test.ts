@@ -6,28 +6,26 @@
 // folder, the harness and the levels it takes, the session a rule continues, the caps on starts,
 // a window that holds a session, the clock, waking, turning off, the machine's own pause.
 //
-// Steps 1 to 6 of §14.7 are not the engine's: the notices step reads the id, the switch, the
-// shape, the expiry, the dedup and the match, then calls `fire`. Here they are done by the test,
-// as that step will do them, with core's functions and the engine's own `firstMatch`; the poll's
-// messages are the command path's. So notice-duplicate, notice-broken-id and notice-bad-shape run
-// here too, and what they check beyond the engine waits for the notices on the wire.
-import { readdirSync, readFileSync } from "node:fs";
+// Steps 1 to 6 of §14.7 are the notices step's (control/notices.ts `takeNotice`): the id, the
+// switch, the shape, the expiry, the 25-hour dedup in its own store and the match, then `fire`, as
+// the daemon's poll does them. The poll's messages are the command path's.
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   checkTriggers,
   type MachineMode,
   type NoticeResult,
-  noticeId,
   noticesIn,
-  parseNotice,
   type StartPermission,
   type TriggerHistoryLine,
   type TriggerPlaces,
   type TriggersFile,
 } from "@sessionpipe/core";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { localDay, zoneOf } from "../src/control/clock.js";
+import { NoticeSeen, takeNotice } from "../src/control/notices.js";
 import { type RunEvents, TriggerEngine, type TriggerJob, type TriggerState } from "../src/control/triggers.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -37,6 +35,9 @@ const files = readdirSync(dir)
   .filter((f) => f.endsWith(".json") && !PURE.has(f))
   .sort();
 const H = 3600_000;
+const tmp = mkdtempSync(path.join(os.tmpdir(), "sp-trigger-fx-"));
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+let cases = 0;
 
 interface Ack {
   id: string;
@@ -149,7 +150,13 @@ function play(c: Case): void {
   // A minute before the first step: what the case starts from was already so.
   let now = Date.parse(c.steps[0]!.asleep ?? c.steps[0]!.at) - 60_000;
   const sessions = structuredClone(c.sessions ?? {});
-  const seen = new Map((c.seen ?? []).map((x) => [`${x.receiver}|${x.id}`, Date.parse(x.at)]));
+  // The machine's dedup store, as the case found it.
+  const seenFile = path.join(tmp, `seen-${++cases}.jsonl`);
+  writeFileSync(
+    seenFile,
+    (c.seen ?? []).map((x) => `${JSON.stringify({ r: x.receiver, i: x.id, t: Date.parse(x.at) })}\n`).join(""),
+  );
+  const seen = new NoticeSeen(seenFile, () => now);
   // The machine's caps on starts, as the daemon counts them (startSession): starts in progress,
   // and starts in a sliding hour, the case's `last_hour` made at its first step's instant.
   let running = c.starts?.running ?? 0;
@@ -297,26 +304,17 @@ function play(c: Case): void {
     if (s.poll) {
       const { notices, left } = noticesIn(s.poll.body);
       for (const raw of notices) {
-        const id = noticeId(raw);
-        if (id === null) continue;
-        if (!file?.on) {
-          acks.push({ id, outcome: "refused", code: "triggers_off" });
-          continue;
-        }
-        const r = parseNotice(raw, now);
-        if (!r.ok) {
-          acks.push(r.code === "expired" ? { id, outcome: "expired" } : { id, outcome: "refused", code: "bad_notice" });
-          continue;
-        }
-        const key = `${s.poll.receiver}|${id}`;
-        if (seen.has(key) && now - (seen.get(key) as number) < 25 * H) {
-          acks.push({ id, outcome: "duplicate" });
-          continue;
-        }
-        seen.set(key, now);
-        const rule = e.firstMatch(s.poll.receiver, r.notice);
-        if (!rule) acks.push({ id, outcome: "no_match" });
-        else e.fire(rule.name, { kind: "notice", receiver: s.poll.receiver, notice: r.notice });
+        const step = takeNotice(raw, {
+          now,
+          on: !!file?.on,
+          seen,
+          receiver: s.poll.receiver,
+          match: (n) => e.firstMatch((s.poll as NonNullable<Step["poll"]>).receiver, n),
+        });
+        expect(step.do, `${where}: nothing is held`).not.toBe("hold");
+        if (step.do === "ack") acks.push({ id: step.id, ...step.result });
+        else if (step.do === "fire")
+          e.fire(step.rule, { kind: "notice", receiver: s.poll.receiver, notice: step.notice });
       }
       const past = (s.poll.body.notices ?? []).slice(50).map((n) => (n as { id: string }).id);
       expect(s.expect.unacked ?? [], where).toEqual(past);

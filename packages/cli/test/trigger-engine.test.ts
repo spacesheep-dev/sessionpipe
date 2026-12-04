@@ -315,6 +315,29 @@ describe("one run", () => {
     expect(s.acks.at(-1)).toEqual({ id: notice().id, outcome: "refused", code: "held" });
     expect(s.saved?.rules.card?.today?.runs).toBe(0);
   });
+  it("a run that waits is on disk before its notice is told taken: a crash between the two loses no final ack", () => {
+    for (const how of ["queued", "window"] as const) {
+      // What the disk had each time a `taken` was said.
+      const atTaken: number[] = [];
+      let disk: TriggerState | undefined;
+      const x = rig({
+        ...(how === "queued" ? { answer: (on: RunEvents) => on.queued("held") } : {}),
+        save: (st) => {
+          disk = structuredClone(st);
+        },
+      });
+      if (how === "window") x.s.session = { held: true, folder: "~/work" };
+      const told = x.s.acks.push.bind(x.s.acks);
+      x.s.acks.push = (...a) => {
+        for (const ack of a) if (ack.outcome === "taken") atTaken.push(disk?.waiting.length ?? 0);
+        return told(...a);
+      };
+      x.e.load(file(card({ target: { continue: SID } })));
+      x.take(notice({ expires_at: "2026-11-24T10:00:00.000Z" }));
+      expect(atTaken, how).toEqual([1]);
+      expect(disk?.waiting[0]?.told, how).toBe(true);
+    }
+  });
   it("a waiting run whose cause does not fit its rule's source is dropped when read", () => {
     const { e, s } = rig({
       saved: {
