@@ -1615,8 +1615,9 @@ export class ControlDaemon {
         return;
       case "trigger":
         // `sessionpipe trigger resume` at the terminal, for a rule this machine paused: the one
-        // thing the CLI can't do in the rules file, since the pause is the daemon's own.
-        this.reply(s, req.action === "resume" && this.liftPause(String(req.name)) ? { op: "ok" } : { op: "none" });
+        // thing the CLI can't do in the rules file, since the pause is the daemon's own. The
+        // socket door let through `resume` and a rule's name alone (local.proto).
+        this.reply(s, this.liftPause(req.name) ? { op: "ok" } : { op: "none" });
         return;
       case "permission": {
         const l = this.liveOf(req.session);
@@ -4614,12 +4615,10 @@ export class ControlDaemon {
       if (this.deps.sdk) {
         const sdk = this.deps.sdk;
         const extra = this.childEnv(r, id);
-        let entered = false;
         const ran = this.slot(async () => {
           // Stopped while it waited for the slot (a cancel, `triggers off`, its deadline): it never
           // starts. Until here it is a run in hand, as a claude -p run is until ownRun's slot.
           if (run.ctl.signal.aborted) return null;
-          entered = true;
           // A session the daemon will hold: from here a Stop is that session's interrupt.
           this.letGo(run);
           const s = sdk.start({
@@ -4635,7 +4634,9 @@ export class ControlDaemon {
           this.picturesSaid(id, got.pictures.length, sent.native ?? 0, "image blocks");
           return sent;
         }, id);
-        const out = await Promise.race([ran, run.stoppedSoon.then(() => (entered ? ran : null))]);
+        // Once it has the slot it is let go of (above), so no Stop finds it as a run in hand again:
+        // a stop that wins this race came while it waited, and it never starts.
+        const out = await Promise.race([ran, run.stoppedSoon.then(() => null)]);
         if (out === null) return this.finish(r, id, UNSTARTED_ACK, sent);
         return this.finish(
           r,

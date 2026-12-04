@@ -939,6 +939,18 @@ describe("nothing a dependency throws wedges the engine", () => {
       expect(s.jobs).toBe(before + 1);
     });
 
+  it("a clock it can't read (a rule no reader let through) is logged at every look; the other rules still tick", () => {
+    const { e, s } = shaky("noted", clock({ start: "codex" }));
+    e.load({ v: 1, on: true, rules: [card({ name: "odd", source: { every: "someday" } }), clock({ start: "codex" })] });
+    const said = "trigger odd: its clock could not be read (RangeError: Invalid time value); the next look tries again";
+    for (const looks of [1, 2]) {
+      s.now += 15 * 60_000 + 1;
+      e.check();
+      expect(s.logs.filter((l) => l === said)).toHaveLength(looks);
+      expect(s.jobs).toBe(looks);
+    }
+  });
+
   it("a throw inside retry leaves every waiting run waiting, and the next look lets them go", () => {
     const { e, s } = shaky("session", clock({ continue: SESSION }));
     s.held = true;
