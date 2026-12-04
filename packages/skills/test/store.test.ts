@@ -23,11 +23,11 @@ import {
   installSkillFromDir,
   linkSkill,
   listCollections,
-  pathTraversesTarget,
   readSkillsState,
   removeSkill,
   unlinkSkill,
   upsertCollection,
+  walkPathToTarget,
   writeSkillsState,
 } from "../src/store.js";
 import { SKILL_LIMITS, type SkillsEnv } from "../src/types.js";
@@ -699,12 +699,72 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
       }),
     ).toThrow("cannot symlink skill");
 
-    // pathTraversesTarget fails closed on symlink hop limit
+    // walkPathToTarget fails closed on symlink hop limit (traverse=true, resolve=false) and handles relative paths
     const loopA = path.join(travHome.home, "loop-a");
     const loopB = path.join(travHome.home, "loop-b");
     symlinkSync(loopB, loopA, dirLinkType);
     symlinkSync(loopA, loopB, dirLinkType);
-    expect(pathTraversesTarget(loopA, destY, false, 4)).toBe(true);
+    expect(walkPathToTarget(loopA, destY, false, "traverse", 4)).toBe(true);
+    expect(walkPathToTarget(loopA, destY, false, "resolve", 4)).toBe(false);
+    expect(walkPathToTarget(path.relative(process.cwd(), destY), destY, false, "traverse")).toBe(true);
+
+    // Raw `..` traversal: both symlink `ext -> dest/out/../../real` AND direct `dest/../bar` are blocked
+    const realSkill = writeSkill(path.join(travHome.home, "real-out"), "y", "Real");
+    const extDotDot = path.join(travHome.home, "ext-dotdot");
+    symlinkSync(`${destY}${path.sep}alias${path.sep}..${path.sep}..${path.sep}real-out`, extDotDot, dirLinkType);
+    expect(() =>
+      installSkillFromDir(extDotDot, {
+        ...travHome.env,
+        slug: "y",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+      }),
+    ).toThrow("cannot symlink skill");
+    const barBesideZ = writeSkill(path.join(travHome.home, "data", "bar"), "z", "Bar");
+    expect(existsSync(path.join(barBesideZ, "SKILL.md"))).toBe(true);
+    expect(() =>
+      installSkillFromDir(`${destZ}${path.sep}..${path.sep}bar`, {
+        ...travHome.env,
+        slug: "z",
+        linkOnly: true,
+        overwrite: true,
+        harnesses: [],
+      }),
+    ).toThrow("cannot symlink skill");
+    expect(existsSync(path.join(realSkill, "SKILL.md"))).toBe(true);
+
+    // Multi-hop managed link `harness -> alias -> canonical -> external` IS managed (discover="linked", unlink succeeds)
+    const chainHome = makeHome();
+    const chainExt = writeSkill(path.join(chainHome.home, "ext-chain-src"), "chain-s", "Chain");
+    installSkillFromDir(chainExt, { ...chainHome.env, slug: "chain-s", linkOnly: true, harnesses: [] });
+    const midAlias = path.join(chainHome.home, "mid-alias");
+    symlinkSync(path.join(chainHome.home, ".agents", "skills", "chain-s"), midAlias, dirLinkType);
+    mkdirSync(path.join(chainHome.home, ".claude", "skills"), { recursive: true });
+    symlinkSync(midAlias, path.join(chainHome.home, ".claude", "skills", "chain-s"), dirLinkType);
+    expect(
+      discoverSkills(chainHome.env)
+        .find((s) => s.slug === "chain-s")
+        ?.links.find((l) => l.harness === "claude-code")?.status,
+    ).toBe("linked");
+    expect(unlinkSkill("chain-s", ["claude-code"], chainHome.env)).toEqual(["claude-code"]);
+
+    // Relative symlink `harness -> bridge/../demo` where `bridge -> /elsewhere/sub` lands OUTSIDE canonical -> unmanaged!
+    const bridgeHome = makeHome();
+    const elsewhereSub = path.join(bridgeHome.home, "elsewhere", "sub");
+    mkdirSync(elsewhereSub, { recursive: true });
+    const outsideDemo = writeSkill(path.join(bridgeHome.home, "elsewhere", "demo"), "demo", "Outside demo");
+    const canonDemoSrc = writeSkill(path.join(bridgeHome.home, "src", "demo"), "demo", "Canonical demo");
+    installSkillFromDir(canonDemoSrc, { ...bridgeHome.env, harnesses: [] });
+    symlinkSync(elsewhereSub, path.join(bridgeHome.home, ".agents", "skills", "bridge"), dirLinkType);
+    mkdirSync(path.join(bridgeHome.home, ".claude", "skills"), { recursive: true });
+    symlinkSync(
+      `..${path.sep}..${path.sep}.agents${path.sep}skills${path.sep}bridge${path.sep}..${path.sep}demo`,
+      path.join(bridgeHome.home, ".claude", "skills", "demo"),
+      dirLinkType,
+    );
+    expect(existsSync(path.join(outsideDemo, "SKILL.md"))).toBe(true);
+    expect(() => unlinkSkill("demo", ["claude-code"], bridgeHome.env)).toThrow("refusing to remove unmanaged skill");
 
     // Byte-identical managed copy with benign frontmatter warning (missing description) unlinks cleanly without force
     const warnHome = makeHome();
@@ -723,13 +783,20 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
     expect(unlinkSkill("warn-copy", ["claude-code"], warnHome.env)).toEqual(["claude-code"]);
 
     // 16. adoptSkill refuses reserved slug "synced" in claude-code BEFORE moving or deleting source files,
-    //     and never matches ~/.claude/skills/synced as a candidate when adopting to another harness
+    //     never matches ~/.claude/skills/synced as a candidate, AND protects it when another harness aliases .claude/skills
     const adoptSyncHome = makeHome();
     const claudeSyncedDir = writeSkill(path.join(adoptSyncHome.home, ".claude", "skills", "synced"), "synced", "C");
-    expect(() => adoptSkill("synced", { ...adoptSyncHome.env, harnesses: ["codex"] })).toThrow(
+    mkdirSync(path.join(adoptSyncHome.home, ".codex"), { recursive: true });
+    symlinkSync(
+      path.join(adoptSyncHome.home, ".claude", "skills"),
+      path.join(adoptSyncHome.home, ".codex", "skills"),
+      dirLinkType,
+    );
+    expect(() => adoptSkill("synced", { ...adoptSyncHome.env, harnesses: ["cursor"] })).toThrow(
       'skill "synced" not found in any searched harness directory',
     );
     expect(existsSync(path.join(claudeSyncedDir, "SKILL.md"))).toBe(true);
+    expect(discoverSkills(adoptSyncHome.env).some((s) => s.slug === "synced")).toBe(false);
 
     const cursorSynced = writeSkill(path.join(adoptSyncHome.home, ".cursor", "skills", "synced"), "synced", "Local");
     expect(() =>
@@ -739,7 +806,21 @@ describe("install, discover, link, unlink, adopt, and remove", () => {
         harnesses: ["claude-code"],
       }),
     ).toThrow('skill slug "synced" is reserved in claude-code');
+    expect(() =>
+      adoptSkill("synced", {
+        ...adoptSyncHome.env,
+        fromHarness: "cursor",
+        harnesses: ["codex"],
+      }),
+    ).toThrow('skill slug "synced" is reserved in claude-code');
+    expect(() =>
+      installSkillFromDir(cursorSynced, { ...adoptSyncHome.env, harnesses: ["codex"], overwrite: true }),
+    ).toThrow('skill slug "synced" is reserved in claude-code');
     expect(existsSync(path.join(cursorSynced, "SKILL.md"))).toBe(true);
     expect(existsSync(path.join(adoptSyncHome.home, ".agents", "skills", "synced"))).toBe(false);
+    // Installing "synced" for cursor and removing it leaves aliased .codex/skills -> .claude/skills/synced intact
+    installSkillFromDir(cursorSynced, { ...adoptSyncHome.env, harnesses: ["cursor"], overwrite: true });
+    expect(removeSkill("synced", { ...adoptSyncHome.env, removeCanonical: true }).removedCanonical).toBe(true);
+    expect(existsSync(path.join(claudeSyncedDir, "SKILL.md"))).toBe(true);
   });
 });

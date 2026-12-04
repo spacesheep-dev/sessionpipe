@@ -171,7 +171,7 @@ export function syncGitCollection(repoInput: string, opts?: SyncGitOptions): Syn
       if (hasUnsafeScanProblem(scanned.problems)) {
         throw new Error(`invalid skill "${d.slug}" in repository: ${scanned.problems.join("; ")}`);
       }
-      assertAllowedHarnessSlug(d.slug, harnesses);
+      assertAllowedHarnessSlug(d.slug, harnesses, opts);
       const sameCollection = prevState.skills[d.slug]?.collectionId === collectionId;
       const overwriteCanonical = opts?.overwrite ?? sameCollection;
       const dest = path.join(canonRoot, d.slug);
