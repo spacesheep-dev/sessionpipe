@@ -284,7 +284,9 @@ describe.skipIf(!unix)("trigger runs, through the ask path", () => {
     expect(await ask(sock, { op: "trigger", action: "resume", name: "gone" }, 2000)).toEqual({ op: "ok" });
     expect(record().rules.gone?.paused).toBeUndefined();
     expect(await ask(sock, { op: "trigger", action: "resume", name: "gone" }, 2000)).toEqual({ op: "none" });
-    expect(await ask(sock, { op: "trigger", action: "pause", name: "gone" } as never, 2000)).toEqual({ op: "none" });
+    // Any other action is no request at all: local.proto's door closes the connection unanswered.
+    expect(await ask(sock, { op: "trigger", action: "pause", name: "gone" } as never, 2000)).toBeNull();
+    expect(await ask(sock, { op: "trigger", action: "resume", name: "Gone!" } as never, 2000)).toBeNull();
   });
 
   it("triggers off stops a running triggered turn, as a cancel would", async () => {
