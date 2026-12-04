@@ -45,6 +45,7 @@ import {
   readConfig,
   realFolderProblem,
   realPath,
+  ruleFolder,
   type StartPermission,
   sampleNotice,
   stateDir,
@@ -770,14 +771,14 @@ function buildRule(p: Parsed, d: TriggerDeps, h: Here, f: TriggersFile) {
       );
     if (given !== undefined && realPath(path.resolve(untilde(given, home))) !== realPath(there))
       throw new Refusal(
-        `that session runs in ${visible(tilde(there, home))}, and a rule that continues a session runs in the session's own folder: leave --folder out, or name ${visible(tilde(there, home))}`,
+        `that session runs in ${visible(ruleFolder(there, home, process.platform))}, and a rule that continues a session runs in the session's own folder: leave --folder out, or name ${visible(ruleFolder(there, home, process.platform))}`,
         "",
       );
     given = there;
   }
   if (!given) throw new Refusal("a rule names the folder it runs in: --folder <dir>", "sessionpipe trigger add --help");
   const abs = path.resolve(untilde(given, home));
-  const folder = tilde(abs, home);
+  const folder = ruleFolder(abs, home, process.platform);
   // The definition's floor (§14.1), on real paths as the background service checks it at every
   // run: never the home folder or one that holds it, sessionpipe's own folders, a harness's own,
   // a dot-folder in the home folder, ~/Library; a link into one of them is caught for what it is.
