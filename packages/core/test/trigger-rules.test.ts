@@ -22,6 +22,7 @@ import {
   matchNotice,
   parseEvery,
   readTriggers,
+  ruleFolder,
   ruleWords,
   sampleNotice,
   type TriggerPlaces,
@@ -750,5 +751,20 @@ describe("describeRule says what a level means where its word would mislead", ()
     expect(
       describeRule(rule({ target: { start: "codex" }, level: "read" }), { width: Number.POSITIVE_INFINITY }).lines[0],
     ).not.toContain("Codex");
+  });
+});
+
+describe("ruleFolder: one spelling on every system (CONTROL.md §14.1)", () => {
+  it("writes ~ and ~/… with / between segments, and leaves a folder outside home as it is", () => {
+    expect(ruleFolder("/home/ana", "/home/ana", "linux")).toBe("~");
+    expect(ruleFolder("/home/ana/work/acme", "/home/ana", "darwin")).toBe("~/work/acme");
+    expect(ruleFolder("/home/anabel/work", "/home/ana", "linux")).toBe("/home/anabel/work");
+    expect(ruleFolder("/srv/work", "/home/ana", "linux")).toBe("/srv/work");
+    // A backslash is a character of a name on macOS and Linux, never a separator.
+    expect(ruleFolder("/home/ana/a\\b", "/home/ana", "linux")).toBe("~/a\\b");
+    expect(ruleFolder("C:\\Users\\ana", "C:\\Users\\ana", "win32")).toBe("~");
+    expect(ruleFolder("C:\\Users\\ana\\work\\acme", "C:\\Users\\ana", "win32")).toBe("~/work/acme");
+    expect(ruleFolder("C:\\Users\\anabel\\work", "C:\\Users\\ana", "win32")).toBe("C:\\Users\\anabel\\work");
+    expect(ruleFolder("D:\\work\\acme", "C:\\Users\\ana", "win32")).toBe("D:\\work\\acme");
   });
 });

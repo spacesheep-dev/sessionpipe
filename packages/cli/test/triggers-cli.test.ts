@@ -1284,7 +1284,8 @@ describe("the rules' lock", () => {
   it("another command holding it: every writer refuses and writes nothing", async () => {
     writeRules({ v: 1, on: false, rules: [clock, { ...card, paused: true }] });
     const before = readFileSync(triggersFile(), "utf8");
-    writeFileSync(lock(), "1\n");
+    // Held by a process that is running on every system: this one (pid 1 is none on Windows).
+    writeFileSync(lock(), `${process.pid}\n`);
     const said = "Another sessionpipe command is changing the rules. Run it again.";
     for (const argv of [
       ["trigger", "add", "x", "--every", "day 03:00", "--start", "codex", "--folder", "~/work/acme", "--words", "go"],
@@ -1363,7 +1364,8 @@ describe("the rules' lock", () => {
   });
   it("one left by a command that ended is broken, said, and the change is written; it is let go after", async () => {
     writeRules({ v: 1, on: true, rules: [clock] });
-    writeFileSync(lock(), "1\n");
+    // Its owner still runs (this process), so only its age breaks it, on every system.
+    writeFileSync(lock(), `${process.pid}\n`);
     const old = new Date(Date.now() - 60_000);
     utimesSync(lock(), old, old);
     await run(["trigger", "pause", "monday-report"]);

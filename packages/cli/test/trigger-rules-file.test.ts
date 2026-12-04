@@ -24,7 +24,7 @@ let env: NodeJS.ProcessEnv;
 const unix = process.platform !== "win32";
 
 beforeEach(() => {
-  tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), "sp-rules-")));
+  tmp = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "sp-rules-")));
   env = { SESSIONPIPE_CONFIG: path.join(tmp, "config", "config.json"), SESSIONPIPE_STATE: path.join(tmp, "state") };
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
@@ -116,7 +116,7 @@ describe("a folder on the allowlist", () => {
     expect(allowedIn(path.join(work, "gone"), [work])).toBeNull();
     expect(allowedIn("work", [work])).toBeNull();
     expect(allowedIn(path.join(work, "acme"), [path.join(tmp, "nowhere")])).toBeNull();
-    expect(allowedIn("~", [os.homedir()])).toBe(realpathSync(os.homedir()));
+    expect(allowedIn("~", [os.homedir()])).toBe(realpathSync.native(os.homedir()));
   });
 });
 

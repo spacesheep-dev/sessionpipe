@@ -103,6 +103,20 @@ export function expandFolder(folder: string, home: string, platform: NodeJS.Plat
   return folder === "~" ? home : /^~[\\/]/.test(folder) ? P.join(home, folder.slice(2)) : folder;
 }
 
+/** A folder as a rule writes it (§14.1): `~`, or `~/…` with `/` between its segments, when it is
+ *  `home` or under it; the absolute path as it is otherwise. One spelling on every system, so the
+ *  rules file, what `trigger add` shows and the line `trigger line` prints read the same on
+ *  Windows as on macOS and Linux, and the line makes the same rule on another computer. */
+export function ruleFolder(abs: string, home: string, platform: NodeJS.Platform): string {
+  const P = platform === "win32" ? path.win32 : path.posix;
+  if (abs === home) return "~";
+  if (!abs.startsWith(home + P.sep)) return abs;
+  return `~/${abs
+    .slice(home.length + 1)
+    .split(P.sep)
+    .join("/")}`;
+}
+
 /** A path segment without the trailing dots and spaces Windows ignores. A loop, not a pattern:
  *  `/[. ]+$/` tries again from every dot and space of a long run that does not reach the end. */
 function untailed(seg: string): string {
