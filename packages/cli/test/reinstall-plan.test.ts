@@ -4159,12 +4159,50 @@ describe("standalone (`install.sh`) and Homebrew installs", () => {
         typed: APP,
         home: null,
       }),
-      facts({ npm: false }),
+      facts({ npm: false, hooks: { version: OLD, wrong: [] }, daemon: { pid: 100, version: OLD, byHand: false } }),
     );
     expect(refused(pOldSt)).toEqual({
       error: `the standalone install in ~/.local/share/sessionpipe/app is ${OLD}, and ${NEW} is out. Nothing was changed. Update it, then run this again`,
       next: "curl -fsSL https://sessionpipe.org/install.sh | sh",
     });
+
+    // Outdated standalone or Homebrew WITH leftover npm copies still cleans up the leftovers and adds an update note
+    const oldLeftover = copy(LOCAL, {
+      where: "~/.local",
+      version: "1.0.0",
+      bins: [],
+      wrong: "npm's link to it is gone",
+      uses: [],
+    });
+    const pOldStCleanup = plan(
+      inv({
+        copies: [standalone({ version: OLD }), oldLeftover],
+        onPath: [{ file: bin(LOCAL), dir: APP }],
+        typed: APP,
+        home: null,
+      }),
+      facts({ npm: false, hooks: { version: OLD, wrong: [] }, daemon: { pid: 100, version: OLD, byHand: false } }),
+    );
+    expect(pOldStCleanup.refuse).toBeNull();
+    expect(pOldStCleanup.stays).toBe(`${OLD} in ~/.local/share/sessionpipe/app (standalone install)`);
+    expect(does(pOldStCleanup)).toEqual([`remove ${oldLeftover.dir}`, "prove"]);
+    expect(pOldStCleanup.notes).toEqual([
+      `${NEW} is out: update with \`curl -fsSL https://sessionpipe.org/install.sh | sh\`.`,
+    ]);
+
+    const pOldBrewCleanup = plan(
+      inv({
+        copies: [homebrew({ version: OLD }), oldLeftover],
+        onPath: [{ file: bin(BREW), dir: BREW_CELLAR }],
+        typed: BREW_CELLAR,
+        home: null,
+      }),
+      facts({ npm: false, hooks: { version: OLD, wrong: [] }, daemon: { pid: 100, version: OLD, byHand: false } }),
+    );
+    expect(pOldBrewCleanup.refuse).toBeNull();
+    expect(pOldBrewCleanup.stays).toBe(`${OLD} in ${BREW_CELLAR} (Homebrew)`);
+    expect(does(pOldBrewCleanup)).toEqual([`remove ${oldLeftover.dir}`, "prove"]);
+    expect(pOldBrewCleanup.notes).toEqual([`${NEW} is out: update with \`brew upgrade sessionpipe\`.`]);
 
     const pBrokenBrew = plan(
       inv({
@@ -4206,7 +4244,7 @@ describe("standalone (`install.sh`) and Homebrew installs", () => {
         typed: BREW_CELLAR,
         home: null,
       }),
-      facts({ npm: false }),
+      facts({ npm: false, hooks: { version: OLD, wrong: [] }, daemon: { pid: 100, version: OLD, byHand: false } }),
     );
     expect(refused(pOldBrew)).toEqual({
       error: `the copy Homebrew keeps in ${BREW_CELLAR} is ${OLD}, and ${NEW} is out. Nothing was changed. Upgrade it with Homebrew, then run this again`,

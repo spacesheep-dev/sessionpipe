@@ -329,6 +329,7 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
   let stays: string | null;
   let there: Copy | undefined;
   let needUse = true;
+  let managedNote: string | null = null;
   if (managed) {
     const formula = homebrewFormula(path.join(managed.dir, "dist")) ?? "sessionpipe";
     const label = managed.managed === "standalone" ? "the standalone install" : "the copy Homebrew keeps";
@@ -342,7 +343,9 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
           : `brew reinstall ${formula}`,
       );
     const ver = managed.version as string;
-    if (known && isNewer(known, ver))
+    const repairWork = live.length > 0 || inv.dangling.length > 0 || !hooksFine || !serviceFine;
+    const outdated = known !== null && isNewer(known, ver);
+    if (outdated && !repairWork)
       return stop(
         `${label} in ${managed.where} is ${ver}, and ${known} is out. Nothing was changed. ${
           managed.managed === "standalone" ? "Update it" : "Upgrade it with Homebrew"
@@ -359,6 +362,12 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
         `sessionpipe ${ahead} is on this computer, newer than ${label} (${ver}): a reinstall would move it back. Nothing was changed`,
         "sessionpipe doctor",
       );
+    if (outdated)
+      managedNote = `${known} is out: update with \`${
+        managed.managed === "standalone"
+          ? "curl -fsSL https://sessionpipe.org/install.sh | sh"
+          : `brew upgrade ${formula}`
+      }\`.`;
     targetVer = ver;
     at = managed.dir;
     stays = `${ver} in ${managed.where} (${managed.managed === "standalone" ? "standalone install" : "Homebrew"})`;
@@ -574,6 +583,7 @@ export function plan(inv: Inventory, f: Facts, show: (p: string) => string = (p)
             `npm couldn't be asked whether ${targetVer} is the newest release: ${(f.latest as { error: string }).error}.`,
           ]
         : []),
+      ...(managedNote ? [managedNote] : []),
     ],
   };
 }
