@@ -324,6 +324,37 @@ process.exit(Number(codes[0]));
     expect((times[2] as number) - (times[1] as number)).toBeGreaterThanOrEqual(60);
     expect((times[3] as number) - (times[2] as number)).toBeGreaterThanOrEqual(130);
   }, 30_000);
+
+  it("neutralizes Unicode line terminators in label comments and round-trips U+2028/U+2029 in service JSON", async () => {
+    const script = standIn(home);
+    writeFileSync(path.join(home, "codes"), "0");
+    const maliciousLabel = "org.sessionpipe.x\u2028process.exit(42)";
+    const text = launcherText({
+      description: "line\u2028break\u2029desc",
+      label: maliciousLabel,
+      node: process.execPath,
+      argv: [process.execPath, script, "arg\u2028one\u2029two"],
+      env: { SP_NOTE: "env\u2028val\u2029end" },
+      log: path.join(home, "u2028.log"),
+    });
+    // The comment header must not contain raw U+2028/U+2029 line terminators.
+    const commentLines = text.split("\n").slice(0, 5).join("\n");
+    expect(commentLines).not.toMatch(/[\u2028\u2029]/);
+    // The JSON line escapes U+2028/U+2029 so launched(), serviceArgv(), and serviceEnvironment() round-trip cleanly.
+    expect(launched(text)).toEqual({
+      label: maliciousLabel,
+      node: process.execPath,
+      argv: [process.execPath, script, "arg\u2028one\u2029two"],
+      env: { SP_NOTE: "env\u2028val\u2029end" },
+      log: path.join(home, "u2028.log"),
+    });
+    expect(serviceArgv(text)).toEqual([process.execPath, script, "arg\u2028one\u2029two"]);
+    expect(serviceEnvironment(text)).toEqual({ SESSIONPIPE_SERVICE: "schtasks", SP_NOTE: "env\u2028val\u2029end" });
+    // Executing the generated launcher does NOT run injected `process.exit(42)` — it runs the service and exits 0.
+    const file = path.join(home, "safe-u2028.cjs");
+    writeFileSync(file, text);
+    expect((await run(file)).code).toBe(0);
+  }, 30_000);
 });
 
 describe("the task", () => {
@@ -334,6 +365,13 @@ describe("the task", () => {
     expect(taskArguments("C:\\Program Files\\node\\", "C:\\s\\l.cjs")).toBe(
       '--headless "C:\\Program Files\\node\\\\" C:\\s\\l.cjs',
     );
+    expect(taskArguments("C:\\Program Files\\node\\\\", "C:\\s\\l.cjs")).toBe(
+      '--headless "C:\\Program Files\\node\\\\\\\\" C:\\s\\l.cjs',
+    );
+    // Linear-time trailing-backslash quoting: no ReDoS on pathological inputs.
+    const t0 = performance.now();
+    expect(taskArguments(` ${"\\".repeat(10_000)}a`, "C:\\s\\l.cjs")).toContain('a"');
+    expect(performance.now() - t0).toBeLessThan(20);
     const xml = taskXml({ description: 'a <board> & "more"\nhere', user: "DESK\\misha", node: NODE, launcher: file });
     expect(xml).toBe(`<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -362,16 +400,20 @@ describe("the task", () => {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>conhost.exe</Command>
+      <Command>C:\\Windows\\System32\\conhost.exe</Command>
       <Arguments>--headless &quot;C:\\Program Files\\nodejs\\node.exe&quot; &quot;C:\\Users\\Misha K\\AppData\\Local\\sessionpipe\\service\\org.sessionpipe.gui.cjs&quot;</Arguments>
       <WorkingDirectory>C:\\Users\\Misha K\\AppData\\Local\\sessionpipe\\service</WorkingDirectory>
     </Exec>
   </Actions>
 </Task>
 `);
-    // UTF-16 with a byte-order mark, and Windows line ends.
+    expect(
+      taskXml({ description: "d", user: "u", node: NODE, launcher: file, conhost: "D:\\Win\\System32\\conhost.exe" }),
+    ).toContain("<Command>D:\\Win\\System32\\conhost.exe</Command>");
+    // UTF-16 with a byte-order mark, and Windows line ends (CRLF-idempotent).
     const bytes = taskXmlBytes("a\nb");
     expect([...bytes]).toEqual([0xff, 0xfe, 0x61, 0, 0x0d, 0, 0x0a, 0, 0x62, 0]);
+    expect([...taskXmlBytes("a\r\nb")]).toEqual([...bytes]);
   });
 
   it("a path the command line can't carry is named", () => {
@@ -381,6 +423,8 @@ describe("the task", () => {
     expect(unsafeWord(["a", "b\nc"])).toBe("b\nc");
     expect(unsafeWord(["a", "b\0c"])).toBe("b\0c");
     expect(unsafeWord(["a", "b\tc"])).toBe("b\tc");
+    expect(unsafeWord(["a", "b\u2028c"])).toBe("b\u2028c");
+    expect(unsafeWord(["a", "b\u2029c"])).toBe("b\u2029c");
     expect(unsafeWord(["a", ""])).toBe("");
   });
 
@@ -446,18 +490,25 @@ describe("the processes a task started", () => {
 
   it("the headless conhost and the launcher are the task's, and what the launcher runs is the daemon", () => {
     const all = parseProcs(JSON.stringify(RUNNING));
-    expect(taskProcs(all, L, NODE)).toEqual({ roots: [900, 910], daemon: 920 });
+    expect(taskProcs(all, L, NODE)).toEqual({ roots: [900, 910], conhosts: [900], launchers: [910], daemon: 920 });
     // Windows reads a path whatever its case, with either slash.
     expect(taskProcs(all, L.toUpperCase().replace(/\\/g, "/"), NODE.toLowerCase())).toEqual({
       roots: [900, 910],
+      conhosts: [900],
+      launchers: [910],
       daemon: 920,
     });
     // After `schtasks /End` conhost is gone and the launcher is still there.
-    expect(taskProcs(all.slice(2), L, NODE)).toEqual({ roots: [910], daemon: 920 });
+    expect(taskProcs(all.slice(2), L, NODE)).toEqual({ roots: [910], conhosts: [], launchers: [910], daemon: 920 });
     // Between two runs of the service the launcher runs nothing.
-    expect(taskProcs(all.slice(0, 3), L, NODE)).toEqual({ roots: [900, 910], daemon: null });
+    expect(taskProcs(all.slice(0, 3), L, NODE)).toEqual({
+      roots: [900, 910],
+      conhosts: [900],
+      launchers: [910],
+      daemon: null,
+    });
     // With no launcher file to say which node runs it, only conhost is told to be ours.
-    expect(taskProcs(all, L, null)).toEqual({ roots: [900], daemon: null });
+    expect(taskProcs(all, L, null)).toEqual({ roots: [900], conhosts: [900], launchers: [], daemon: null });
     // Another label's task, an editor with the launcher open, another node on that file
     // with more words, and a conhost that isn't headless are nobody's to stop.
     const others = parseProcs(
@@ -475,7 +526,7 @@ describe("the processes a task started", () => {
         { ProcessId: 8, ParentProcessId: 2, Name: "node.exe", CommandLine: "" },
       ]),
     );
-    expect(taskProcs(others, L, NODE)).toEqual({ roots: [], daemon: null });
+    expect(taskProcs(others, L, NODE)).toEqual({ roots: [], conhosts: [], launchers: [], daemon: null });
   });
 });
 
@@ -520,19 +571,21 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
     expect(existsSync(xml)).toBe(false);
   });
 
-  it("whose logon it is: the shell's domain and name, else the name given, else this account's", () => {
+  it("whose logon it is: explicit user wins, else shell domain+name, else USERNAME, else this account's", () => {
     const user = (o: { shell?: NodeJS.ProcessEnv; user?: string }) => {
       const w = windows();
       installService({ ...SPEC, ...o, home, platform: "win32", exec: w.exec, shell: o.shell ?? {} });
       return /<UserId>([^<]*)<\/UserId>/.exec((Object.values(w.written)[0] as Buffer).toString("utf16le"))?.[1];
     };
+    expect(user({ shell: { USERDOMAIN: "DESK", USERNAME: "misha" }, user: "explicit" })).toBe("explicit");
     expect(user({ shell: { USERDOMAIN: "DESK", USERNAME: "misha" } })).toBe("DESK\\misha");
     expect(user({ shell: { userdomain: "DESK", username: "misha" } })).toBe("DESK\\misha");
+    expect(user({ shell: { USERNAME: "misha" } })).toBe("misha");
     expect(user({ shell: { USERNAME: "misha" }, user: "given" })).toBe("given");
     expect(user({})).toBe(os.userInfo().username);
   });
 
-  it("a task that is running is replaced: ended, what it started stopped by its own ids, registered and run", () => {
+  it("a task that is running is replaced: launcher stopped first, then task ended, registered and run", () => {
     mkdirSync(path.dirname(launcher()), { recursive: true });
     writeFileSync(launcher(), serviceFiles({ ...SPEC, home }).launcher.text);
     const procs = [
@@ -548,11 +601,11 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
     const w = windows({ state: 4, procs });
     const next = { ...SPEC, argv: [NODE, "C:\\gui2\\server.js"] };
     expect(installService({ ...next, home, platform: "win32", exec: w.exec, shell: w.shell }).manager).toBe("schtasks");
+    // Launcher (910) is stopped directly before /End; conhost (900) is NOT passed to taskkill after /End.
     expect(w.ran.map((c) => c.split(" /XML")[0])).toEqual([
       "powershell <look>",
-      "schtasks.exe /End /TN \\sessionpipe\\org.sessionpipe.gui",
-      "taskkill.exe /PID 900 /T /F",
       "taskkill.exe /PID 910 /T /F",
+      "schtasks.exe /End /TN \\sessionpipe\\org.sessionpipe.gui",
       "schtasks.exe /Create /TN \\sessionpipe\\org.sessionpipe.gui",
       "schtasks.exe /Run /TN \\sessionpipe\\org.sessionpipe.gui",
     ]);
@@ -596,27 +649,63 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
     }
   });
 
-  it("a task schtasks won't take: the launcher stays where there was none, and the one from before goes back", () => {
+  it("a task schtasks won't take: restores launcher and previous task XML, and restarts identical running tasks", () => {
     const w = windows({ refuse: ["/Create"] });
     const r = installService({ ...SPEC, home, platform: "win32", exec: w.exec, shell: {} });
     expect(r).toMatchObject({ manager: null, unreachable: launcher() });
     expect(r.restored).toBeUndefined();
     expect(w.ran.at(-1)).toContain("schtasks.exe /Create");
     expect(existsSync(path.join(path.dirname(launcher()), "org.sessionpipe.gui.xml"))).toBe(false);
-    // Another one, refused when it is run: the file from before is back, and run again.
+    // Another one with a new node, refused at /Run after /Create succeeded: restores BOTH
+    // the previous launcher AND re-registers the previous task XML (with old node), then runs it.
     const old = readFileSync(launcher(), "utf8");
     const again = windows({ state: 3, refuse: ["/Run"] });
-    const next = { ...SPEC, argv: [NODE, "C:\\gui2\\server.js"] };
+    const nextNode = "C:\\Program Files\\nodejs2\\node.exe";
+    const next = { ...SPEC, node: nextNode, argv: [nextNode, "C:\\gui2\\server.js"] };
     expect(installService({ ...next, home, platform: "win32", exec: again.exec, shell: {} })).toMatchObject({
       manager: null,
       unreachable: launcher(),
       restored: true,
     });
     expect(readFileSync(launcher(), "utf8")).toBe(old);
-    expect(again.ran.slice(-2).map((c) => c.split(" ")[1])).toEqual(["/Run", "/Run"]);
+    expect(again.ran.slice(-3).map((c) => c.split(" ")[1])).toEqual(["/Run", "/Create", "/Run"]);
+    // The re-registered XML carries the PREVIOUS node, keeping task XML and .cjs in sync.
+    const xmlPath = path.join(path.dirname(launcher()), "org.sessionpipe.gui.xml");
+    expect((again.written[xmlPath] as Buffer).toString("utf16le")).toContain(`&quot;${NODE}&quot;`);
+    // When previous launcher file wasn't parseable as a launcher, /Run failure still restores the file without throwing.
+    writeFileSync(launcher(), "// custom\n");
+    const custom = windows({ state: 3, refuse: ["/Run"] });
+    expect(installService({ ...next, home, platform: "win32", exec: custom.exec, shell: {} })).toMatchObject({
+      manager: null,
+      unreachable: launcher(),
+      restored: true,
+    });
+    expect(readFileSync(launcher(), "utf8")).toBe("// custom\n");
+    // Re-installing an IDENTICAL launcher while task was running: if /Create fails after /End
+    // stopped it, attempts /Run to bring the previously running service back up.
+    writeFileSync(launcher(), old);
+    const sameFail = windows({ state: 4, refuse: ["/Create"] });
+    expect(installService({ ...SPEC, home, platform: "win32", exec: sameFail.exec, shell: {} })).toMatchObject({
+      manager: null,
+      unreachable: launcher(),
+    });
+    expect(sameFail.ran.slice(-2).map((c) => c.split(" ")[1])).toEqual(["/Create", "/Run"]);
+    // XML write failure (e.g. destination path is a directory) restores the previous launcher.
+    mkdirSync(xmlPath);
+    try {
+      const xmlFail = windows({ state: 3 });
+      expect(installService({ ...next, home, platform: "win32", exec: xmlFail.exec, shell: {} })).toMatchObject({
+        manager: null,
+        unreachable: launcher(),
+        restored: true,
+      });
+      expect(readFileSync(launcher(), "utf8")).toBe(old);
+    } finally {
+      rmSync(xmlPath, { recursive: true, force: true });
+    }
   });
 
-  it("a node or a home the task's command line can't carry: nothing is written or run, and why", () => {
+  it("a node, home, or label the task's command line can't carry: nothing is written or run, and why", () => {
     const w = windows();
     const r = installService({ ...SPEC, node: "C:\\100%\\node.exe", home, platform: "win32", exec: w.exec, shell: {} });
     expect(r).toEqual({
@@ -627,6 +716,18 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
     });
     expect(w.ran).toEqual([]);
     expect(existsSync(path.join(home, "AppData"))).toBe(false);
+    // Label containing a Unicode line terminator (U+2028) is rejected before writing anything.
+    const badLabel = installService({
+      ...SPEC,
+      label: "org.sessionpipe.x\u2028process.exit(42)",
+      home,
+      platform: "win32",
+      exec: w.exec,
+      shell: {},
+    });
+    expect(badLabel).toMatchObject({ files: [], commands: [], manager: null });
+    expect(badLabel.why).toContain("can't carry");
+    expect(existsSync(path.join(home, "AppData"))).toBe(false);
     // The node that runs this is the one named where none is.
     const { node: _node, ...plain } = SPEC;
     const mine = windows();
@@ -636,7 +737,7 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
     );
   });
 
-  it("a look: no task, one that isn't running, and a Task Scheduler that can't be asked", () => {
+  it("a look: no task, stopped task with missing launcher, ready task, and unreachable Task Scheduler", () => {
     const none = windows();
     expect(serviceState({ ...NAMES, home, platform: "win32", exec: none.exec, shell: {} })).toEqual({
       manager: "schtasks",
@@ -647,6 +748,16 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
       pid: null,
     });
     expect(none.ran).toEqual(["powershell <look>"]);
+    // Stopped task registered in Task Scheduler even when launcher .cjs was deleted: installed is true so repair runs.
+    const stoppedNoFile = windows({ state: 3 });
+    expect(serviceState({ ...NAMES, home, platform: "win32", exec: stoppedNoFile.exec, shell: {} })).toEqual({
+      manager: "schtasks",
+      file: launcher(),
+      installed: true,
+      loaded: false,
+      argv: null,
+      pid: null,
+    });
     installService({ ...SPEC, home, platform: "win32", exec: none.exec, shell: {} });
     const ready = windows({ state: 3 });
     expect(serviceState({ ...NAMES, home, platform: "win32", exec: ready.exec, shell: {} })).toMatchObject({
@@ -667,7 +778,7 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
       });
   });
 
-  it("removing: the task ended and deleted, what it started stopped, the launcher gone, the folder if it is empty", () => {
+  it("removing: stops launcher first, ends and deletes task, keeps launcher if /Delete fails", () => {
     const w = windows({
       state: 4,
       procs: [
@@ -675,7 +786,13 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
           ProcessId: 900,
           ParentProcessId: 1,
           Name: "conhost.exe",
-          CommandLine: `conhost.exe --headless n "${launcher()}"`,
+          CommandLine: `conhost.exe --headless "${NODE}" "${launcher()}"`,
+        },
+        {
+          ProcessId: 910,
+          ParentProcessId: 900,
+          Name: "node.exe",
+          CommandLine: `"${NODE}" "${launcher()}"`,
         },
       ],
     });
@@ -698,21 +815,57 @@ describe("installing, looking and removing, with Task Scheduler stood in", () =>
     expect(w.ran).toEqual([]);
     expect(existsSync(launcher())).toBe(true);
     expect(existsSync(staleXml)).toBe(true);
+    // If /Delete fails for an unexpected reason (e.g. Access is denied), throws and keeps launcher for retry.
+    const denied = windows({ state: 4, refuse: ["/Delete"] });
+    expect(() => uninstallService({ ...NAMES, home, platform: "win32", exec: denied.exec, shell: {} })).toThrow(
+      "Access is denied",
+    );
+    expect(existsSync(launcher())).toBe(true);
+    // Retrying when /Delete succeeds: kills launcher (910) first, ends & deletes task, removes launcher + stale XML.
     expect(uninstallService({ ...NAMES, home, platform: "win32", exec: w.exec, shell: {} }).files).toEqual([
       launcher(),
     ]);
     expect(w.ran).toEqual([
       "powershell <look>",
+      "taskkill.exe /PID 910 /T /F",
       "schtasks.exe /End /TN \\sessionpipe\\org.sessionpipe.gui",
-      "taskkill.exe /PID 900 /T /F",
       "schtasks.exe /Delete /TN \\sessionpipe\\org.sessionpipe.gui /F",
       "powershell <folder>",
     ]);
     expect(existsSync(launcher())).toBe(false);
     expect(existsSync(staleXml)).toBe(false);
-    // With no PowerShell the task and the launcher still go.
+    // When task is already absent (state: "none") or /Delete reports missing without PowerShell, launcher still goes.
     installService({ ...SPEC, home, platform: "win32", exec: windows().exec, shell: {} });
-    const bare = windows({ noPowerShell: true });
+    const alreadyGone = windows({ state: "none", refuse: ["/Delete"] });
+    uninstallService({ ...NAMES, home, platform: "win32", exec: alreadyGone.exec, shell: {} });
+    expect(existsSync(launcher())).toBe(false);
+    // Fallback: no launcher PID known and /End fails -> kills conhost; /Delete reports task not found -> removes launcher.
+    installService({ ...SPEC, home, platform: "win32", exec: windows().exec, shell: {} });
+    const missingTask = windows({
+      state: 4,
+      procs: [
+        {
+          ProcessId: 900,
+          ParentProcessId: 1,
+          Name: "conhost.exe",
+          CommandLine: `conhost.exe --headless other "${launcher()}"`,
+        },
+      ],
+    });
+    const missingExec = (cmd: string, args: string[]) => {
+      if (args[0] === "/End") throw new Error("not running");
+      if (args[0] === "/Delete")
+        throw Object.assign(new Error("Command failed"), {
+          stderr: "ERROR: The system cannot find the file specified.",
+        });
+      return missingTask.exec(cmd, args);
+    };
+    uninstallService({ ...NAMES, home, platform: "win32", exec: missingExec, shell: {} });
+    expect(missingTask.ran).toContain("taskkill.exe /PID 900 /T /F");
+    expect(existsSync(launcher())).toBe(false);
+    // With no PowerShell (even if /End fails) the task and the launcher still go.
+    installService({ ...SPEC, home, platform: "win32", exec: windows().exec, shell: {} });
+    const bare = windows({ noPowerShell: true, refuse: ["/End"] });
     uninstallService({ ...NAMES, home, platform: "win32", exec: bare.exec, shell: {} });
     expect(bare.ran).toEqual([
       "powershell <look>",
