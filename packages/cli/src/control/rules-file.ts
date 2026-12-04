@@ -22,6 +22,17 @@ export const triggersFile = (env: NodeJS.ProcessEnv = process.env): string =>
 export const triggerStateFile = (env: NodeJS.ProcessEnv = process.env): string =>
   path.join(controlState(env), "triggers-state.json");
 
+/** What tells the rules file changed without reading it: its inode, size and time ("none" when
+ *  it is not there). The daemon looks before it takes a poll's notices. */
+export function rulesStamp(env: NodeJS.ProcessEnv = process.env): string {
+  try {
+    const s = statSync(triggersFile(env));
+    return `${s.ino}:${s.size}:${s.mtimeMs}`;
+  } catch {
+    return "none";
+  }
+}
+
 /** The rules file as a machine reads it: not there, read whole, or refused whole with every
  *  problem (CONTROL.md §14.1: "a file that does not fit this, or is not there, is read as no
  *  rules with triggers off"). */

@@ -43,7 +43,7 @@ import { ControlDaemon, DaemonRunning, type Status } from "./daemon.js";
 import { ask, socketPath } from "./local.js";
 import { installService, off, pair, removeKey, uninstallService, withoutInherit } from "./pair.js";
 import { CLAUDE_NOT_FOUND } from "./route.js";
-import { readRules, rulesOf, triggersFile } from "./rules-file.js";
+import { readRules, rulesOf, rulesStamp, triggersFile } from "./rules-file.js";
 import { loadSdk } from "./sdk.js";
 import {
   askOn,
@@ -473,6 +473,7 @@ async function runDaemon(out: (s?: string) => void, distDir: string): Promise<vo
     onLostSocket: () => process.exit(0),
     pool,
     rules: () => rulesOf(readRules()),
+    rulesStamp: () => rulesStamp(),
   });
   try {
     await d.start();

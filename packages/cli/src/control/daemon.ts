@@ -23,6 +23,7 @@ import path from "node:path";
 import {
   acpControl,
   antigravityControl,
+  type ControlHelloTriggers,
   claudeAccountDirs,
   claudeAccounts,
   claudeControl,
@@ -38,12 +39,16 @@ import {
   type Login,
   machineName,
   makeEvent,
+  type NoticeResult,
+  noticeAck,
+  noticesIn,
   Outbox,
   type Reading,
   type RunOptions,
   type RunResult,
   readConfig,
   realFolderProblem,
+  receiverName,
   redactDeep,
   redactSecrets,
   type Session,
@@ -86,6 +91,14 @@ import * as inbox from "./inbox.js";
 import { Lines, type Turn } from "./line.js";
 import { type AskRequest, ask, type Health, type LocalReply, type LocalRequest } from "./local.js";
 import { type Held, lockHolder, takeLock as takeLockFile } from "./lockfile.js";
+import {
+  NOTICE_ACK_WAIT_MS,
+  NOTICE_ACKS_PER_POST,
+  NOTICE_POLL_GAP_MS,
+  NoticeAckOutbox,
+  NoticeSeen,
+  takeNotice,
+} from "./notices.js";
 import { poolRequestOf, runPoolRequest } from "./pool.js";
 import {
   type Following,
@@ -634,6 +647,10 @@ export interface DaemonDeps {
    *  null for none, or a file refused whole. Read at start and on `reloadRules()`. Absent:
    *  this daemon runs no rules. */
   rules?: () => TriggersFile | null;
+  /** What tells the rules file changed (its inode, size and time) without reading it: looked at
+   *  before the notices of a poll answer are taken, so `trigger off` holds for a notice that
+   *  arrives before the file's watcher has said so. Absent: only `reloadRules()` reads it. */
+  rulesStamp?: () => string;
   /** The time zone a rule's clock and day are read in; the machine's own when unsaid. */
   triggerZone?: string;
   /** How often the rules' clock is looked at (30 s; tests shorten it). */
@@ -954,6 +971,11 @@ export class ControlDaemon {
   private claimSaid = false;
   private triggerClaimProblem: string | null = null;
   private rulesNow: TriggersFile | null = null;
+  private rulesStampNow: string | undefined;
+  /** The notices step's stores (control/notices.ts), the claim holder's only: a daemon without
+   *  the claim takes no notice, acks none and writes neither file. */
+  private noticeSeen: NoticeSeen | null = null;
+  private noticeAcks: NoticeAckOutbox | null = null;
   private triggerTimer: NodeJS.Timeout | null = null;
   /** Triggered runs waiting for the headless slot, by message id: told when they have it. */
   private readonly slotted = new Map<string, () => void>();
@@ -1007,6 +1029,10 @@ export class ControlDaemon {
     this.triggerClaimProblem = null;
     const deps = this.deps;
     const record = path.join(this.dir, "triggers-state.json");
+    const seen = new NoticeSeen(path.join(this.dir, "notices-seen.jsonl"), deps.now);
+    const box = new NoticeAckOutbox(path.join(this.dir, "notice-acks.jsonl"), deps.now);
+    this.noticeSeen = seen;
+    this.noticeAcks = box;
     this.triggers = new TriggerEngine({
       now: deps.now,
       ...(deps.triggerZone ? { zone: deps.triggerZone } : {}),
@@ -1025,7 +1051,13 @@ export class ControlDaemon {
       // is no wider than its own (Codex has no edits).
       offered: (h) => this.startEntry(h)?.permissions,
       run: (job, on) => this.runTrigger(job, on),
-      // `ack`, the notice's outcome for its receiver, is the notices step's to wire.
+      // A notice's outcome, for the pairing whose name the rule says (§14.4), and whether a
+      // waiting run's notice came from it (the dedup store says so across a restart).
+      ack: (name, id, result) => this.ackNotice(box, name, id, result),
+      received: (name, id) => {
+        const r = this.receiverNamed(name);
+        return r !== null && seen.has(r.control + r.machine, id);
+      },
       // Over the size an honest record can reach, it is no record (trigger-state.ts).
       load: () => readStateFile(record, deps.log),
       save: (s) => writePrivate(record, s),
@@ -1036,6 +1068,9 @@ export class ControlDaemon {
       this.triggers?.load(this.rulesNow);
       this.triggers?.check();
     });
+    // Loading the rules said a hello at once when it changed what one says (`changed`); acks a
+    // daemon before this one left are sent now.
+    void this.flushNoticeAcks();
   }
 
   // --- lifecycle ------------------------------------------------------------------
@@ -1050,9 +1085,9 @@ export class ControlDaemon {
     // pool is on, every Claude Code request on this machine goes through it.
     await this.syncPool();
     for (const r of this.cfg.receivers) void this.pollLoop(r);
-    this.helloTimer = setInterval(() => void this.helloAll(), HELLO_EVERY_MS);
+    this.helloTimer = setInterval(() => void this.helloNow(), HELLO_EVERY_MS);
     this.helloTimer.unref();
-    void this.helloAll();
+    void this.helloNow();
     void this.flushAcks();
     // The person's rules, and their clock: looked at now (a tick missed while the daemon was
     // stopped is run or refused `missed` at once) and every half minute after.
@@ -1253,7 +1288,7 @@ export class ControlDaemon {
   /** The pool changed what a hello says (pool/index.ts `onChange`): say it now, as a
    *  folder change does. */
   poolChanged(): void {
-    if (this.running) void this.helloAll();
+    if (this.running) void this.helloNow();
   }
 
   /** Null when the daemon holds nothing, so a restart would interrupt nothing; otherwise
@@ -1374,6 +1409,9 @@ export class ControlDaemon {
   reload(cfg: ControlConfig): void {
     const known = new Set(this.cfg.receivers.map((r) => r.control + r.machine));
     const told = JSON.stringify([this.cfg.folders, this.cfg.mode, this.cfg.name, askOn(this.cfg)]);
+    // Whose a receiver's name is (§14.1) may have changed: a pairing added on its host, or one of
+    // two that shared it removed. Its hello's `triggers` says so at once.
+    const names = new Map(this.cfg.receivers.map((r) => [r.control + r.machine, this.nameOf(r)]));
     this.cfg = cfg;
     // An agent driven over ACP runs, and has its permission requests answered, in the mode it
     // was opened in (ADAPTERS.md): one that would run otherwise now is let go of when idle,
@@ -1389,8 +1427,12 @@ export class ControlDaemon {
     // `control folders`, `control mode`, `ask on|off` or a `--rename-machine` changed what a
     // hello says: say it now, so the receiver doesn't wait up to ten minutes for the next one.
     // Either way every receiver hears it: a hello says the same thing twice harmlessly.
-    const changed = JSON.stringify([cfg.folders, cfg.mode, cfg.name, askOn(cfg)]) !== told;
-    if (this.running && (paired.length > 0 || changed)) void this.helloAll();
+    const changed =
+      JSON.stringify([cfg.folders, cfg.mode, cfg.name, askOn(cfg)]) !== told ||
+      cfg.receivers.some(
+        (r) => names.has(r.control + r.machine) && names.get(r.control + r.machine) !== this.nameOf(r),
+      );
+    if (this.running && (paired.length > 0 || changed)) void this.helloNow();
   }
 
   status(): Status {
@@ -1867,9 +1909,10 @@ export class ControlDaemon {
         }
         if (res.status === 200) {
           let fresh = 0;
+          let notices = 0;
           this.receiving++;
           try {
-            const body = (await Promise.race([res.json(), left])) as { messages?: Carried[] };
+            const body = (await Promise.race([res.json(), left])) as { messages?: Carried[]; notices?: unknown };
             // Looked up again: a key may have been added while this poll was parked.
             const cur = this.cfg.receivers.find((x) => x.control + x.machine === key) ?? r;
             // Not awaited: a headless turn can run for half an hour, and the next
@@ -1883,6 +1926,8 @@ export class ControlDaemon {
                 ),
               );
             }
+            // Then its notices (§14.7), after the messages and whatever they are.
+            notices = this.takeNotices(cur, body);
           } finally {
             this.receiving--;
           }
@@ -1892,9 +1937,17 @@ export class ControlDaemon {
           st.error = null;
           st.authBackoff = 0;
           backoff = 0;
-          // Only messages already in hand (a receiver that ignores `taken`): don't
-          // turn the long-poll into a spin.
-          if (!fresh) await sleep(2000);
+          if (notices) {
+            // Every notice of this answer acked before the next poll, as far as the receiver lets
+            // (§14.4), and a receiver that sends notices on every answer is polled at a bounded rate.
+            await Promise.race([this.flushNoticeAcks(), sleep(NOTICE_ACK_WAIT_MS)]);
+            await sleep(NOTICE_POLL_GAP_MS);
+          } else {
+            void this.flushNoticeAcks();
+            // Only messages already in hand (a receiver that ignores `taken`): don't
+            // turn the long-poll into a spin.
+            if (!fresh) await sleep(2000);
+          }
         } else if (res.status === 204) {
           st.last = this.deps.now();
           st.error = null;
@@ -1948,7 +2001,7 @@ export class ControlDaemon {
     if (this.helloSoon) return;
     this.helloSoon = setTimeout(() => {
       this.helloSoon = null;
-      void this.helloAll();
+      void this.helloNow();
     }, 1500);
     this.helloSoon.unref();
   }
@@ -1982,6 +2035,50 @@ export class ControlDaemon {
    *  none. Read as a receiver's are, so nothing but an MCP name ever gets through. */
   private allowedFor(r: Caller): string[] {
     return isSink(r) ? sessionToolsFrom(r.tools) : (this.sessionTools.get(r.control + r.machine) ?? []);
+  }
+
+  private helloing: Promise<void> | null = null;
+  private helloAgain = false;
+  /** One hello round at a time: one asked for while another is on its way runs once it is done,
+   *  so what the receiver heard last is what is so now (on, off, on in quick succession ends on). */
+  private helloNow(): Promise<void> {
+    if (this.helloing) {
+      this.helloAgain = true;
+      return this.helloing;
+    }
+    const round = async () => {
+      try {
+        do {
+          this.helloAgain = false;
+          await this.helloAll();
+        } while (this.helloAgain && this.running);
+      } finally {
+        this.helloing = null;
+      }
+      void this.flushNoticeAcks();
+    };
+    this.helloing = round();
+    return this.helloing;
+  }
+
+  /** What a hello to `r` says of triggers: the engine's word for its name when this daemon holds
+   *  the rules' claim and the name is this pairing's alone; off otherwise. */
+  private helloTriggersFor(r: PairedReceiver): ControlHelloTriggers {
+    const name = this.nameOf(r);
+    return this.triggers && name !== null ? this.triggers.helloFor(name) : { on: false, topics: [] };
+  }
+
+  /** A pairing's name as a rule says it (§14.1), or null when it has none or another pairing
+   *  shares it: a notice from either could not be told apart, so neither triggers a rule. */
+  private nameOf(r: PairedReceiver): string | null {
+    const name = receiverName(r.url);
+    return name !== null && this.receiverNamed(name) === r ? name : null;
+  }
+
+  /** The one pairing a rule's receiver name stands for, or null. */
+  private receiverNamed(name: string): PairedReceiver | null {
+    const all = this.cfg.receivers.filter((x) => receiverName(x.url) === name);
+    return all.length === 1 ? (all[0] as PairedReceiver) : null;
   }
 
   private async helloAll(): Promise<void> {
@@ -2028,6 +2125,8 @@ export class ControlDaemon {
         handoff: true,
         // The machine's skills inventory (§2 `skills`).
         skills: helloSkills(this.deps.skillsEnv),
+        // Whether triggers are on, and the topics this receiver may send notices on (§14.3).
+        triggers: this.helloTriggersFor(r),
       };
       const res = await this.post(r, "/hello", body).catch(() => null);
       const st = this.polling.get(r.control + r.machine);
@@ -2128,6 +2227,95 @@ export class ControlDaemon {
       }
     } finally {
       this.flushing = false;
+    }
+  }
+
+  // --- notices (CONTROL.md §14) ---------------------------------------------------
+
+  /** A poll answer's notices (§14.7 steps 1 to 6, control/notices.ts), at most NOTICES_PER_POLL:
+   *  the rest stay unacked and come again. Only the daemon that holds the rules' claim takes any.
+   *  Says how many there were. */
+  private takeNotices(r: PairedReceiver, body: unknown): number {
+    const { notices } = noticesIn(body);
+    const engine = this.triggers;
+    const seen = this.noticeSeen;
+    const box = this.noticeAcks;
+    if (!notices.length || !engine || !seen || !box) return 0;
+    this.safely(() => {
+      // `trigger off` written a moment ago holds now, not when the file's watcher looks.
+      if (this.deps.rulesStamp && this.deps.rulesStamp() !== this.rulesStampNow) this.reloadRules();
+      const name = this.nameOf(r);
+      const receiver = r.control + r.machine;
+      const now = this.deps.now();
+      let held = 0;
+      for (const raw of notices) {
+        const step = takeNotice(raw, {
+          now,
+          on: !!this.rulesNow?.on && name !== null,
+          seen,
+          receiver,
+          match: (n) => engine.firstMatch(name as string, n),
+        });
+        if (step.do === "ack") box.add({ receiver, ...noticeAck(step.id, step.result, now) });
+        else if (step.do === "fire")
+          engine.fire(step.rule, { kind: "notice", receiver: name as string, notice: step.notice });
+        else if (step.do === "hold") held++;
+      }
+      if (held) this.deps.log(`${r.url}: ${held} notice(s) could not be recorded; they come again`);
+    });
+    return notices.length;
+  }
+
+  /** The engine's outcome for a notice from the receiver named `name`, kept until it is accepted. */
+  private ackNotice(box: NoticeAckOutbox, name: string, id: string, result: NoticeResult): void {
+    // A name no longer one pairing's alone has nobody to tell.
+    const r = this.receiverNamed(name);
+    if (r) {
+      box.add({ receiver: r.control + r.machine, ...noticeAck(id, result, this.deps.now()) });
+      void this.flushNoticeAcks();
+    }
+  }
+
+  private noticeFlush: Promise<void> | null = null;
+  private noticeFlushAgain = false;
+  /** Send the notice acks that wait to `POST {control}/notices/ack`, NOTICE_ACKS_PER_POST at a
+   *  time; a 2xx takes a batch off. One send at a time; asked again meanwhile, it goes again
+   *  after. What a receiver refused waits for the next poll answer, hello or ack. */
+  private flushNoticeAcks(): Promise<void> {
+    if (this.noticeFlush) {
+      this.noticeFlushAgain = true;
+      return this.noticeFlush;
+    }
+    const round = async () => {
+      try {
+        do {
+          this.noticeFlushAgain = false;
+          await this.sendNoticeAcks();
+        } while (this.noticeFlushAgain && this.running);
+      } finally {
+        this.noticeFlush = null;
+      }
+    };
+    this.noticeFlush = round();
+    return this.noticeFlush;
+  }
+
+  private async sendNoticeAcks(): Promise<void> {
+    const box = this.noticeAcks;
+    if (!box) return;
+    // A pairing that is gone has nobody to tell.
+    box.only(new Set(this.cfg.receivers.map((r) => r.control + r.machine)));
+    const all = box.all();
+    for (const r of this.cfg.receivers) {
+      const mine = all.filter((a) => a.receiver === r.control + r.machine);
+      for (let i = 0; i < mine.length; i += NOTICE_ACKS_PER_POST) {
+        const batch = mine.slice(i, i + NOTICE_ACKS_PER_POST);
+        const ok = await this.post(r, "/notices/ack", { acks: batch.map(({ receiver: _r, ...a }) => a) })
+          .then((res) => res.status >= 200 && res.status < 300)
+          .catch(() => false);
+        if (!ok) break;
+        box.sent(batch);
+      }
     }
   }
 
@@ -2282,7 +2470,7 @@ export class ControlDaemon {
           return fetched[0]!.bytes;
         },
       });
-      if (out.outcome === "delivered" || out.code === "skill") void this.helloAll();
+      if (out.outcome === "delivered" || out.code === "skill") void this.helloNow();
       this.deps.log(
         `skill ${String(cmd.skill_action)} ${String(cmd.skill_slug)}: ${out.outcome}${out.outcome === "delivered" ? "" : ` — ${out.detail}`}`,
       );
@@ -5194,6 +5382,7 @@ export class ControlDaemon {
   /** The rules file, read again (`<config>/triggers.json` changed): the engine drops what may
    *  no longer run and looks at the clock at once. */
   reloadRules(): void {
+    this.rulesStampNow = this.deps.rulesStamp?.();
     this.rulesNow = this.deps.rules?.() ?? null;
     this.safely(() => {
       this.claimTriggers();
@@ -5223,10 +5412,12 @@ export class ControlDaemon {
     return lifted;
   }
 
-  /** What a hello says of triggers changed (a rule, a pause, the switch). The hello's
-   *  `triggers` is the notices step's (§14.3); this is where it sends one at once. */
+  /** What a hello says of triggers changed (a rule, a pause, the switch): every receiver hears it
+   *  at once (§14.3). Only a running daemon has an engine to say so (claimTriggers), and a
+   *  stopped one's is suspended. */
   private triggersChanged(): void {
     this.deps.log("trigger rules changed");
+    void this.helloNow();
   }
 
   /** The harnesses a rule may run: those an ask may start, but an ACP agent, which takes no

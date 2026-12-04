@@ -2,12 +2,23 @@
 // A receiver that speaks the control half of HTTP.md §3, in-process, for the daemon
 // tests: well-known, pairing (with a passkey's proof), the per-machine poll with
 // redelivery until acked (paused by `taken`), acks, hello, off and the files a start
-// names (GET {control}/files/{sha256}). The person's side (signing) uses the core
-// test authenticator, so every signature is real.
+// names (GET {control}/files/{sha256}), and notices (CONTROL.md §14) through the reference
+// receiver's own state machine (packages/receiver/src/notices.ts). The person's side (signing)
+// uses the core test authenticator, so every signature is real.
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { ControlNotice } from "@sessionpipe/core";
 import { sha256 } from "../../../core/src/control/verify.js";
 import { commandStr, DayKey, DeviceKeySim, nonce, Passkey } from "../../../core/test/helpers/authenticator.js";
+import {
+  emptyNotices,
+  forPoll,
+  type MachineNotices,
+  type OfferResult,
+  offer,
+  onAcks,
+  onHello,
+} from "../../../receiver/src/notices.js";
 
 export interface Queued {
   id: string;
@@ -35,6 +46,16 @@ export class FakeReceiver {
   readonly hellos: Record<string, unknown>[] = [];
   readonly pairs: Record<string, unknown>[] = [];
   readonly polls: number[] = [];
+  /** The machine's notices as the reference receiver keeps them. */
+  notices: MachineNotices = emptyNotices();
+  /** Every notice ack posted, accepted or not, in the order they came. */
+  readonly noticeAcks: Record<string, unknown>[] = [];
+  /** A misbehaving receiver: these go out as the poll's `notices` on every poll, as they are,
+   *  whatever the machine's hello said. */
+  rawNotices: unknown[] | null = null;
+  /** What `POST {control}/notices/ack` answers; 202 checks the body first (400 when it is not one),
+   *  and 0 drops the connection unanswered. */
+  noticeAckStatus = 202;
   /** How long a message just handed over is held back before it is handed over again.
    *  The daemon asks again the moment a poll answers, before its ack for that answer has
    *  landed; handed the same message, it waits two seconds before its next poll, so as
@@ -135,6 +156,48 @@ export class FakeReceiver {
     };
     if (!o.hold) this.enqueue(q);
     return q;
+  }
+
+  /** The receiver has news on a topic: held for the machine when its last hello allows it. */
+  notify(input: Partial<ControlNotice> & { id: string }): OfferResult {
+    const now = Date.now();
+    const r = offer(
+      this.notices,
+      {
+        topic: "acme/tasks",
+        event: "record.updated",
+        subject: "X-001",
+        at: new Date(now).toISOString(),
+        expires_at: new Date(now + 3600_000).toISOString(),
+        ...input,
+      },
+      now,
+    );
+    this.notices = r.m;
+    for (const w of this.waiters.splice(0)) w();
+    return r.result;
+  }
+
+  /** The final ack a notice got (the latest that is not `taken`). */
+  noticeFinal(id: string): Record<string, unknown> | undefined {
+    return this.noticeAcks.filter((a) => a.id === id && a.outcome !== "taken").at(-1);
+  }
+
+  async waitNotice(id: string, ms = 10_000): Promise<Record<string, unknown>> {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      const a = this.noticeFinal(id);
+      if (a) return a;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`no final notice ack for ${id}; acks: ${JSON.stringify(this.noticeAcks)}`);
+  }
+
+  private noticesNow(): unknown[] {
+    if (this.rawNotices) return this.rawNotices;
+    const r = forPoll(this.notices, Date.now());
+    this.notices = r.m;
+    return r.notices;
   }
 
   enqueue(q: Queued): void {
@@ -247,8 +310,22 @@ export class FakeReceiver {
     if (!machineAuth) return send(401);
     if (u.pathname.startsWith(`${base}/files/`) && req.method === "GET") return this.serveFile(u, req, res);
     if (u.pathname === `${base}/hello`) {
-      this.hellos.push(await this.body(req));
+      const b = await this.body(req);
+      this.hellos.push(b);
+      this.notices = onHello(this.notices, b);
       return send(204);
+    }
+    if (u.pathname === `${base}/notices/ack` && req.method === "POST") {
+      const b = (await this.body(req)) as { acks?: Record<string, unknown>[] };
+      this.noticeAcks.push(...(Array.isArray(b.acks) ? b.acks : []));
+      if (this.noticeAckStatus === 0) {
+        req.socket.destroy();
+        return;
+      }
+      if (this.noticeAckStatus !== 202) return send(this.noticeAckStatus);
+      const r = onAcks(this.notices, b, Date.now());
+      this.notices = r.m;
+      return send(r.ok ? 202 : 400);
     }
     if (u.pathname === `${base}/ack`) {
       const b = (await this.body(req)) as { acks?: Record<string, unknown>[] };
@@ -274,9 +351,13 @@ export class FakeReceiver {
       const until = Date.now() + wait;
       for (;;) {
         const p = this.pending();
-        if (p.length) {
+        const notices = this.noticesNow();
+        if (p.length || notices.length) {
           for (const q of p) q.servedAt = Date.now();
-          return send(200, { messages: p.map(({ takenAt: _t, servedAt: _s, ...q }) => q) });
+          return send(200, {
+            messages: p.map(({ takenAt: _t, servedAt: _s, ...q }) => q),
+            ...(notices.length ? { notices } : {}),
+          });
         }
         if (Date.now() >= until || req.destroyed) return send(204);
         await new Promise<void>((r) => {
