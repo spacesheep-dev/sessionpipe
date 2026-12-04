@@ -28,7 +28,6 @@ import { Refusal } from "../src/refusal.js";
 import { makeUi, PLAIN, plain, type Ui } from "../src/style.js";
 import {
   defaultTriggerDeps,
-  hostOf,
   levelHere,
   levelMeans,
   printJson,
@@ -703,10 +702,6 @@ describe("corners", () => {
       }),
     );
     expect(sessionThere("codex:abc", env)).toBe(true);
-    expect(hostOf("https://Board.Example:443/x")).toBe("board.example");
-    expect(hostOf("localhost:8891")).toBe("localhost:8891");
-    expect(hostOf("http://[::1]:80")).toBeNull();
-    expect(hostOf("http://[bad")).toBeNull();
     expect(levelMeans("droid", "safe", "~/w")).toBe("droid runs at its own safe level.");
   });
   it("every refusal a history line can carry, in words; how long a run took", async () => {

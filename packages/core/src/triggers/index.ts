@@ -6,6 +6,7 @@ export * from "./line.js";
 export * from "./notice.js";
 export * from "./pattern.js";
 export * from "./places.js";
+export * from "./receiver.js";
 export * from "./rules.js";
 export * from "./text.js";
 export * from "./words.js";
