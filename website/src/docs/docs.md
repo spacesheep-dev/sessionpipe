@@ -333,6 +333,39 @@ day grant; any bundle containing `scripts/`, executable files, or paths outside 
 folders is refused (`confirm_required`) unless signed with a fresh passkey or device-key
 `confirm`.
 
+### Triggers
+
+{{usage triggers}}
+
+{{usage triggers on}}
+
+{{usage triggers off}}
+
+{{usage triggers status}}
+
+{{usage trigger add}}
+
+{{usage trigger list}}
+
+{{usage trigger pause}}
+
+{{usage trigger resume}}
+
+{{usage trigger remove}}
+
+{{usage trigger test}}
+
+{{usage trigger line}}
+
+Rules live in `~/.config/sessionpipe/triggers.json` (`0600`) and run only after you turn them on
+at this computer's terminal. A clock rule (`--every`) fires on a local schedule with no receiver;
+a notice rule (`--on <receiver> --topic <t>`) fires when a paired receiver sends a small unsigned
+notice matching your filters (`--event`, `--when`, `--subject`). Every command that widens what
+this computer runs (`triggers on`, `trigger add`, `trigger resume`) prints the plain-English
+effect, refuses inside a harness session, and waits for a typed `yes`. Narrowing (`triggers off`,
+`trigger pause`, `trigger remove`) runs without confirmation. Every event emitted by a triggered
+run carries `session.triggered_by` set to the rule's name.
+
 ### Self-update
 
 {{usage update}}
