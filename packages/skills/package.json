@@ -1,6 +1,6 @@
 {
   "name": "sessionpipe-skills",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Cross-harness Agent Skills manager: canonical ~/.agents/skills library, multi-harness linking (Claude Code, Codex, Gemini CLI, Antigravity, Cursor), collections, Git sync, and safe content-addressed bundles. Zero runtime dependencies.",
   "license": "Apache-2.0",
   "type": "module",
