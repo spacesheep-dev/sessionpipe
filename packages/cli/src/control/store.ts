@@ -86,10 +86,18 @@ export interface ControlConfig {
   /** Whether a session here may ask another agent through the daemon (CONTROL.md §13).
    *  On unless `sessionpipe ask off` set it false; the daemon says which in its hello. */
   ask?: boolean;
+  /** Whether a message may be handed to a live session as something it reads beside its
+   *  own turn (CONTROL.md §6, `deliver`). `own`: a message only ever arrives as the
+   *  session's prompt, in a turn the daemon runs or a channel hands over. Unsaid: `any`. */
+  deliver?: Deliver;
 }
 
 /** `ask` as the config means it: on when unsaid. */
 export const askOn = (c: Pick<ControlConfig, "ask">): boolean => c.ask !== false;
+
+export type Deliver = "any" | "own";
+/** `deliver` as the config means it: `any` when unsaid or unreadable. */
+export const deliverOf = (c: Pick<ControlConfig, "deliver">): Deliver => (c.deliver === "own" ? "own" : "any");
 
 /** The real folder `folder` names (absolute, or `~` / `~/…` under this user's home), when it is
  *  one of `folders` or inside one, compared on whole path segments of real paths; else null. */
@@ -142,6 +150,7 @@ export function readControl(env: NodeJS.ProcessEnv = process.env, run: Runner = 
       ),
       ...(j.limits ? { limits: j.limits } : {}),
       ...(typeof j.ask === "boolean" ? { ask: j.ask } : {}),
+      ...(j.deliver === "own" ? { deliver: "own" as const } : {}),
     };
   } catch {
     return null;

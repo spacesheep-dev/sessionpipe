@@ -51,6 +51,7 @@ import {
   type ControlMode,
   controlFile,
   controlState,
+  deliverOf,
   parseMode,
   readControl,
   writeControl,
@@ -60,6 +61,7 @@ import { waitForMessage, waitSession } from "./wait.js";
 
 export const CONTROL_HELP = `  sessionpipe control pair <receiver> [--folder DIR]… [--mode safe|auto|inherit] [--tier 0-3] [--token T] [--name N] [--no-service]
   sessionpipe control mode auto|safe|inherit        (how sessions run when you message them)
+  sessionpipe control deliver own|any               (own: a message is always a prompt of its own, never read beside a turn)
   sessionpipe control folders [add|remove DIR…]     (where sessions you message may run)
   sessionpipe control status | keys [remove <id>] | off [<receiver>] | run
   sessionpipe wait [--session <harness>:<id>]      (a session runs this in the background)
@@ -285,6 +287,27 @@ export async function controlMain(
       writeControl(c);
       // The running daemon reads control.json again within seconds; the next run uses it.
       return out(`  ✓ Sessions you message now run in ${want} mode (${MODE_NOW[want]}).`);
+    }
+    case "deliver": {
+      // The machine's own choice, made at its keyboard like its mode (CONTROL.md §6).
+      const want = argv[2];
+      const c = readControl();
+      if (want !== "own" && want !== "any") {
+        out(`  deliver: ${c ? deliverOf(c) : "not set up"}\n  usage: sessionpipe control deliver own|any`);
+        out("  any: a message for a session that is open or mid-turn is handed to it where it is (the default).");
+        out("  own: a message always runs as a prompt of its own; an open Claude Code session answers in a copy.");
+        return;
+      }
+      if (!c) return out("  control isn't set up on this machine: run `sessionpipe control pair <receiver>` first");
+      if (want === "own") c.deliver = "own";
+      else delete c.deliver;
+      writeControl(c);
+      // The running daemon reads control.json again within seconds; the next message uses it.
+      return out(
+        want === "own"
+          ? "  ✓ A message now always runs as a prompt of its own. An open Claude Code session answers in a copy; its window is not told."
+          : "  ✓ A message for an open session is handed to it where it is again.",
+      );
     }
     case "folders": {
       // The folders are the machine's own list, so they change here, at its keyboard, as
