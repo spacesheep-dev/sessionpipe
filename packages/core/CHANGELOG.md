@@ -1,5 +1,62 @@
 # @sessionpipe/core
 
+## 0.22.0
+
+### Minor Changes
+
+- aed20da: The notice a receiver sends for a trigger, defined
+  
+  - The protocol defines a notice (`control-notice.json`): a receiver's unsigned word that something changed on a topic the machine listed, as a closed set of short typed fields with no session, words, folder, level or tool. It travels in a new `notices` list beside `messages` in a poll answer, at most 50 at a time, and is acked at `POST {control}/notices/ack` (`control-notice-ack.json`) with its outcome alone: what ran is never said.
+  - A machine's hello can carry `triggers`: whether triggers are on and the topics a receiver may send notices on. A receiver's well-known file can say `control.notices`.
+  - `sessionpipe-core` exports `parseNotice`, `noticesIn` and `noticeAck`, which read a notice against the generated definition and build its ack.
+- 75fb091: A trigger rule, defined once
+  
+  - A rule and the rules file (`<config>/triggers.json`) are defined in `proto/sessionpipe/v1/config.proto`, with what `sessionpipe trigger list --json`, `trigger test --json` and `trigger line --json` will print. The file is the machine's own: its schema, and those of what `trigger list --json` and `trigger test --json` print, are generated for the CLI and the background service and published nowhere.
+  - `sessionpipe-core` exports pure functions over them: `checkTriggers` and `readTriggers` (a file that does not fit is refused whole; a rule's words and folder may hold no character that does not show, and its folder must clear a floor: not the home folder or above it, not sessionpipe's or a harness's own folders, not a dot-folder in home, not `~/Library`; `triggerPlaces` and `realFolderProblem` check it on real paths), `describeRule` (what a person confirms: a sentence about the rule, cut to the terminal's width at spaces, then the folder and the words on their own marked lines, cut to the terminal's width with every piece marked, with anything that does not show as itself written out by `visible`, and a refusal of such a character that says what to do by its kind: a pasted space, an emoji's joiner or selector, stacked marks), `helloTriggers` (the topics a receiver learns, and nothing else), `matchNotice` and `firstMatch`, `triggerLevel` (never wider than the rule, `edits` for a rule a notice runs, the machine's mode, the session's own level or what the harness takes), `ruleWords` and `composeWords` (the person's words, the notice's tokens in backticks, framed), `triggerRun`, `sampleNotice`, `testAnswer`, and `triggerLine` with `shellWord` (the one `trigger add` command that makes a rule again, in a fixed order and POSIX quoting, `conformance/triggers/trigger-line.json`).
+  - A rule's subject pattern is a small, safe subset of regular expressions (`^X-[0-9]{1,6}$`): anchored, no groups or alternation, matched without backtracking, so a subject chosen by someone else can never make a match slow.
+- 3dd6a7c: A session can say which of your rules started it
+  
+  - A session's events may carry `triggered_by`: the name of the rule (`sessionpipe trigger`, coming next) that the background service started or resumed it for. The hook reads it from `SESSIONPIPE_TRIGGERED_BY`, as it reads `SESSIONPIPE_LAUNCHED_BY`, and ignores a value that is not a rule's name. It names, and allows nothing.
+  - Everything that starts a further session resets the variable with the other lineage variables, so a session started from a triggered one is not marked as the rule's.
+  - `sessionpipe-core` exports `triggeredBy`, `TRIGGERED_BY_ENV` and `RULE_NAME_RE`, the one pattern a rule is named by.
+- e999547: The background service takes a receiver's notices and runs the rules they fit
+  
+  - Every hello says `triggers`: on, with the topics each receiver may send notices on, or off. A hello goes at once when that changes: a rule added, paused, resumed or removed, `sessionpipe triggers on|off`, a pause the machine made, or a second pairing on a rule's receiver. Hellos go one at a time, so the last one a receiver hears is what is so now.
+  - Each notice of a poll answer, at most 50, is checked in the order CONTROL.md §14.7 gives: its id, the switch, its shape and times, whether it expired, whether this receiver sent it in the last 25 hours, and the first rule it fits. Its id is recorded on disk before anything runs, so a notice runs at most once, across a restart too. One that can't be recorded is not acked and runs nothing; the receiver sends it again.
+  - A notice sent again while its run is still getting ready (a sign-in check, say) is not acked until the run says `taken` or `ran`: the receiver never hears `duplicate` first.
+  - Each notice is acked at `POST {control}/notices/ack`, 50 at a time, and its ack is kept on disk until the receiver accepts it. One ack waits per notice: the final one replaces `taken`, and `duplicate` never goes out ahead of it. At most 2 000 wait for one receiver; past that the oldest that is neither `ran` nor `taken` is dropped. An ack goes back to the pairing its notice came from, even when another pairing on the same host was added meanwhile.
+  - `sessionpipe triggers off` holds for the next notice at once, before the file watcher notices the change.
+  - A run that waits is saved before its notice is told `taken`, so a crash between the two can't leave a `taken` that never gets a final ack.
+  - A receiver that sends notices on every answer is polled at most once a second, and this computer remembers at most 20 000 of one receiver's notice ids at a time; past that a new notice waits.
+  - Two pairings on one host: neither can trigger a rule, and both are told triggers are off. A second service that doesn't run the rules says off, acks nothing and writes none of their files.
+  - `sessionpipe-core` exports `receiverName`, the name a rule gives its receiver, so `trigger add` and the service read it the same way. An address with no host names no receiver.
+  - `sessionpipe-receiver` exports the notices half of a receiver as plain functions over one machine's state: `onHello`, `offer`, `forPoll` and `onAcks`, and a file to keep it in. A receiver built on them sends only topics the last hello listed, keeps one notice per subject, and never lets `duplicate` or a later final replace a `ran` it already has.
+- 482d6ed: On Windows the control daemon now keeps running: a scheduled task at your logon, beside launchd and systemd
+  
+  - `control pair`, `connect`, `pool on` and `ask on` used to end with `no service manager for this platform yet; run sessionpipe control run yourself` on Windows, so the daemon lived as long as the terminal it was started in. They now register a per-user task, `\sessionpipe\org.sessionpipe.control` in Task Scheduler, that starts the daemon when you log on. No administrator is needed: the task is created from a definition with a logon trigger that names you, which Windows lets a standard user do. `control off` removes it, and `--no-service` still leaves it out.
+  - It opens no window. A task that runs `node.exe` directly opens a terminal window at every logon (measured on Windows 11); the task runs it under `conhost.exe --headless` instead.
+  - Task Scheduler gives a program no environment, keeps none of its output and restarts it on no exit code, so the task runs a small launcher, `%LOCALAPPDATA%\sessionpipe\service\org.sessionpipe.control.cjs`. It gives the daemon the PATH of the shell that paired, appends its output to `control\daemon.log`, starts it again at once when it exits 75 for an update and after 5 seconds when it fails, and ends when it exits 0. What it runs is one line of JSON in that file, so no path, argument or variable is read by `cmd.exe`. A Node or a profile folder with a `"` or a `%` in its path can't be carried on the task's own command line: pairing says so and installs no task.
+  - `sessionpipe update` moves the task onto the copy you type, as it does a launchd or systemd service, and the daemon's own daily update restarts through the launcher. `status` and `doctor` no longer say updates on Windows run only while `sessionpipe control run` is running, and `doctor` says when Task Scheduler doesn't have the task. Before it replaces the task, `update` writes down which sessions are mid-turn, as it does for a daemon from before 0.15: replacing a task ends its processes outright, before the daemon can write that down itself. `sessionpipe reinstall` still does not run on Windows.
+  - A sessionpipe with a service of its own (`SESSIONPIPE_SERVICE_LABEL`) now gives it `APPDATA` and `LOCALAPPDATA` too. On Windows its files are under those, and without them such a service came up on the account's real files.
+  - `sessionpipe-core/service`: `installService`, `serviceState` and `uninstallService` take `platform: "win32"`; `ServicePlan.manager` and `ServiceState.manager` may be `"schtasks"`; `serviceFiles` also answers the `launcher`; `ServiceSpec.node` names the Node that runs it. The process is told `SESSIONPIPE_SERVICE=schtasks:<pid>`, the pid being the launcher's.
+
+### Patch Changes
+
+- c49820c: Control: a message for a Claude Code session is no longer refused `ambiguous_home` when several accounts share one `projects/` tree and live-session registry by symlink. Each finds the same transcript and the same live record, so the machine takes that one session (spec/CONTROL.md §6.1). Two transcripts, two processes, or nothing live is still refused.
+- 82a7bf7: `sessionpipe triggers` and `sessionpipe trigger`: your rules, made at this computer's terminal
+  
+  - `sessionpipe triggers on | off | status`: triggers are off until you turn them on. `on` shows every rule in plain words, with the level each really runs at on this computer, and takes a typed `yes`; it installs the background service if none runs. `off` stops every rule at once.
+  - `sessionpipe trigger add <name>` makes a rule on a receiver's notices (`--on board.example --topic acme/tasks`) or on a clock (`--every "mon 09:00"`, `day 08:30`, `2h`). It checks what a run would (the folder is allowed, the agent runs here, the receiver is paired, the session to continue is here), says when a receiver does not send notices or the words name a field the rule doesn't require, shows the rule and the level it will run at here (and why when that is narrower than asked), and takes a typed `yes`. No flag skips it.
+  - `trigger list` shows each rule in a line, its runs today against its cap, and what it did (ran, refused and why, missed, couldn't start); `trigger test` shows what a sample notice or a tick would run, running nothing; `pause`, `resume` and `remove`. `--json` on `list`, `status` and `test` prints the messages config.proto defines.
+  - Every command that changes a rule refuses inside a coding session. Characters that don't show are written out wherever a rule is shown.
+  - A rule that continues a session takes that session's folder: `add` shows it on the folder line and refuses another `--folder`.
+  - When the rules change in another terminal while you read a rule before typing `yes`, nothing is written: "The rules changed while you were reading. Nothing was written. Run the command again."
+  - `sessionpipe trigger line <name>` prints the one `sessionpipe trigger add …` command that makes the rule again, exactly as it is at a terminal of any width or in a pipe (`| pbcopy` takes it whole), to make the same rule on another computer: the flags in one fixed order, a value quoted for sh, bash and zsh only when it must be, and a value that starts with `-` written `--flag=<value>`, which `trigger add` now takes for every option. It runs `add`'s checks, so a rule `add` would refuse here is refused with why. `--json` prints it with its words.
+  - Two commands never write the rules over each other: a command that changes them takes a lock, and another command meanwhile says "Another sessionpipe command is changing the rules. Run it again." A lock left by a command that ended is let go of at once.
+  - `trigger list` says a run dropped because its rule was paused or changed; `--json` says why a rules file can't be read. A terminal too narrow to show a rule whole asks nothing and says to widen it.
+  - `sessionpipe ask off` and `sessionpipe control off` keep the background service while triggers are on.
+  - `sessionpipe-core` exports the machine's own files' schemas (`CONFIG_SCHEMAS`).
+
 ## 0.21.0
 
 ### Minor Changes
