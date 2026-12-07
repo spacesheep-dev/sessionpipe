@@ -385,9 +385,7 @@ export class Cursors {
   write(c: Record<string, number>): void {
     const f = this.file();
     mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
-    const tmp = `${f}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(c), { mode: 0o600 });
-    renameSync(tmp, f);
+    writeWhole(f, JSON.stringify(c));
   }
   key(ref: OutboxRef): string {
     return `${ref.harness}/${ref.session}`;
