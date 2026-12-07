@@ -165,19 +165,29 @@ export function unwritable(prefix: string, platform: NodeJS.Platform = process.p
 /** npm, run by this very node: under launchd PATH is /usr/bin:/bin, so neither `npm`
  *  nor the `node` its shebang asks for is on it. Its npm-cli.js sits beside the node
  *  binary (nvm, Homebrew, the official builds, the node Docker images). */
-export function npmArgv(node: string, platform: NodeJS.Platform = process.platform): string[] {
+export function npmArgv(
+  node: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
   const dir = path.dirname(node);
   const candidates =
     platform === "win32"
       ? [path.join(dir, "node_modules", "npm", "bin", "npm-cli.js")]
       : [path.join(dir, "npm"), path.join(dir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")];
+  if (platform === "win32") {
+    const pathEnv = env.PATH ?? env.Path ?? "";
+    for (const p of pathEnv.split(platform === "win32" ? ";" : path.delimiter).filter(Boolean)) {
+      candidates.push(path.join(p, "node_modules", "npm", "bin", "npm-cli.js"));
+    }
+  }
   for (const c of candidates) {
     try {
       const real = realpathSync(c);
       if (real.endsWith(".js")) return [node, real];
     } catch {}
   }
-  return [platform === "win32" ? "npm.cmd" : "npm"];
+  return platform === "win32" ? [] : ["npm"];
 }
 
 export interface ExecResult {
@@ -212,7 +222,11 @@ export function steadyDir(here: () => string = () => process.cwd(), home?: strin
 /** Run a command to the end, keeping the tail of its output. */
 export const execCapture: Exec = (argv, o) =>
   new Promise((resolve) => {
-    const [cmd, ...rest] = argv as [string, ...string[]];
+    const [cmd, ...rest] = argv;
+    if (!cmd) {
+      resolve({ code: null, stdout: "", stderr: "", error: "npm-cli.js was not found beside node or on PATH" });
+      return;
+    }
     let stdout = "";
     let stderr = "";
     const keep = (s: string, b: Buffer) => (s + b.toString("utf8")).slice(-16_000);
@@ -224,7 +238,6 @@ export const execCapture: Exec = (argv, o) =>
         env: o.env,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
-        shell: process.platform === "win32" && cmd.endsWith(".cmd"),
       });
     } catch (e) {
       resolve({ code: null, stdout, stderr, error: (e as Error).message });
@@ -309,10 +322,13 @@ export async function npmDo(
   words: string[],
   o: Pick<InstallOptions, "node" | "env" | "exec" | "platform">,
 ): Promise<string | null> {
-  const r = await (o.exec ?? execCapture)([...npmArgv(o.node, o.platform ?? process.platform), ...words], {
-    env: withNode(o),
-    timeoutMs: 5 * 60_000,
-  });
+  const r = await (o.exec ?? execCapture)(
+    [...npmArgv(o.node, o.platform ?? process.platform, o.env ?? process.env), ...words],
+    {
+      env: withNode(o),
+      timeoutMs: 5 * 60_000,
+    },
+  );
   return r.code === 0 ? null : lastLine(r);
 }
 
