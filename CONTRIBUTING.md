@@ -42,7 +42,7 @@ Every PR is checked against these (they are the project's invariants, in
 
 1. **The spec is the product.** A behaviour lands in `spec/` with a fixture in
    `conformance/` before or with its code.
-2. **One source per fact.** Schemas are generated from Zod, never hand-edited. The
+2. **One source per fact.** Schemas are generated from the proto, never hand-edited. The
    site renders `spec/*.md`. Redaction rules exist once, in core.
 3. **The hook path is invisible.** `dist/hook.js` reads stdin, writes one job file,
    spawns a detached worker, exits 0 in under 150 ms p50. It imports only `node:` builtins.
