@@ -188,7 +188,10 @@ function config(r: () => number, a: Adapter): Record<string, unknown> {
     ["env", { A: "1" }],
   ];
   if (Object.keys(hooks).length) parts.push(["hooks", hooks]);
-  parts.sort(() => r() - 0.5);
+  for (let i = parts.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [parts[i], parts[j]] = [parts[j]!, parts[i]!];
+  }
   const kept = parts.filter(() => r() < 0.8);
   if (VERSIONED.has(a.name)) kept.splice(Math.floor(r() * (kept.length + 1)), 0, ["version", 1]);
   return Object.fromEntries(kept);
