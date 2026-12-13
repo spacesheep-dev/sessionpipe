@@ -156,3 +156,34 @@ describe("a home that runs on another API", () => {
     expect(JSON.stringify(facts)).not.toMatch(/placeholder|secret|modal\.direct/);
   });
 });
+
+describe("a session's config dir, from its transcript's path", () => {
+  const sid = "9ddcdfe3-383c-4c34-9aa2-0362e082b77f";
+  const facts = (...under: string[]) => {
+    const dir = path.join(home, ".claude-work");
+    login(path.join(dir, ".claude.json"), { accountUuid: "acct-2", emailAddress: "me@work.example" });
+    mkdirSync(path.join(dir, "sessions"), { recursive: true });
+    writeFileSync(
+      path.join(dir, "sessions", "4242.json"),
+      JSON.stringify({ sessionId: sid, name: "Named", nameSource: "user", bridgeSessionId: "session_Xyz9" }),
+    );
+    const file = path.join(dir, ...under);
+    mkdirSync(path.dirname(file), { recursive: true });
+    const at = new Date().toISOString();
+    writeFileSync(
+      file,
+      `${JSON.stringify({ type: "user", sessionId: sid, timestamp: at, message: { role: "user", content: "hi" } })}\n`,
+    );
+    return claudeFacts(file, sid, {}, { get: () => ({}), save: () => {} });
+  };
+  const known = { account_id: "acct-2", title: "Named", url: "https://claude.ai/code/session_Xyz9" };
+  it("is found from projects/<slug>/<id>.jsonl", () => {
+    expect(facts("projects", "-tmp-x", `${sid}.jsonl`)).toMatchObject(known);
+  });
+  it("is found from a Remote Control session's deeper path (Claude Code 2.1.346)", () => {
+    expect(facts("projects", "-tmp-x", sid, "remote-control", `${sid}.jsonl`)).toMatchObject(known);
+  });
+  it("is three folders up where no folder is called projects", () => {
+    expect(facts("elsewhere", "-tmp-x", `${sid}.jsonl`)).toMatchObject(known);
+  });
+});
