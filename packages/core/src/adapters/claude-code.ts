@@ -96,7 +96,15 @@ export function claudeDirs(env: NodeJS.ProcessEnv = process.env, home = env.HOME
   return out.filter((d, i) => i === 0 || existsSync(d));
 }
 const settingsIn = (dir: string) => path.join(dir, "settings.json");
-const configDirOf = (transcript: string) => path.dirname(path.dirname(path.dirname(transcript)));
+/** The config dir a transcript belongs to: the folder holding its nearest `projects`. By
+ *  name, not by depth: `<config>/projects/<slug>/<id>.jsonl`, and since Claude Code 2.1.346
+ *  a Remote Control session's hooks name
+ *  `<config>/projects/<slug>/<id>/remote-control/<id>.jsonl`. */
+function configDirOf(transcript: string): string {
+  for (let d = path.dirname(transcript); d !== path.dirname(d); d = path.dirname(d))
+    if (path.basename(d) === "projects") return path.dirname(d);
+  return path.dirname(path.dirname(path.dirname(transcript)));
+}
 
 const validTool = (n: unknown): n is string => typeof n === "string" && /^[A-Za-z0-9_.:-]{1,120}$/.test(n);
 const endReason = (r: unknown): "clear" | "logout" | "exit" | "other" =>
