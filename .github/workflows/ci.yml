@@ -66,9 +66,23 @@ jobs:
         run: npm run fixture-scan
       - name: Hook timing (p50 ≤ 300 ms on a shared runner)
         run: npm run bench:hook -- --max-p50 300
-      - name: npm audit (warning only)
-        run: npm audit --omit=dev || true
-        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+
+  audit:
+    name: npm audit
+    runs-on: graphide
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # Reads the lockfile, so nothing is installed. A high or critical advisory in any
+      # dependency fails the pull request, dev ones included: they run in the build and
+      # the release. Lower ones are printed and pass.
+      - name: npm audit (fails on high or critical)
+        run: npm audit --package-lock-only --audit-level=high
 
   dco:
     name: DCO sign-off
