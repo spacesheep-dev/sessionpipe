@@ -143,11 +143,13 @@ jobs:
         run: |
           base="${{ github.event.pull_request.base.sha }}"
           changed=$(git diff --name-only "$base"...HEAD)
-          # every spec document, OTLP.md and OUTBOX.md included, and any added later; README.md is the index
-          spec=$(echo "$changed" | grep -E '^spec/[A-Z0-9_-]+\.md$' | grep -v '^spec/README\.md$' || true)
+          # every spec/*.md, OTLP.md and OUTBOX.md included, and any added later, whatever its case;
+          # README.md is the index, not a spec document
+          spec=$(echo "$changed" | grep -E '^spec/[^/]+\.md$' | grep -v '^spec/README\.md$' || true)
           fixture=$(echo "$changed" | grep -E '^(conformance/|schemas/)' || true)
           if [ -n "$spec" ] && [ -z "$fixture" ]; then
-            echo "::error::spec changed ($spec) with no change under conformance/ or schemas/ — add the fixture that proves it"
+            # one line: a workflow command ends at the first newline, so every name goes on it
+            echo "::error::spec changed ($(echo "$spec" | tr '\n' ' ' | sed 's/ $//')) with no change under conformance/ or schemas/ — add the fixture that proves it"
             exit 1
           fi
           echo "ok"
