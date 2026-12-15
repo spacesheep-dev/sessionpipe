@@ -195,12 +195,13 @@ describe("NoticeAckOutbox", () => {
     o.add(ack("ran", { id: id(0), session: "codex:1" }));
     o.add(ack("taken", { id: id(1) }));
     o.add(ack("no_match", { receiver: "other", id: id(2) }));
-    for (let i = 10; i < 10 + NOTICE_ACK_MAX * 2; i++) o.add(ack("refused", { id: id(i), code: "bad_notice" }));
+    const flood = NOTICE_ACK_MAX + 50;
+    for (let i = 10; i < 10 + flood; i++) o.add(ack("refused", { id: id(i), code: "bad_notice" }));
     const mine = o.all().filter((a) => a.receiver === R);
     expect(mine).toHaveLength(NOTICE_ACK_MAX);
     expect(mine.slice(0, 2).map((a) => a.outcome)).toEqual(["ran", "taken"]);
     // The newest of the flood are the ones kept.
-    expect(mine.at(-1)?.id).toBe(id(9 + NOTICE_ACK_MAX * 2));
+    expect(mine.at(-1)?.id).toBe(id(9 + flood));
     expect(o.all().filter((a) => a.receiver === "other")).toHaveLength(1);
     expect(readFileSync(file, "utf8").trim().split("\n")).toHaveLength(NOTICE_ACK_MAX + 1);
     // Read again, the same.
