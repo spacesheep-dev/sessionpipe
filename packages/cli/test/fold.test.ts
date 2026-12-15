@@ -453,11 +453,14 @@ describe("a worker's life: no pass starts that its deadline would end", () => {
     queue(BUSY);
     const started = Date.now();
     const sweep = sweepJobs(tmp, 0, 20, 60_000);
-    await vi.waitFor(() => expect(existsSync(more())).toBe(true), { timeout: 900, interval: 20 });
-    // The first job's events are marked before the busy one has given up.
-    expect(Date.now() - started).toBeLessThan(900);
+    await vi.waitFor(() => expect(existsSync(more())).toBe(true), { timeout: 3000, interval: 20 });
+    const markedAt = statSync(more()).mtimeMs;
     expect(await sweep).toBe(2);
-    expect(Date.now() - started).toBeLessThan(3000);
+    const doneAt = Date.now();
+    // The first job's events are marked before the busy one waits out its 1 s lock wait, and
+    // the busy one gives up well before a hook's 6 s lock wait.
+    expect(doneAt - markedAt).toBeGreaterThanOrEqual(500);
+    expect(doneAt - started).toBeLessThan(5000);
     expect(readdirSync(path.join(tmp, "jobs")).filter((n) => n.endsWith(".json"))).toHaveLength(1);
     busy?.();
     flushLock?.();
