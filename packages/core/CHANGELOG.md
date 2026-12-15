@@ -1,5 +1,17 @@
 # @sessionpipe/core
 
+## 0.22.1
+
+### Patch Changes
+
+- d973027: Use `writeWhole()` in `Cursors.write()` so cursor persistence cleans up temporary files on failure and falls back to a direct write on Windows `EPERM`/`EACCES`/`EBUSY` rename errors.
+- e289f99: A Claude Code Remote Control session says its account again
+  
+  Claude Code 2.1.346 gives a Remote Control session's hooks a transcript two folders deeper (`projects/<slug>/<id>/remote-control/<id>.jsonl`). The config dir was found by counting three folders up, so it was the wrong one, and the session went out with no account, no claude.ai link and no name. It is now the folder that holds `projects`, at any depth.
+- 7e33225: A text cut at its cap never leaves half of an astral character
+  
+  `cap` and `capTail` cut by UTF-16 units, so an emoji or other astral character on the cap boundary was left as a lone surrogate before or after the ellipsis. That is not valid UTF-8 or JSON, and a strict receiver rejects the event. The head cap now drops a trailing high surrogate, and the tail cap a leading low one.
+
 ## 0.22.0
 
 ### Minor Changes
