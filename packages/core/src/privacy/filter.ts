@@ -23,18 +23,29 @@ function allowedKeys(type: string, tier: Tier): string[] | null {
   return out;
 }
 
+/** The first `max` units of `s` (longer than `max`) and an ellipsis, without a high surrogate
+ *  at the end: its low half would be cut off, and a lone surrogate is not valid UTF-8 or JSON. */
+function sliceHead(s: string, max: number): string {
+  const last = s.charCodeAt(max - 1);
+  return `${s.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)}…`;
+}
+
 function cap(v: unknown, max: number): unknown {
-  if (typeof v === "string") return v.length > max ? `${v.slice(0, max)}…` : v;
+  if (typeof v === "string") return v.length > max ? sliceHead(v, max) : v;
   if (v && typeof v === "object") {
     const s = JSON.stringify(v);
-    return s.length > max ? `${s.slice(0, max)}…` : v;
+    return s.length > max ? sliceHead(s, max) : v;
   }
   return v;
 }
 
 /** At most `max` characters, keeping the end: an ellipsis, then the last max − 1. */
 export function capTail(v: string, max: number): string {
-  return v.length > max ? `…${v.slice(v.length - max + 1)}` : v;
+  if (v.length <= max) return v;
+  const from = v.length - max + 1;
+  const first = v.charCodeAt(from);
+  // A low surrogate first is the second half of a character whose first half is cut off.
+  return `…${v.slice(first >= 0xdc00 && first <= 0xdfff ? from + 1 : from)}`;
 }
 
 /** The caps on an event's text, the same at every tier, in place. */
