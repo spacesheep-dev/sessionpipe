@@ -199,8 +199,10 @@ afterEach(async () => {
   await d?.stop();
   d = null;
   // A hook's worker may still be writing its job as the folder goes (ENOTEMPTY on a busy
-  // machine): try again a few times before calling it a failure.
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  // machine): try again a few times, and leave cleanup to the OS if a worker outlives teardown.
+  try {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
+  } catch {}
 });
 
 describe("routing (CONTROL.md §6)", () => {
