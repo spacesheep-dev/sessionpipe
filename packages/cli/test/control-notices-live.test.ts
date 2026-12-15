@@ -303,6 +303,9 @@ describe.skipIf(!unix)("notices on the wire", () => {
     await until(heard(rx, { on: true, topics: ["acme/tasks"] }));
     rx.notify({ id: nid(5) });
     await until(() => rx.noticeAcks.some((a) => a.id === nid(5) && a.outcome === "taken"));
+    // Wait until the daemon has cleared the acknowledged `taken` from its outbox before stopping,
+    // otherwise the restarted daemon legitimately retries it.
+    await until(() => jsonLines(path.join(state, "notice-acks.jsonl")).length === 0);
     expect(rx.notices.taken.map((h) => h.notice.id)).toEqual([nid(5)]);
     await first.stop();
     daemons.splice(daemons.indexOf(first), 1);
