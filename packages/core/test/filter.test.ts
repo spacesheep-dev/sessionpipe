@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { capTail, filterEvent, TYPE_TIER } from "../src/privacy/filter.js";
+import { capTail, filterEvent, fitText, TYPE_TIER } from "../src/privacy/filter.js";
 import { hashMachine } from "../src/privacy/pii.js";
 import { REDACTED, redactSecrets } from "../src/privacy/secrets.js";
 import type { Event, Tier } from "../src/types.js";
@@ -329,6 +329,11 @@ describe("filterEvent: links that carry a key", () => {
   });
 });
 
+// No UTF-16 unit that is half of a pair: what String.prototype.isWellFormed says, which the
+// build's lib does not type.
+const wellFormed = (s: string): string | true =>
+  /[\uD800-\uDFFF]/.test(s.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, "")) ? "lone surrogate" : true;
+
 describe("filterEvent: caps", () => {
   it("tool input and output: a string or an object over 64 KB is cut, anything else passes as is", () => {
     const big = { blob: "x".repeat(70_000) };
@@ -405,5 +410,52 @@ describe("filterEvent: caps", () => {
   it("capTail", () => {
     expect(capTail("abc", 5)).toBe("abc");
     expect(capTail("abcdef", 4)).toBe("…def");
+  });
+  it("a cut never leaves half of an astral character: head caps drop a high surrogate at the end", () => {
+    const smile = "\u{1F600}"; // two UTF-16 units
+    const straddle = `${"a".repeat(199)}${smile}tail`; // the pair spans units 199 and 200
+    const t = filterEvent(
+      base({ type: "attention.needed", data: { attention_id: "a", kind: "permission", message: straddle } }),
+      1,
+      false,
+    )!;
+    expect(t.data.message).toBe(`${"a".repeat(199)}…`);
+    expect(wellFormed(t.data.message as string)).toBe(true);
+    // the whole character fits: it stays; a BMP or ASCII unit at the boundary is cut as before
+    expect(fitText("attention.needed", { message: `${"a".repeat(198)}${smile}tail` }).message).toBe(
+      `${"a".repeat(198)}${smile}…`,
+    );
+    expect(fitText("attention.needed", { message: `${"a".repeat(200)}${smile}` }).message).toBe(`${"a".repeat(200)}…`);
+    // a unit just above the high-surrogate range (U+E000) is a plain character
+    expect(fitText("attention.needed", { message: `${"a".repeat(199)}\uE000${"b".repeat(5)}` }).message).toBe(
+      `${"a".repeat(199)}\uE000…`,
+    );
+    // a unit just below it (U+D7FF) is too
+    expect(fitText("attention.needed", { message: `${"a".repeat(199)}\uD7FF${"b".repeat(5)}` }).message).toBe(
+      `${"a".repeat(199)}\uD7FF…`,
+    );
+  });
+  it("a structured input cut at 64 KB does not split an astral character in its JSON text", () => {
+    const smile = "\u{1F600}";
+    // `{"k":"` is 6 units, so the pair starts at unit 65535 and its low half is the first unit past the cap
+    const input = { k: `${"a".repeat(64 * 1024 - 7)}${smile}${"b".repeat(10)}` };
+    const e = filterEvent(base({ data: { tool: "Bash", input } }), 3, false)!;
+    expect(typeof e.data.input).toBe("string");
+    expect(wellFormed(e.data.input as string)).toBe(true);
+    expect((e.data.input as string).endsWith("aa…")).toBe(true);
+    expect((e.data.input as string).length).toBe(64 * 1024); // 65 535 units and the ellipsis
+  });
+  it("capTail keeps the end without starting on the low half of an astral character", () => {
+    const smile = "\u{1F600}";
+    // 12 units, max 11: the tail would start inside the pair
+    expect(capTail(`c${smile}${"b".repeat(9)}`, 11)).toBe(`…${"b".repeat(9)}`);
+    expect(wellFormed(capTail(`c${smile}${"b".repeat(9)}`, 11))).toBe(true);
+    // the tail starts on the high half: the whole character stays
+    expect(capTail(`cc${smile}${"b".repeat(9)}`, 12)).toBe(`…${smile}${"b".repeat(9)}`);
+    // units just above (U+E000) and just below (U+D7FF) the surrogate ranges are plain characters
+    expect(capTail("a\uE000bbb", 4)).toBe("…bbb");
+    expect(capTail("aa\uE000bbb", 5)).toBe("…\uE000bbb");
+    expect(capTail("a\uD7FFbbb", 4)).toBe("…bbb");
+    expect(capTail("aa\uD7FFbbb", 5)).toBe("…\uD7FFbbb");
   });
 });
