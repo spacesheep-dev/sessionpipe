@@ -14,6 +14,7 @@ import { cursor } from "./cursor.js";
 import { devin } from "./devin.js";
 import { geminiCli } from "./gemini-cli.js";
 import { grokBuild } from "./grok-build.js";
+import { findGrok } from "./grok-build-control.js";
 import { opencode } from "./opencode.js";
 import type { Adapter } from "./types.js";
 
@@ -42,6 +43,7 @@ export { COPILOT_EVENTS, copilotHome } from "./copilot-cli.js";
 export { CURSOR_EVENTS, cursorConfigDir, cursorDataDir, isCursorPayload } from "./cursor.js";
 export { DEVIN_EVENTS, devinConfigDir, devinDataDir, readDevinChain } from "./devin.js";
 export { GROK_EVENTS, grokHome, isGrokPayload } from "./grok-build.js";
+export * as grokControl from "./grok-build-control.js";
 export {
   deniedNote,
   fitReply,
@@ -69,13 +71,14 @@ export const HELLO_HARNESSES_MAX = 20;
 
 /** The harnesses a control daemon here can drive headlessly (CONTROL.md §6): each whose
  *  CLI is installed on this machine, and every ACP agent that is. What `control pair`
- *  and every hello advertise: the three with their own drivers first, then the ACP
+ *  and every hello advertise: the four with their own drivers first, then the ACP
  *  agents in the registry's order, at most HELLO_HARNESSES_MAX of them. */
 export function drivableHarnesses(env: NodeJS.ProcessEnv = process.env): string[] {
   return [
     ...(findClaude(env) ? ["claude-code"] : []),
     ...(findCodex(env) ? ["codex"] : []),
     ...(findAgy(env) ? ["antigravity"] : []),
+    ...(findGrok(env) ? ["grok-build"] : []),
     ...acpHarnesses(env),
   ].slice(0, HELLO_HARNESSES_MAX);
 }

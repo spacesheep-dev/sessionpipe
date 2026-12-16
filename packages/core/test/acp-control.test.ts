@@ -296,17 +296,18 @@ describe("the agents and where they are", () => {
     });
   });
   it.runIf(process.platform !== "win32")(
-    "a machine with every agent installed lists 20: the three with their own drivers first, then the registry's order",
+    "a machine with every agent installed lists 20: the four with their own drivers first, then the registry's order",
     () => {
       const all = path.join(tmp, "all");
-      for (const n of ["claude", "codex", "agy", ...ACP_AGENTS.map((a) => a.bin)]) script(path.join(all, n));
+      for (const n of ["claude", "codex", "agy", "grok", ...ACP_AGENTS.map((a) => a.bin)]) script(path.join(all, n));
       const listed = drivableHarnesses({ PATH: all, SESSIONPIPE_CLAUDE: path.join(all, "claude") });
       expect(listed).toHaveLength(HELLO_HARNESSES_MAX);
       expect(listed).toEqual([
         "claude-code",
         "codex",
         "antigravity",
-        ...ACP_HARNESSES.slice(0, HELLO_HARNESSES_MAX - 3),
+        "grok-build",
+        ...ACP_HARNESSES.slice(0, HELLO_HARNESSES_MAX - 4),
       ]);
     },
   );

@@ -32,6 +32,7 @@ import {
   configFile,
   DELEGATED_BY_ENV,
   fitReply,
+  grokControl,
   type HarnessAccount,
   HELLO_HARNESSES_MAX,
   JOB_TIMEOUT_MS,
@@ -580,6 +581,8 @@ export interface DaemonDeps {
    *  Absent: this daemon doesn't drive that harness. */
   codex?: () => string | null;
   agy?: () => string | null;
+  /** Grok Build's `grok` on this machine (null: not installed). */
+  grok?: () => string | null;
   /** Is Codex signed in as this process sees it? Asked before a run. */
   codexLogin?: (bin: string) => Promise<Login>;
   /** Hand a message to a thread a live Codex process holds, through Codex's own queue
@@ -2600,7 +2603,12 @@ export class ControlDaemon {
    *  the hooks' cwd, never the command. */
   private place(session: string): { refused: string; why: string } | Placed {
     const ref = parseSessionRef(session)!;
-    if (ref.harness === "codex" || ref.harness === "antigravity" || acpControl.acpAgent(ref.harness))
+    if (
+      ref.harness === "codex" ||
+      ref.harness === "antigravity" ||
+      ref.harness === "grok-build" ||
+      acpControl.acpAgent(ref.harness)
+    )
       return this.placeDriven(session, ref);
     if (ref.harness === "claude-code") {
       const target = this.state.copies[ref.id]?.id ?? ref.id;
@@ -2718,7 +2726,13 @@ export class ControlDaemon {
   /** A driven harness, as the person knows it. */
   private label(harness: string): string {
     const agent = acpControl.acpAgent(harness);
-    return agent ? agent.label : harness === "codex" ? "Codex" : "Antigravity";
+    return agent
+      ? agent.label
+      : harness === "codex"
+        ? "Codex"
+        : harness === "grok-build"
+          ? "Grok Build"
+          : "Antigravity";
   }
 
   private aliasOf(harness: string, id: string): Alias | null {
@@ -2785,6 +2799,23 @@ export class ControlDaemon {
         defaultLevel: antigravityControl.defaultLevel,
         reading: () => antigravityControl.reading(),
       };
+    if (harness === "grok-build")
+      return {
+        label: "Grok Build",
+        cmd: "grok",
+        bin: () => this.deps.grok?.() ?? null,
+        args: ({ permission, prompt, resume, model }) =>
+          grokControl.grokArgs({
+            permission,
+            prompt,
+            ...(resume ? { resume } : {}),
+            ...(model ? { model } : {}),
+          }),
+        levels: grokControl.offeredLevels,
+        defaultLevel: grokControl.defaultLevel,
+        models: () => [],
+        reading: () => grokControl.reading(),
+      };
     /* v8 ignore next -- see above */
     return null;
   }
@@ -2850,7 +2881,7 @@ export class ControlDaemon {
   }
 
   /** The harnesses this machine can run a message in, for hello: at most
-   *  HELLO_HARNESSES_MAX, the three with their own drivers first. */
+   *  HELLO_HARNESSES_MAX, the four with their own drivers first. */
   private harnesses(): string[] {
     if (this.deps.harnesses) return this.deps.harnesses().slice(0, HELLO_HARNESSES_MAX);
     const acp = this.deps.acp;
@@ -2858,6 +2889,7 @@ export class ControlDaemon {
       ...(this.deps.claude() ? ["claude-code"] : []),
       ...(this.deps.codex?.() ? ["codex"] : []),
       ...(this.deps.agy?.() ? ["antigravity"] : []),
+      ...(this.deps.grok?.() ? ["grok-build"] : []),
       ...(acp ? acpControl.ACP_HARNESSES.filter((h) => acp(h)) : []),
     ].slice(0, HELLO_HARNESSES_MAX);
   }
@@ -2882,7 +2914,7 @@ export class ControlDaemon {
         ? { permissions, permission, any_model: true }
         : null;
     }
-    if (harness !== "codex" && harness !== "antigravity") return null;
+    if (harness !== "codex" && harness !== "antigravity" && harness !== "grok-build") return null;
     const drv = this.driver(harness)!;
     const models = drv.models?.() ?? null;
     return {
@@ -2953,6 +2985,7 @@ export class ControlDaemon {
     if (harness === "codex") return "Codex has no edits level: its safe level, the workspace sandbox, already edits";
     if (harness === "antigravity")
       return level === "read" ? "Antigravity has no read-only mode" : "Antigravity's widest level is edits";
+    if (harness === "grok-build") return "Grok Build has no edits level: safe denies edits, auto makes them";
     // startChoice() returned before this for a Claude Code with no caps at all.
     const mf = claudeControl.modeFlags(level, this.startCaps()!);
     /* v8 ignore next -- only a level its caps lack is ever missing */

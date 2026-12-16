@@ -1258,7 +1258,7 @@ const LOCK_WAIT_MS = 6000;
 /** How long the pool's limits.observed waits for a hook that holds the session. */
 const OBSERVED_LOCK_WAIT_MS = 2000;
 /** Harnesses whose own files do not name the session's folder: the hooks' cwd is kept. */
-const CWD_FROM_HOOKS = new Set(["antigravity", "devin"]);
+const CWD_FROM_HOOKS = new Set(["antigravity", "devin", "grok-build"]);
 
 const BATCH = 50;
 const MAX_PER_RUN = 500;

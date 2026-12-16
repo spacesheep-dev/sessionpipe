@@ -173,7 +173,7 @@ export type Route = { mode: DeliveryMode } | { unsupported: string } | { refused
 
 /** The harnesses the daemon can run a turn of by itself: resume an idle session, start a
  *  new one (`claude -p`, `codex exec`, `agy -p`, or any ACP agent as its client). */
-export const HEADLESS = new Set(["claude-code", "codex", "antigravity", ...acpControl.ACP_HARNESSES]);
+export const HEADLESS = new Set(["claude-code", "codex", "antigravity", "grok-build", ...acpControl.ACP_HARNESSES]);
 
 /** The ladder in one place, so its order is a fact and not a shape of the code: the
  *  first rung that fits wins (spec/CONTROL.md §6). The in-place rungs come first,
