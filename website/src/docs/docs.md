@@ -51,7 +51,7 @@ thins the main thread's the same way. Left unset, a sink sends what the receiver
 asks for (`tools`), read again once a day, so a receiver that meters requests gets `main` without
 anyone touching the machine. Repeatable `--exclude-folder <dir>` holds sessions started under
 those folders (and their subagents) out of this sink while other sinks and the local outbox keep
-everything. `replay --tools all` sends every one once. The local outbox keeps
+everything. `replay --tools all` sends every tool event once (for sessions not excluded by `exclude_folders`). The local outbox keeps
 every event either way. A receiver also gets at most one request a second from the machine, with
 everything that piled up meanwhile in it.
 

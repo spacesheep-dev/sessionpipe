@@ -51,7 +51,8 @@ cursor key uses the raw values, not the safe ids.
   on from where it was, so a receiver's `(harness, session id, seq)` dedup never takes new
   events for old ones.
 - **A session lock** (`locks/<safe harness>-<safe session>.lock`) is held while a worker
-  appends and drains that session, so two workers never interleave.
+  writes facts and appends to that session (draining runs without holding the session lock,
+  under `flush`), so two workers never interleave.
 - **Frozen origin (`facts.origin`).** Before redacting and appending a session's first
   event (live or backfilled), the sender captures an immutable `origin` record under the
   session lock in `facts/<harness>/<session>.json`:
@@ -92,8 +93,8 @@ stray file that is not `.jsonl` is skipped.
 ## 4. Cursors
 
 One file per sink. The map moves **only when the sink acknowledged** a batch (a 2xx),
-except for sessions excluded by that sink's local `exclude_folders` list
-([PROTOCOL.md §4](PROTOCOL.md#4-event-vocabulary)). It is written whole to
+except for tool events thinned for that sink (`--tools main|beat`) and sessions excluded by
+that sink's local `exclude_folders` list ([PROTOCOL.md §4](PROTOCOL.md#4-event-vocabulary)). It is written whole to
 `<file>.<pid>.tmp` and renamed into place. A missing file, one cut off mid-write, or one
 holding anything but an object reads as an empty map, never as "past anything". A failed
 delivery re-reads the same bytes; a crash between the append and the cursor move loses
@@ -123,7 +124,9 @@ down. The release deletes the file only while it still holds this taker's conten
 lock taken over cannot be wiped by its old holder. `processAlive(pid)`: a pid that cannot
 be read counts as running, and the age rule decides.
 
-Named locks today: `flush` (the drain, and `prune`), and one per session (§2).
+Named locks today: `flush` (the drain, `prune`, `replay`, `forget`, and exclusion updates),
+`config` (serialized `config.json` read-modify-write mutations), `relax` (append barrier
+held while relaxing exclusions and sweeping excluded cursors), and one per session (§2).
 
 ## 6. Pruning
 

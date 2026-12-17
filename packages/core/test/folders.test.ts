@@ -134,7 +134,10 @@ describe("validateExcludeFolder", () => {
     expect(validateExcludeFolder("~other", winEnv).ok).toBe(false);
     expect(validateExcludeFolder("relative/dir", darwinEnv).ok).toBe(false);
     expect(validateExcludeFolder("C:\\private", linuxEnv).ok).toBe(false);
+    expect(validateExcludeFolder("C:\\private", { ...linuxEnv, cwd: "/home/alice" }).ok).toBe(false);
+    expect(validateExcludeFolder("\\\\server\\share\\priv", { ...linuxEnv, cwd: "/home/alice" }).ok).toBe(false);
     expect(validateExcludeFolder("/posix/dir", winEnv).ok).toBe(false);
+    expect(validateExcludeFolder("/posix/dir", { ...winEnv, cwd: "C:\\Users\\Alice" }).ok).toBe(false);
   });
 
   it("preserves .. for symlink resolution, handles UNC, and checks resolved length", () => {
@@ -242,6 +245,45 @@ describe("compileSinkFolderFilter and isSessionExcluded", () => {
       reason: "matched",
     });
     expect(resolver).not.toHaveBeenCalled();
+
+    const retargetedFilter = compileSinkFolderFilter(["/var/app/restricted", "/", "~/a/../b"], {
+      home: "/var/app/home",
+      platform: "darwin",
+      resolveRealPath: (p) => {
+        if (p === "/var/app/restricted") return { ok: true, path: "/private/var/app/open" };
+        if (p === "/var/app") return { ok: true, path: "/private/var/app" };
+        if (p === "/var/app/home/a/../b") return { ok: true, path: "/private/var/app/home/b" };
+        return { ok: true, path: p };
+      },
+    });
+    expect(isSessionExcluded(retargetedFilter, "/private/var/app/restricted/project", { real: true })).toEqual({
+      excluded: true,
+      reason: "matched",
+    });
+    expect(isSessionExcluded(retargetedFilter, "/private/var/app/open/project", { real: true })).toEqual({
+      excluded: true,
+      reason: "matched",
+    });
+
+    const parentFailFilter = compileSinkFolderFilter(["/restricted/sub"], {
+      home: "/home/alice",
+      platform: "linux",
+      resolveRealPath: (p) => (p === "/restricted" ? { ok: false, code: "EACCES" } : { ok: true, path: "/open/sub" }),
+    });
+    expect(isSessionExcluded(parentFailFilter, "/restricted/sub/proj", { real: true })).toEqual({
+      excluded: true,
+      reason: "matched",
+    });
+    expect(isSessionExcluded(parentFailFilter, "/open/sub/proj", { real: true })).toEqual({
+      excluded: true,
+      reason: "matched",
+    });
+
+    const dotdotNoResolver = compileSinkFolderFilter(["~/a/../secret"], linuxEnv);
+    expect(isSessionExcluded(dotdotNoResolver, "/home/alice/secret/app")).toEqual({
+      excluded: true,
+      reason: "matched",
+    });
   });
 });
 
@@ -283,11 +325,11 @@ describe("changeExcludeFolders", () => {
     );
 
     expect(res.changed).toBe(true);
-    expect(res.folders).toEqual(["~/real-secret", "/repo/packages/cli", "~/missing", "~", "/"]);
+    expect(res.folders).toEqual(["/private/work/secret", "/repo/packages/cli", "~/missing", "~", "/"]);
     expect(res.items).toEqual([
-      { status: "added", input: "./real-secret", folder: "~/real-secret", missing: false, broad: false },
-      { status: "already", input: "~/alias", folder: "~/real-secret" },
-      { status: "already", input: "~/REAL-SECRET", folder: "~/real-secret" },
+      { status: "added", input: "./real-secret", folder: "/private/work/secret", missing: false, broad: false },
+      { status: "already", input: "~/alias", folder: "/private/work/secret" },
+      { status: "already", input: "~/REAL-SECRET", folder: "/private/work/secret" },
       { status: "added", input: "~/core-link/../cli", folder: "/repo/packages/cli", missing: false, broad: false },
       {
         status: "rejected",
@@ -301,6 +343,14 @@ describe("changeExcludeFolders", () => {
       { status: "rejected", input: "~bad", error: "only ~ and ~/... are supported, not ~user" },
       { status: "rejected", input: "/Users/alice/loop", error: "could not resolve path (ELOOP)" },
     ]);
+
+    const homeFailRes = changeExcludeFolders([], "add", ["~/link-to-home-sub"], {
+      ...darwinEnv,
+      cwd: "/Users/alice",
+      resolveRealPath: (p) =>
+        p === "/Users/alice" ? { ok: false, code: "EACCES" } : { ok: true, path: "/Users/alice/real-sub" },
+    });
+    expect(homeFailRes.folders).toEqual(["~/real-sub"]);
 
     const singleResolver = vi.fn((p: string) => ({ ok: true as const, path: p }));
     changeExcludeFolders([], "add", ["~/single"], {

@@ -34,6 +34,7 @@ export interface CaptureSessionOriginInput {
   readonly cwd?: string;
   readonly parentId?: string;
   readonly isOpener: boolean;
+  readonly confirmRoot?: boolean;
   readonly mayHaveLateParent?: boolean;
   readonly existingOpener?: Event;
   readonly env: FolderEnv;
@@ -114,6 +115,33 @@ function resolvedCwdOf(parsed: RecordedOrigin): { readonly cwd?: string; readonl
   }
 }
 
+function buildOrigin(
+  rawId: string,
+  cwd: string | undefined,
+  ancestry: { readonly parent_id?: string; readonly confirmed_root?: boolean },
+  env: FolderEnv,
+): RecordedOrigin {
+  if (!cwd) {
+    return { status: "unknown", raw_id: rawId, ...ancestry };
+  }
+  if (!isFolderPathShape(cwd, env.platform) || hasRedactedMarker(cwd)) {
+    return { status: "failed", raw_id: rawId, cwd, reason: "invalid_cwd", ...ancestry };
+  }
+  const expanded = expandFolder(cwd, env.home, env.platform);
+  let realCwd = expanded;
+  if (env.resolveRealPath) {
+    const r = env.resolveRealPath(expanded);
+    if (!r.ok) {
+      return { status: "failed", raw_id: rawId, cwd, reason: `unresolvable_${r.code}`, ...ancestry };
+    }
+    realCwd = r.path;
+  }
+  return { status: "resolved", raw_id: rawId, cwd, real_cwd: realCwd, ...ancestry };
+}
+
+const isOpenerEventType = (type: string | undefined): boolean =>
+  type === "session.started" || type === "session.backfill";
+
 export function captureSessionOrigin(prev: unknown, input: CaptureSessionOriginInput): RecordedOrigin | null {
   const rec = asRecord(prev);
   if (rec && rec.status !== undefined) {
@@ -128,6 +156,9 @@ export function captureSessionOrigin(prev: unknown, input: CaptureSessionOriginI
         return { ...rest, parent_id: input.parentId };
       }
       if (input.isOpener) {
+        return buildOrigin(existing.raw_id ?? input.rawId, nonEmpty(input.cwd), { confirmed_root: true }, input.env);
+      }
+      if (input.confirmRoot) {
         return { ...existing, confirmed_root: true };
       }
     }
@@ -148,28 +179,20 @@ export function captureSessionOrigin(prev: unknown, input: CaptureSessionOriginI
   }
 
   const rawId = openerId ?? input.rawId;
-  const cwd = input.existingOpener ? nonEmpty(input.existingOpener.session?.cwd) : nonEmpty(input.cwd);
-  const parentId = input.existingOpener ? nonEmpty(input.existingOpener.session?.parent_id) : nonEmpty(input.parentId);
+  const existingIsOpener = isOpenerEventType(input.existingOpener?.type);
+  const parentId = nonEmpty(input.existingOpener?.session?.parent_id) ?? nonEmpty(input.parentId);
+  const useIncomingOpenerCwd =
+    !!input.existingOpener && !existingIsOpener && !!input.mayHaveLateParent && input.isOpener && !parentId;
+  const cwd =
+    input.existingOpener && !useIncomingOpenerCwd ? nonEmpty(input.existingOpener.session?.cwd) : nonEmpty(input.cwd);
+  const rootConfirmed = input.existingOpener
+    ? !input.mayHaveLateParent || existingIsOpener || input.isOpener || !!input.confirmRoot
+    : !(input.mayHaveLateParent && !input.isOpener);
   const ancestry: { readonly parent_id?: string; readonly confirmed_root?: boolean } = parentId
     ? { parent_id: parentId }
-    : { confirmed_root: !(input.mayHaveLateParent && !input.isOpener) };
+    : { confirmed_root: rootConfirmed };
 
-  if (!cwd) {
-    return { status: "unknown", raw_id: rawId, ...ancestry };
-  }
-  if (!isFolderPathShape(cwd, input.env.platform) || hasRedactedMarker(cwd)) {
-    return { status: "failed", raw_id: rawId, cwd, reason: "invalid_cwd", ...ancestry };
-  }
-  const expanded = expandFolder(cwd, input.env.home, input.env.platform);
-  let realCwd = expanded;
-  if (input.env.resolveRealPath) {
-    const r = input.env.resolveRealPath(expanded);
-    if (!r.ok) {
-      return { status: "failed", raw_id: rawId, cwd, reason: `unresolvable_${r.code}`, ...ancestry };
-    }
-    realCwd = r.path;
-  }
-  return { status: "resolved", raw_id: rawId, cwd, real_cwd: realCwd, ...ancestry };
+  return buildOrigin(rawId, cwd, ancestry, input.env);
 }
 
 function readSessionOrigin(
@@ -182,7 +205,18 @@ function readSessionOrigin(
   const cached = cache?.get(key);
   if (cached) return cached;
 
-  const rawFacts = facts.get(ref.harness, ref.session);
+  let rawFacts: Record<string, unknown>;
+  if (facts.readChecked) {
+    const res = facts.readChecked(ref.harness, ref.session);
+    if (!res.ok) {
+      const entry: OriginEntry = { kind: "unreadable", file: res.file, code: res.code };
+      cache?.set(key, entry);
+      return entry;
+    }
+    rawFacts = res.data;
+  } else {
+    rawFacts = facts.get(ref.harness, ref.session);
+  }
   const hasFacts = Object.keys(rawFacts).length > 0;
   const origin = asRecord(rawFacts.origin);
   const legacySession = asRecord(rawFacts.session);
@@ -219,7 +253,8 @@ function readSessionOrigin(
       entry = { kind: "found", real: false, collided: true, ...(rawId !== undefined ? { rawId } : {}) };
     } else {
       const parentId = parsed.parent_id ?? e0ParentId ?? legacyParentId;
-      const unconfirmedRoot = parsed.status !== "failed" && !parentId && parsed.confirmed_root === false;
+      const malformed = parsed.status === "failed" && parsed.reason === "malformed_origin";
+      const unconfirmedRoot = !malformed && !parentId && parsed.confirmed_root === false;
       const { cwd, real } = resolvedCwdOf(parsed);
       entry = {
         kind: "found",
@@ -238,7 +273,7 @@ function readSessionOrigin(
     } else {
       const parentId = nonEmpty(origin?.parent_id) ?? e0ParentId ?? legacyParentId;
       const realCwd = nonEmpty(origin?.real_cwd);
-      const rawCwd = realCwd ?? nonEmpty(origin?.cwd) ?? nonEmpty(e0?.session?.cwd) ?? legacyCwd;
+      const rawCwd = realCwd ?? nonEmpty(origin?.cwd) ?? (e0 ? nonEmpty(e0.session?.cwd) : legacyCwd);
       const usableCwd = rawCwd !== undefined && !hasRedactedMarker(rawCwd) ? rawCwd : undefined;
       entry = {
         kind: "found",
@@ -288,10 +323,17 @@ export function resolveSessionRootCwd(
       return { kind: "unknown_cwd" };
     }
     if (depth === 0) {
-      if (opts?.expectedRawId !== undefined && entry.rawId !== undefined && entry.rawId !== opts.expectedRawId) {
+      if (
+        opts?.expectedRawId !== undefined &&
+        (entry.rawId !== undefined
+          ? entry.rawId !== opts.expectedRawId
+          : safeId(opts.expectedRawId) !== opts.expectedRawId)
+      ) {
         return { kind: "unknown_cwd" };
       }
       leafRawId = entry.rawId;
+    } else if (entry.rawId !== undefined ? entry.rawId !== cur.session : safeId(cur.session) !== cur.session) {
+      return { kind: "unknown_cwd" };
     }
     if (entry.parentId) {
       cur = { harness: cur.harness, session: entry.parentId };

@@ -18,6 +18,7 @@ import path from "node:path";
 import {
   type AdapterEvent,
   adapterByName,
+  antigravityHasUserInput,
   Cursors,
   capTail,
   captureSessionOrigin,
@@ -27,6 +28,7 @@ import {
   type DataOf,
   type DeliveryResult,
   type Event,
+  type FactsReadResult,
   type FactsState,
   FileSink,
   type FolderEnv,
@@ -352,15 +354,33 @@ export function log(state: string, line: string): void {
 }
 
 /** <state>/facts/<harness>/<session>.json — what the machine learned about a session. */
-export function factsState(state: string): FactsState {
+export function factsState(state: string): Required<FactsState> {
   const file = (h: string, s: string) => path.join(state, "facts", safeId(h), `${safeId(s)}.json`);
-  return {
-    get(h, s) {
-      try {
-        return JSON.parse(readFileSync(file(h, s), "utf8")) as Record<string, unknown>;
-      } catch {
-        return {};
+  const readChecked = (h: string, s: string): FactsReadResult => {
+    const f = file(h, s);
+    let text: string;
+    try {
+      text = readFileSync(f, "utf8");
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code as string;
+      if (code === "ENOENT") return { ok: true, data: {} };
+      return { ok: false, file: f, code };
+    }
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, file: f, code: "INVALID_JSON" };
       }
+      return { ok: true, data: parsed as Record<string, unknown> };
+    } catch {
+      return { ok: false, file: f, code: "INVALID_JSON" };
+    }
+  };
+  return {
+    readChecked,
+    get(h, s) {
+      const res = readChecked(h, s);
+      return res.ok ? res.data : {};
     },
     save(h, s, patch) {
       const cur = this.get(h, s);
@@ -372,13 +392,18 @@ export function factsState(state: string): FactsState {
   };
 }
 
+export function sinkCursorKey(name: string, platform: NodeJS.Platform = process.platform): string {
+  const id = safeId(name);
+  return platform === "darwin" || platform === "win32" ? id.toLowerCase() : id;
+}
+
 export function compileSinkPolicies(
   sinkConfigs: readonly SinkConfig[],
   env: FolderEnv = { home: os.homedir(), platform: process.platform, resolveRealPath },
 ): SinkFolderFilter[] {
   const byCursorKey = new Map<string, SinkConfig[]>();
   for (const s of sinkConfigs) {
-    const key = safeId(s.name);
+    const key = sinkCursorKey(s.name, env.platform);
     const list = byCursorKey.get(key);
     if (list) list.push(s);
     else byCursorKey.set(key, [s]);
@@ -388,10 +413,62 @@ export function compileSinkPolicies(
     if (group.length > 1 && group.some((s) => s.exclude_folders !== undefined)) collided.add(key);
   }
   return sinkConfigs.map((s) =>
-    collided.has(safeId(s.name))
+    collided.has(sinkCursorKey(s.name, env.platform))
       ? { kind: "invalid", reason: "duplicate sink name or cursor collision with exclude_folders" }
       : compileSinkFolderFilter(s.exclude_folders, env),
   );
+}
+
+const RELAX_LOCK_STALE_MS = 5 * 60_000;
+
+function isFreshRelaxLock(state: string): boolean {
+  const lockFile = path.join(state, "locks", "relax.lock");
+  let body: string;
+  let mtimeMs: number;
+  try {
+    body = readFileSync(lockFile, "utf8");
+    mtimeMs = statSync(lockFile).mtimeMs;
+  } catch {
+    return false;
+  }
+  if (Date.now() - mtimeMs > RELAX_LOCK_STALE_MS) return false;
+  return processAlive(Number(body.split(" ")[0]));
+}
+
+export async function waitRelaxBarrier(state: string, timeoutMs = 5000, everyMs = 25): Promise<boolean> {
+  const lockFile = path.join(state, "locks", "relax.lock");
+  if (!existsSync(lockFile)) return true;
+  for (const until = Date.now() + timeoutMs; ; ) {
+    if (!isFreshRelaxLock(state)) return true;
+    if (Date.now() >= until) return false;
+    await new Promise((r) => setTimeout(r, everyMs));
+  }
+}
+
+export function trySessionLock(state: string, ref: OutboxRef, take: typeof takeLock = takeLock): (() => void) | null {
+  if (isFreshRelaxLock(state)) return null;
+  const release = take(state, ref);
+  if (!release) return null;
+  if (isFreshRelaxLock(state)) {
+    release();
+    return null;
+  }
+  return release;
+}
+
+export async function acquireSessionLock(
+  state: string,
+  ref: OutboxRef,
+  waitMs: number,
+  everyMs = 50,
+): Promise<(() => void) | null> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const release = trySessionLock(state, ref);
+    if (release) return release;
+    if (Date.now() >= until) return null;
+    await new Promise((r) => setTimeout(r, Math.min(everyMs, 25)));
+  }
 }
 
 function buildSink(raw: SinkConfig, o: { locked?: (name: string) => void } = {}): Sink | null {
@@ -652,12 +729,8 @@ export async function runJob(
   // Hooks of one session fire close together (parallel subagents, issue #9): poll
   // for the lock, often enough that its siblings can't keep taking it in between,
   // before giving the job back to the queue.
-  let release = takeLock(state, ref);
   const lockWait = opts.lockWaitMs ?? LOCK_WAIT_MS;
-  for (const until = Date.now() + lockWait; !release && Date.now() < until; ) {
-    await new Promise((res) => setTimeout(res, 50));
-    release = takeLock(state, ref);
-  }
+  const release = await acquireSessionLock(state, ref, lockWait);
   /** The job went back to the queue while this worker was held up: it is another's now. */
   const givenBack = (): { events: Event[]; delivered: Record<string, number> } => {
     log(
@@ -771,12 +844,19 @@ export async function runJob(
       ...(r.session.effort ? { effort: r.session.effort } : {}),
     };
     const existingOpener = !mem.origin && existsSync(outbox.file(ref)) ? outbox.readHead(ref, 1)[0] : undefined;
-    const isOpener = r.events.some((e) => e.type === "session.started" || e.type === "session.backfill");
+    const hasOpenerEvent = r.events.some((e) => e.type === "session.started" || e.type === "session.backfill");
+    const agConfirmed =
+      job.harness === "antigravity" &&
+      (r.events.some((e) => e.type === "session.backfill") ||
+        (heavy && !!r.transcript && !session.parent_id && antigravityHasUserInput(r.transcript)));
+    const isOpener = job.harness === "antigravity" ? agConfirmed && hasOpenerEvent : hasOpenerEvent;
+    const confirmRoot = job.harness === "antigravity" && agConfirmed && !hasOpenerEvent;
     const nextOrigin = captureSessionOrigin(mem.origin, {
       rawId: id,
       ...(cwdRaw ? { cwd: cwdRaw } : {}),
       ...(session.parent_id ? { parentId: session.parent_id } : {}),
       isOpener,
+      ...(confirmRoot ? { confirmRoot: true } : {}),
       mayHaveLateParent: LATE_PARENT_HARNESSES.has(job.harness),
       ...(existingOpener ? { existingOpener } : {}),
       env: { home: os.homedir(), platform: process.platform, resolveRealPath },
@@ -995,7 +1075,7 @@ export async function runJob(
             ) {
               await clock.sleep(SETTLE_POLL_MS);
               // A sibling hook has the session: it looks for the words itself, or the next round does.
-              const again = takeLock(state, ref);
+              const again = trySessionLock(state, ref);
               if (!again) continue;
               let late: { events: Event[]; waiting: boolean };
               try {
@@ -1095,11 +1175,7 @@ export async function appendObserved(
   if (!sinkAt(cfg.sinks, 1)) return null;
   const outbox = new Outbox(state);
   const ref = { harness, session: id };
-  let release = takeLock(state, ref);
-  for (const until = Date.now() + (opts.lockWaitMs ?? OBSERVED_LOCK_WAIT_MS); !release && Date.now() < until; ) {
-    await new Promise((res) => setTimeout(res, 50));
-    release = takeLock(state, ref);
-  }
+  const release = await acquireSessionLock(state, ref, opts.lockWaitMs ?? OBSERVED_LOCK_WAIT_MS);
   if (!release) {
     log(state, `${harness} limits.observed for ${shortId(harness, id)} dropped: the session is busy`);
     return null;
@@ -1341,11 +1417,13 @@ export async function flush(
     thinned?: Record<string, number>;
     /** Counts, per sink, the events in excluded/unknown-cwd sessions skipped (`replay`). */
     excluded?: Record<string, number>;
+    /** Pre-compiled folder filters matching `sinkConfigs` 1:1 (reused by `replay`). */
+    policies?: readonly SinkFolderFilter[];
   } = {},
 ): Promise<Record<string, number>> {
   const delivered: Record<string, number> = {};
   const clock = o.clock ?? REAL_CLOCK;
-  const filters = compileSinkPolicies(sinkConfigs);
+  const filters = o.policies ?? compileSinkPolicies(sinkConfigs);
   const lockOpts = {
     locked: (name: string) =>
       log(state, `sink ${name}: its token is in a keychain this process can't read; left for later`),
@@ -1503,7 +1581,7 @@ export async function flush(
           wait = `, waits ${Math.round((backoff.until - Date.now()) / 1000)} s`;
         }
         log(state, `sink ${sink.name}: ${res.status ?? ""} ${res.error ?? ""} → ${action}${wait}`);
-        if (res.action === "pause" || res.action === "lower-tier") applySinkVerdict(sink.name, res);
+        if (res.action === "pause" || res.action === "lower-tier") applySinkVerdict(state, sink.name, res);
         if (res.action !== "drop") {
           batch = [];
           pending = {};
@@ -1588,7 +1666,13 @@ export async function flush(
   return delivered;
 }
 
-function applySinkVerdict(name: string, res: { action?: string; max_tier?: number; error?: string }): void {
+function applySinkVerdict(
+  state: string,
+  name: string,
+  res: { action?: string; max_tier?: number; error?: string },
+): void {
+  const release = takeNamedLock(state, "config");
+  if (!release) return;
   try {
     const cfg = readConfig();
     const s = cfg.sinks.find((x) => x.name === name);
@@ -1596,7 +1680,10 @@ function applySinkVerdict(name: string, res: { action?: string; max_tier?: numbe
     if (res.action === "pause") s.paused = `${new Date().toISOString()} ${res.error ?? "unauthorized"}`;
     if (res.action === "lower-tier" && typeof res.max_tier === "number") s.max_tier = res.max_tier as 0 | 1 | 2 | 3;
     writeConfig(cfg);
-  } catch {}
+  } catch {
+  } finally {
+    release();
+  }
 }
 
 export { VERSION };

@@ -56,6 +56,11 @@ const WIN_DRIVE_RE = /^[A-Za-z]:[\\/]/;
 const WIN_UNC_RE = /^\\\\[^\\/]+[\\/][^\\/]+/;
 const HAS_DOTDOT_RE = /(?:^|[\\/])\.\.(?:$|[\\/])/;
 
+function isForeignAbsolute(raw: string, platform: NodeJS.Platform): boolean {
+  if (platform === "win32") return raw.startsWith("/");
+  return WIN_DRIVE_RE.test(raw) || raw.startsWith("\\\\");
+}
+
 // Strip trailing dots and spaces Windows ignores per segment without regex backtracking.
 function untailed(seg: string): string {
   let end = seg.length;
@@ -135,6 +140,9 @@ export function validateExcludeFolder(
   const badTilde = env.platform === "win32" ? /^~(?![\\/]|$)/ : /^~(?![/]|$)/;
   if (badTilde.test(raw)) return { ok: false, error: "only ~ and ~/... are supported, not ~user" };
   const P = pathFor(env.platform);
+  if (isForeignAbsolute(raw, env.platform)) {
+    return { ok: false, error: "folder must be an absolute path for this platform or under ~" };
+  }
   let expanded: string;
   if (isFolderPathShape(raw, env.platform)) {
     const rawExpanded = expandFolder(raw, env.home, env.platform);
@@ -158,18 +166,36 @@ export function compileSinkFolderFilter(excludeFolders: unknown, env: FolderEnv)
   if (excludeFolders.length > MAX_EXCLUDE_FOLDERS)
     return { kind: "invalid", reason: `exclude_folders has more than ${MAX_EXCLUDE_FOLDERS} entries` };
 
+  const P = pathFor(env.platform);
   const roots: NormalizedFolder[] = [];
+  const seen = new Set<string>();
+  const addRoot = (p: string): void => {
+    const norm = normalizeFolderPath(p, env.platform);
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      roots.push(norm);
+    }
+  };
   for (const [i, entry] of excludeFolders.entries()) {
     if (typeof entry !== "string") return { kind: "invalid", reason: `exclude_folders[${i}] must be a string` };
     const v = validateExcludeFolder(entry, { home: env.home, platform: env.platform });
     if (!v.ok) return { kind: "invalid", reason: `exclude_folders[${i}]: ${v.error}` };
-    let target = v.expanded;
+    const hasDotDot = HAS_DOTDOT_RE.test(v.expanded);
+    if (!hasDotDot) addRoot(v.expanded);
     if (env.resolveRealPath) {
-      const r = env.resolveRealPath(target);
+      const r = env.resolveRealPath(v.expanded);
       if (!r.ok) return { kind: "invalid", reason: `exclude_folders[${i}] could not be resolved (${r.code})` };
-      target = r.path;
+      addRoot(r.path);
+      if (!hasDotDot) {
+        const parent = P.dirname(v.expanded);
+        if (parent !== v.expanded) {
+          const pr = env.resolveRealPath(parent);
+          if (pr.ok) addRoot(P.join(pr.path, P.basename(v.expanded)));
+        }
+      }
+    } else if (hasDotDot) {
+      addRoot(v.expanded);
     }
-    roots.push(normalizeFolderPath(target, env.platform));
   }
   return { kind: "exclude", roots, env };
 }
@@ -266,10 +292,16 @@ export function changeExcludeFolders(
         });
         continue;
       }
-      const folder =
-        env.resolveRealPath && HAS_DOTDOT_RE.test(v.expanded)
-          ? canonicalFolder(resolved, env.home, env.platform)
-          : v.folder;
+      let folder = v.folder;
+      if (
+        env.resolveRealPath &&
+        (HAS_DOTDOT_RE.test(v.expanded) ||
+          normalizeFolderPath(resolved, env.platform) !== normalizeFolderPath(v.expanded, env.platform))
+      ) {
+        const homeRes = env.resolveRealPath(env.home);
+        const realHome = homeRes.ok ? homeRes.path : env.home;
+        folder = canonicalFolder(resolved, realHome, env.platform);
+      }
       if (folder.length > MAX_EXCLUDE_FOLDER_LEN) {
         items.push({
           status: "rejected",

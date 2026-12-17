@@ -179,28 +179,47 @@ if (existsSync(sinkExcludeFile)) {
         j.symlinks.some((l) => !l || typeof l.link !== "string" || typeof l.target !== "string"))
     )
       throw new Error("symlinks must be {link, target}[]");
+    const SUPPORTED_PLATFORMS = new Set(["darwin", "linux", "win32"]);
+    const STEP_KEYS = new Set(["name", "append", "set_exclude_folders", "reset_cursors", "expect"]);
+    const APPEND_KEYS = new Set(["session", "seq", "type", "cwd", "parent_id", "harness"]);
     const isKnownSinkKey = (k) => {
       if (sinkNames.has(k)) return true;
       const idx = k.lastIndexOf("_");
-      return idx > 0 && sinkNames.has(k.slice(0, idx));
+      return idx > 0 && sinkNames.has(k.slice(0, idx)) && SUPPORTED_PLATFORMS.has(k.slice(idx + 1));
     };
     for (const [i, step] of j.steps.entries()) {
-      if (!step || typeof step !== "object" || typeof step.name !== "string" || !step.name)
+      if (!step || typeof step !== "object" || Array.isArray(step) || typeof step.name !== "string" || !step.name)
         throw new Error(`steps[${i}] needs a non-empty name`);
+      for (const k of Object.keys(step)) {
+        if (!STEP_KEYS.has(k)) throw new Error(`steps[${i}] has unknown key "${k}"`);
+      }
       if (step.append !== undefined) {
-        if (
-          !Array.isArray(step.append) ||
-          step.append.some(
-            (ev) =>
-              !ev ||
-              typeof ev.session !== "string" ||
-              !ev.session ||
-              typeof ev.seq !== "number" ||
-              typeof ev.type !== "string" ||
-              !ev.type,
-          )
-        )
-          throw new Error(`steps[${i}].append entries need session, seq, and type`);
+        if (!Array.isArray(step.append)) throw new Error(`steps[${i}].append must be an array`);
+        for (const [evIdx, ev] of step.append.entries()) {
+          if (
+            !ev ||
+            typeof ev !== "object" ||
+            Array.isArray(ev) ||
+            typeof ev.session !== "string" ||
+            !ev.session ||
+            typeof ev.seq !== "number" ||
+            !Number.isInteger(ev.seq) ||
+            ev.seq < 0 ||
+            typeof ev.type !== "string" ||
+            !ev.type
+          ) {
+            throw new Error(`steps[${i}].append[${evIdx}] needs session, non-negative integer seq, and type`);
+          }
+          for (const k of Object.keys(ev)) {
+            if (!APPEND_KEYS.has(k)) throw new Error(`steps[${i}].append[${evIdx}] has unknown key "${k}"`);
+          }
+          if (ev.cwd !== undefined && typeof ev.cwd !== "string")
+            throw new Error(`steps[${i}].append[${evIdx}].cwd must be a string`);
+          if (ev.parent_id !== undefined && typeof ev.parent_id !== "string")
+            throw new Error(`steps[${i}].append[${evIdx}].parent_id must be a string`);
+          if (ev.harness !== undefined && typeof ev.harness !== "string")
+            throw new Error(`steps[${i}].append[${evIdx}].harness must be a string`);
+        }
       }
       if (step.set_exclude_folders !== undefined) {
         if (
@@ -257,4 +276,4 @@ for (const [f, s, why] of rows) console.log(`${s.padEnd(4)} ${shown(f).padEnd(w)
 console.log(
   `conformance: ${rows.length} fixture(s) checked against the schema${ran ? " and the adapters" : " (adapters land in M2)"}, ${failed} failed`,
 );
-process.exit(failed ? 1 : 0);
+process.exitCode = failed ? 1 : 0;

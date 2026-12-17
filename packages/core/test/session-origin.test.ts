@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { FactsState } from "../src/adapters/types.js";
 import type { FolderEnv } from "../src/folders.js";
 import { Outbox } from "../src/outbox.js";
+import { safeId } from "../src/paths.js";
 import {
   captureSessionOrigin,
   createOriginCache,
@@ -161,8 +162,35 @@ describe("captureSessionOrigin", () => {
     expect(captureSessionOrigin(unconfirmed, { rawId: "c1", cwd: "/other", isOpener: true, env: darwinEnv })).toEqual({
       status: "resolved",
       raw_id: "c1",
+      cwd: "/other",
+      real_cwd: "/other",
+      confirmed_root: true,
+    });
+    expect(
+      captureSessionOrigin(unconfirmed, {
+        rawId: "c1",
+        cwd: "/other",
+        isOpener: false,
+        confirmRoot: true,
+        env: darwinEnv,
+      }),
+    ).toEqual({
+      status: "resolved",
+      raw_id: "c1",
       cwd: "/open",
       real_cwd: "/open",
+      confirmed_root: true,
+    });
+    expect(
+      captureSessionOrigin(
+        { status: "resolved", cwd: "/open", real_cwd: "/open", confirmed_root: false },
+        { rawId: "c-noraw", cwd: "/restricted", isOpener: true, env: darwinEnv },
+      ),
+    ).toEqual({
+      status: "resolved",
+      raw_id: "c-noraw",
+      cwd: "/restricted",
+      real_cwd: "/restricted",
       confirmed_root: true,
     });
 
@@ -264,6 +292,57 @@ describe("captureSessionOrigin", () => {
       real_cwd: "/priv",
       confirmed_root: true,
     });
+
+    const nonOpenerEvent: Event = { ...ev("leg-child", { cwd: "/open" }), type: "turn.started" };
+    expect(
+      captureSessionOrigin(undefined, {
+        rawId: "leg-child",
+        cwd: "/open",
+        parentId: "p-priv",
+        isOpener: true,
+        mayHaveLateParent: true,
+        existingOpener: nonOpenerEvent,
+        env: darwinEnv,
+      }),
+    ).toEqual({
+      status: "resolved",
+      raw_id: "leg-child",
+      cwd: "/open",
+      real_cwd: "/open",
+      parent_id: "p-priv",
+    });
+    expect(
+      captureSessionOrigin(undefined, {
+        rawId: "leg-child",
+        cwd: "/restricted",
+        isOpener: true,
+        mayHaveLateParent: true,
+        existingOpener: nonOpenerEvent,
+        env: darwinEnv,
+      }),
+    ).toEqual({
+      status: "resolved",
+      raw_id: "leg-child",
+      cwd: "/restricted",
+      real_cwd: "/restricted",
+      confirmed_root: true,
+    });
+    expect(
+      captureSessionOrigin(undefined, {
+        rawId: "leg-child",
+        cwd: "/open",
+        isOpener: false,
+        mayHaveLateParent: true,
+        existingOpener: nonOpenerEvent,
+        env: darwinEnv,
+      }),
+    ).toEqual({
+      status: "resolved",
+      raw_id: "leg-child",
+      cwd: "/open",
+      real_cwd: "/open",
+      confirmed_root: false,
+    });
   });
 });
 
@@ -338,6 +417,12 @@ describe("resolveSessionRootCwd", () => {
       "claude-code/failed-root": {
         origin: { status: "failed", raw_id: "f1", cwd: "rel", reason: "invalid_cwd", confirmed_root: true },
       },
+      "claude-code/failed-unconfirmed": {
+        origin: { status: "failed", raw_id: "fu1", cwd: "rel", reason: "invalid_cwd", confirmed_root: false },
+      },
+      "claude-code/malformed-unconfirmed": {
+        origin: { status: "resolved", raw_id: "mf1", confirmed_root: false },
+      },
       "claude-code/failed-child": {
         origin: { status: "failed", raw_id: "f2", cwd: "rel", reason: "invalid_cwd", parent_id: "ok" },
       },
@@ -394,6 +479,13 @@ describe("resolveSessionRootCwd", () => {
       rawId: "u4",
     });
     expect(resolveSessionRootCwd(outbox, facts, { harness: "claude-code", session: "failed-root" })).toEqual({
+      kind: "unknown_cwd",
+    });
+    expect(resolveSessionRootCwd(outbox, facts, { harness: "claude-code", session: "failed-unconfirmed" })).toEqual({
+      kind: "unresolved_parent",
+      parentId: "",
+    });
+    expect(resolveSessionRootCwd(outbox, facts, { harness: "claude-code", session: "malformed-unconfirmed" })).toEqual({
       kind: "unknown_cwd",
     });
     expect(resolveSessionRootCwd(outbox, facts, { harness: "claude-code", session: "failed-child" })).toEqual({
@@ -534,6 +626,56 @@ describe("resolveSessionRootCwd", () => {
       kind: "unreadable",
       file: outbox.file(errRef),
       code: "UNKNOWN",
+    });
+  });
+
+  it("blocks unreadable facts, legacy opener without cwd, and colliding ancestor raw IDs", () => {
+    const outbox = new Outbox(path.join(tmp, "hardened"));
+    outbox.append({ harness: "claude-code", session: "legacy-nocwd" }, [ev("legacy-nocwd")]);
+    outbox.append({ harness: "opencode", session: "a_b" }, [ev("a_b", { cwd: "/open" })]);
+    outbox.append({ harness: "opencode", session: "child-colon" }, [
+      ev("child-colon", { cwd: "/private", parent_id: "a:b" }),
+    ]);
+    outbox.append({ harness: "opencode", session: "child-noraw" }, [
+      ev("child-noraw", { cwd: "/private", parent_id: "x:y" }),
+    ]);
+
+    const checkedFacts: FactsState = {
+      get: (h, s) => {
+        const sid = safeId(s);
+        if (h === "claude-code" && sid === "legacy-nocwd") return { session: { cwd: "/open" } };
+        if (h === "opencode" && sid === "x_y") return { origin: { cwd: "/open" } };
+        return {};
+      },
+      readChecked: (h, s) => {
+        if (h === "claude-code" && s === "unreadable-facts") {
+          return { ok: false, file: "/state/facts/claude-code/unreadable-facts.json", code: "EACCES" };
+        }
+        return { ok: true, data: checkedFacts.get(h, s) };
+      },
+      save: () => {},
+    };
+
+    expect(
+      resolveSessionRootCwd(outbox, checkedFacts, { harness: "claude-code", session: "unreadable-facts" }),
+    ).toEqual({
+      kind: "unreadable",
+      file: "/state/facts/claude-code/unreadable-facts.json",
+      code: "EACCES",
+    });
+    expect(resolveSessionRootCwd(outbox, checkedFacts, { harness: "claude-code", session: "legacy-nocwd" })).toEqual({
+      kind: "unknown_cwd",
+    });
+    expect(resolveSessionRootCwd(outbox, checkedFacts, { harness: "opencode", session: "child-colon" })).toEqual({
+      kind: "unknown_cwd",
+    });
+    expect(resolveSessionRootCwd(outbox, checkedFacts, { harness: "opencode", session: "child-noraw" })).toEqual({
+      kind: "unknown_cwd",
+    });
+    expect(
+      resolveSessionRootCwd(outbox, checkedFacts, { harness: "opencode", session: "x:y" }, { expectedRawId: "x:y" }),
+    ).toEqual({
+      kind: "unknown_cwd",
     });
   });
 });

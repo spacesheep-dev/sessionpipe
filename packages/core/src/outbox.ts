@@ -208,19 +208,54 @@ export class Outbox {
     return out.sort((a, b) => b.mtime - a.mtime).map((x) => x.ref);
   }
 
+  /** Every session file, newest first. Throws on non-ENOENT directory or stat errors so
+   *  security-sensitive sweeps abort instead of omitting unreadable history. */
+  sessionsStrict(): OutboxRef[] {
+    const out: { ref: OutboxRef; mtime: number }[] = [];
+    const base = path.join(this.root, "outbox");
+    let harnesses: string[];
+    try {
+      harnesses = readdirSync(base);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
+    }
+    for (const h of harnesses) {
+      const d = path.join(base, h);
+      let st: ReturnType<typeof statSync>;
+      try {
+        st = statSync(d);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw e;
+      }
+      if (!st.isDirectory()) continue;
+      const names = readdirSync(d).filter((n) => n.endsWith(".jsonl"));
+      for (const n of names) {
+        const f = path.join(d, n);
+        try {
+          out.push({ ref: { harness: h, session: n.slice(0, -6) }, mtime: statSync(f).mtimeMs });
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+          throw e;
+        }
+      }
+    }
+    return out.sort((a, b) => b.mtime - a.mtime).map((x) => x.ref);
+  }
+
   private readFrom(
     ref: OutboxRef,
     from: number,
     maxEvents: number,
     initialChunk: number,
-    throwOnError: boolean,
     maxOffset?: number,
   ): { events: Event[]; offset: number } {
     let fd: number;
     try {
       fd = openSync(this.file(ref), "r");
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT" || !throwOnError) return { events: [], offset: from };
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return { events: [], offset: from };
       throw e;
     }
     try {
@@ -268,13 +303,13 @@ export class Outbox {
    *  line longer than the chunk gets a larger one, up to READ_MAX. When `maxOffset`
    *  is given, bytes at or beyond `maxOffset` are not read. */
   read(ref: OutboxRef, from: number, maxEvents = 500, maxOffset?: number): { events: Event[]; offset: number } {
-    return this.readFrom(ref, from, maxEvents, READ_CHUNK, false, maxOffset);
+    return this.readFrom(ref, from, maxEvents, READ_CHUNK, maxOffset);
   }
 
   /** Read up to `maxEvents` events from byte 0 using an 8 KiB initial chunk, doubling up to
    *  READ_MAX only if line 0 exceeds 8 KiB. Returns [] on ENOENT; rethrows other I/O errors. */
   readHead(ref: OutboxRef, maxEvents = 1): Event[] {
-    return this.readFrom(ref, 0, maxEvents, HEAD_CHUNK, true).events;
+    return this.readFrom(ref, 0, maxEvents, HEAD_CHUNK).events;
   }
 
   /** Byte offset past the last complete newline at or after `from`, or `from` if missing,

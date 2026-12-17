@@ -972,8 +972,8 @@
       "id": "ClientService.Forget",
       "service": "ClientService",
       "method": "Forget",
-      "summary": "Delete one session locally and at sinks that see it (pass --all for every sink).",
-      "description": "Delete one session locally and at sinks that see it (pass --all for every sink).",
+      "summary": "Delete one session locally and at sinks that see it (pass --all for every active sink).",
+      "description": "Delete one session locally and at sinks that see it (pass --all for every active sink).",
       "doors": [
         "cli"
       ],
@@ -1002,7 +1002,7 @@
         },
         {
           "name": "session",
-          "description": "Session identifier to delete locally and at sinks that see it (pass --all for every sink).",
+          "description": "Session identifier to delete locally and at sinks that see it (pass --all for every active sink).",
           "required": true,
           "positional": true,
           "flag": null,
@@ -1011,7 +1011,7 @@
         },
         {
           "name": "all",
-          "description": "Also send the delete notice to sinks that exclude this session's folder.",
+          "description": "Also send the delete notice to active sinks that exclude this session's folder.",
           "required": false,
           "positional": false,
           "flag": null,
@@ -1028,11 +1028,11 @@
           },
           "session": {
             "type": "string",
-            "description": "Session identifier to delete locally and at sinks that see it (pass --all for every sink)."
+            "description": "Session identifier to delete locally and at sinks that see it (pass --all for every active sink)."
           },
           "all": {
             "type": "boolean",
-            "description": "Also send the delete notice to sinks that exclude this session's folder."
+            "description": "Also send the delete notice to active sinks that exclude this session's folder."
           }
         },
         "required": [

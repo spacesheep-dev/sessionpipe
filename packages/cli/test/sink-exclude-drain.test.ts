@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -29,8 +30,18 @@ import {
 } from "@sessionpipe/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aliasFile, writeAliases } from "../src/control/aliases.js";
+import { ControlDaemon } from "../src/control/daemon.js";
 import { ToolClock } from "../src/fold.js";
-import { drain, factsState, flush, runJob } from "../src/run.js";
+import {
+  acquireSessionLock,
+  compileSinkPolicies,
+  drain,
+  factsState,
+  flush,
+  runJob,
+  trySessionLock,
+  waitRelaxBarrier,
+} from "../src/run.js";
 import { refreshSinks, WELL_KNOWN_MAX_AGE_MS } from "../src/wellknown.js";
 
 const linkType = process.platform === "win32" ? "junction" : "dir";
@@ -1088,5 +1099,456 @@ describe("sink folder exclusion in runJob and flush", () => {
     await flush(state, [work.cfg], outbox, undefined, { excluded });
     expect(excluded.work).toBe(1);
     expect(new Cursors(state, "work").read()["codex/bounded-1"]).toBe(endAfterFirst);
+  });
+
+  it("keeps frozen sessions excluded when the exclusion root itself is replaced by a symlink to an open folder", async () => {
+    const restricted = path.join(home, "restricted");
+    const project = path.join(restricted, "project");
+    const moved = path.join(home, "restricted-moved");
+    const open = path.join(home, "open");
+    mkdirSync(project, { recursive: true });
+    mkdirSync(open, { recursive: true });
+
+    await runJob(
+      {
+        harness: "claude-code",
+        event: "SessionStart",
+        argv: ["claude-code", "SessionStart"],
+        stdin: JSON.stringify({ session_id: "s-retarget", cwd: project, source: "startup" }),
+        cwd: project,
+        env: {},
+        at: Date.now(),
+      },
+      { state, drain: false },
+    );
+
+    renameSync(restricted, moved);
+    symlinkSync(open, restricted, linkType);
+
+    const work = fileSink("work", { exclude_folders: ["~/restricted"] });
+    const outbox = new Outbox(state);
+    expect((await flush(state, [work.cfg], outbox)).work).toBe(0);
+    expect(readJsonl(work.file)).toEqual([]);
+  });
+
+  it("holds delivery on unreadable or corrupt facts and refuses mutable facts for a pre-upgrade opener without cwd", async () => {
+    const privDir = path.join(home, "private");
+    const openDir = path.join(home, "open");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(openDir, { recursive: true });
+
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "claude-code", session: "s-legacy-nocwd" }, [
+      mkEvent("claude-code", "s-legacy-nocwd", 0, "session.started"),
+    ]);
+    factsState(state).save("claude-code", "s-legacy-nocwd", { session: { cwd: openDir } });
+
+    outbox.append({ harness: "claude-code", session: "s-corrupt" }, [
+      mkEvent("claude-code", "s-corrupt", 0, "session.started", { cwd: openDir }),
+    ]);
+    mkdirSync(path.join(state, "facts", "claude-code"), { recursive: true });
+    writeFileSync(path.join(state, "facts", "claude-code", "s-corrupt.json"), "{broken");
+
+    outbox.append({ harness: "claude-code", session: "s-array-facts" }, [
+      mkEvent("claude-code", "s-array-facts", 0, "session.started", { cwd: openDir }),
+    ]);
+    writeFileSync(path.join(state, "facts", "claude-code", "s-array-facts.json"), "[]");
+
+    const work = fileSink("work", { exclude_folders: ["~/private"] });
+    const eaccesFile = path.join(state, "facts", "claude-code", "s-eacces.json");
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      outbox.append({ harness: "claude-code", session: "s-eacces" }, [
+        mkEvent("claude-code", "s-eacces", 0, "session.started", { cwd: openDir }),
+      ]);
+      writeFileSync(eaccesFile, JSON.stringify({ origin: { status: "resolved", cwd: privDir, real_cwd: privDir } }));
+      chmodSync(eaccesFile, 0o000);
+    }
+    try {
+      expect((await flush(state, [work.cfg], outbox)).work).toBe(0);
+      expect(readJsonl(work.file)).toEqual([]);
+      expect(new Cursors(state, "work").read()["claude-code/s-corrupt"]).toBeUndefined();
+      expect(new Cursors(state, "work").read()["claude-code/s-array-facts"]).toBeUndefined();
+      if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        expect(new Cursors(state, "work").read()["claude-code/s-eacces"]).toBeUndefined();
+      }
+      expect(factsState(state).get("claude-code", "s-corrupt")).toEqual({});
+    } finally {
+      if (process.platform !== "win32" && process.getuid?.() !== 0) chmodSync(eaccesFile, 0o600);
+    }
+  });
+
+  it("blocks legacy OpenCode child, delayed restricted root, Antigravity delayed parent, and failed unconfirmed child cursor advance", async () => {
+    const privDir = path.join(home, "restricted");
+    const openDir = path.join(home, "open");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(openDir, { recursive: true });
+
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "opencode", session: "oc-priv-parent" }, [
+      mkEvent("opencode", "oc-priv-parent", 0, "session.started", { cwd: privDir }),
+    ]);
+    outbox.append({ harness: "opencode", session: "oc-pub-parent" }, [
+      mkEvent("opencode", "oc-pub-parent", 0, "session.started", { cwd: openDir }),
+    ]);
+    outbox.append({ harness: "opencode", session: "oc-legacy-child" }, [
+      mkEvent("opencode", "oc-legacy-child", 0, "turn.started", { cwd: openDir }),
+    ]);
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.created",
+        argv: ["opencode", "session.created"],
+        stdin: JSON.stringify({ sessionID: "oc-legacy-child", parentID: "oc-priv-parent", directory: openDir }),
+        cwd: openDir,
+        env: {},
+        at: Date.now(),
+      },
+      { state, drain: false },
+    );
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "chat.message",
+        argv: ["opencode", "chat.message"],
+        stdin: JSON.stringify({ sessionID: "oc-delayed-priv-root", directory: openDir, text: "hi" }),
+        cwd: openDir,
+        env: {},
+        at: Date.now() + 10,
+      },
+      { state, drain: false },
+    );
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.created",
+        argv: ["opencode", "session.created"],
+        stdin: JSON.stringify({ sessionID: "oc-delayed-priv-root", directory: privDir }),
+        cwd: privDir,
+        env: {},
+        at: Date.now() + 20,
+      },
+      { state, drain: false },
+    );
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "chat.message",
+        argv: ["opencode", "chat.message"],
+        stdin: JSON.stringify({ sessionID: "oc-failed-unconfirmed", directory: "relative", text: "hi" }),
+        cwd: "relative",
+        env: {},
+        at: Date.now() + 30,
+      },
+      { state, drain: false },
+    );
+
+    const agParentId = "11111111-1111-4111-8111-111111111111";
+    const agChildId = "22222222-2222-4222-8222-222222222222";
+    const agRootId = "33333333-3333-4333-8333-333333333333";
+    const gemini = path.join(home, ".gemini");
+    const agChildTranscript = path.join(
+      gemini,
+      "antigravity",
+      "brain",
+      agChildId,
+      ".system_generated",
+      "logs",
+      "transcript.jsonl",
+    );
+    const agRootTranscript = path.join(
+      gemini,
+      "antigravity",
+      "brain",
+      agRootId,
+      ".system_generated",
+      "logs",
+      "transcript.jsonl",
+    );
+
+    outbox.append({ harness: "antigravity", session: agParentId }, [
+      mkEvent("antigravity", agParentId, 0, "session.started", { cwd: privDir }),
+    ]);
+
+    await runJob(
+      {
+        harness: "antigravity",
+        event: "PreInvocation",
+        argv: ["antigravity", "PreInvocation"],
+        stdin: JSON.stringify({ conversationId: agChildId, invocationNum: 0, workspacePaths: [openDir] }),
+        cwd: openDir,
+        env: { GEMINI_CLI_HOME: gemini },
+        at: Date.now() + 40,
+      },
+      { state, drain: false },
+    );
+    await runJob(
+      {
+        harness: "antigravity",
+        event: "PreInvocation",
+        argv: ["antigravity", "PreInvocation"],
+        stdin: JSON.stringify({
+          conversationId: agRootId,
+          invocationNum: 0,
+          workspacePaths: [openDir],
+          transcriptPath: agRootTranscript,
+        }),
+        cwd: openDir,
+        env: { GEMINI_CLI_HOME: gemini },
+        at: Date.now() + 50,
+      },
+      { state, drain: false },
+    );
+
+    const work = fileSink("work", { exclude_folders: ["~/restricted"] });
+    await flush(state, [work.cfg], outbox);
+    expect(readJsonl(work.file).map((e) => e.session.id)).toEqual(["oc-pub-parent"]);
+    expect(new Cursors(state, "work").read()["opencode/oc-failed-unconfirmed"]).toBeUndefined();
+    expect(new Cursors(state, "work").read()[`antigravity/${agChildId}`]).toBeUndefined();
+    expect(new Cursors(state, "work").read()[`antigravity/${agRootId}`]).toBeUndefined();
+
+    mkdirSync(path.dirname(agChildTranscript), { recursive: true });
+    writeFileSync(
+      agChildTranscript,
+      `${JSON.stringify({
+        type: "SYSTEM_MESSAGE",
+        created_at: "2026-12-18T00:00:00Z",
+        content: `[Message] sender=${agParentId} content=Work`,
+      })}\n`,
+    );
+    await runJob(
+      {
+        harness: "antigravity",
+        event: "Stop",
+        argv: ["antigravity", "Stop"],
+        stdin: JSON.stringify({
+          conversationId: agChildId,
+          workspacePaths: [openDir],
+          transcriptPath: agChildTranscript,
+        }),
+        cwd: openDir,
+        env: { GEMINI_CLI_HOME: gemini },
+        at: Date.now() + 60,
+      },
+      { state, drain: false },
+    );
+
+    mkdirSync(path.dirname(agRootTranscript), { recursive: true });
+    writeFileSync(
+      agRootTranscript,
+      `${JSON.stringify({ type: "USER_INPUT", created_at: "2026-12-18T00:00:00Z", content: "Hello" })}\n`,
+    );
+    await runJob(
+      {
+        harness: "antigravity",
+        event: "Stop",
+        argv: ["antigravity", "Stop"],
+        stdin: JSON.stringify({
+          conversationId: agRootId,
+          workspacePaths: [openDir],
+          transcriptPath: agRootTranscript,
+        }),
+        cwd: openDir,
+        env: { GEMINI_CLI_HOME: gemini },
+        at: Date.now() + 70,
+      },
+      { state, drain: false },
+    );
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.created",
+        argv: ["opencode", "session.created"],
+        stdin: JSON.stringify({ sessionID: "oc-failed-unconfirmed", parentID: "oc-pub-parent", directory: openDir }),
+        cwd: openDir,
+        env: {},
+        at: Date.now() + 80,
+      },
+      { state, drain: false },
+    );
+
+    await flush(state, [work.cfg], outbox);
+    const ids = new Set(readJsonl(work.file).map((e) => e.session.id));
+    expect(ids.has("oc-legacy-child")).toBe(false);
+    expect(ids.has("oc-delayed-priv-root")).toBe(false);
+    expect(ids.has(agChildId)).toBe(false);
+    expect(ids.has(agRootId)).toBe(true);
+    expect(ids.has("oc-failed-unconfirmed")).toBe(true);
+  });
+
+  it("blocks Antigravity .. workspace symlink traversal, colliding ancestor IDs, and case-insensitive sink cursor collisions", async () => {
+    const repo = path.join(home, "repo");
+    const coreDir = path.join(repo, "packages", "core");
+    const cliDir = path.join(repo, "packages", "cli");
+    const nmDir = path.join(repo, "node_modules");
+    const openDir = path.join(home, "open");
+    mkdirSync(coreDir, { recursive: true });
+    mkdirSync(cliDir, { recursive: true });
+    mkdirSync(nmDir, { recursive: true });
+    mkdirSync(openDir, { recursive: true });
+    symlinkSync(coreDir, path.join(nmDir, "core"), linkType);
+
+    const gemini = path.join(home, ".gemini");
+    const agId = "44444444-4444-4444-8444-444444444444";
+    const agTranscript = path.join(
+      gemini,
+      "antigravity",
+      "brain",
+      agId,
+      ".system_generated",
+      "logs",
+      "transcript.jsonl",
+    );
+    mkdirSync(path.dirname(agTranscript), { recursive: true });
+    writeFileSync(
+      agTranscript,
+      `${JSON.stringify({ type: "USER_INPUT", created_at: "2026-12-18T00:00:00Z", content: "Check" })}\n`,
+    );
+
+    await runJob(
+      {
+        harness: "antigravity",
+        event: "PreInvocation",
+        argv: ["antigravity", "PreInvocation"],
+        stdin: JSON.stringify({
+          conversationId: agId,
+          invocationNum: 0,
+          workspacePaths: [`${nmDir}${path.sep}core${path.sep}..${path.sep}cli`],
+          transcriptPath: agTranscript,
+        }),
+        cwd: openDir,
+        env: { GEMINI_CLI_HOME: gemini },
+        at: Date.now(),
+      },
+      { state, drain: false },
+    );
+
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "opencode", session: "a_b" }, [
+      mkEvent("opencode", "a_b", 0, "session.started", { cwd: openDir }),
+    ]);
+    outbox.append({ harness: "opencode", session: "child-of-colon" }, [
+      mkEvent("opencode", "child-of-colon", 0, "session.started", { cwd: cliDir, parent_id: "a:b" }),
+    ]);
+
+    const work = fileSink("work", { exclude_folders: ["~/repo/packages/cli"] });
+    await flush(state, [work.cfg], outbox);
+    expect(readJsonl(work.file).map((e) => e.session.id)).toEqual(["a_b"]);
+
+    const policiesDarwin = compileSinkPolicies(
+      [
+        { name: "Work", url: "stdout", tier: 1, exclude_folders: ["~/repo/packages/cli"] },
+        { name: "work", url: "stdout", tier: 1 },
+      ],
+      { home, platform: "darwin" },
+    );
+    expect(policiesDarwin.every((p) => p.kind === "invalid")).toBe(true);
+
+    const policiesLinux = compileSinkPolicies(
+      [
+        { name: "Work", url: "stdout", tier: 1, exclude_folders: ["~/repo/packages/cli"] },
+        { name: "work", url: "stdout", tier: 1 },
+      ],
+      { home, platform: "linux" },
+    );
+    expect(policiesLinux.map((p) => p.kind)).toEqual(["exclude", "none"]);
+  });
+
+  it("reloads fresh config inside control daemon record() and respects relax.lock barrier and config.lock on sink verdict", async () => {
+    const privDir = path.join(home, "private");
+    mkdirSync(privDir, { recursive: true });
+    const work = fileSink("work");
+    writeConfig({ ...DEFAULT_CONFIG, sinks: [work.cfg] }, cfgFile);
+
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "claude-code", session: "daemon-s1" }, [
+      mkEvent("claude-code", "daemon-s1", 0, "session.started", { cwd: privDir }),
+    ]);
+    factsState(state).save("claude-code", "daemon-s1", { session: { cwd: privDir } });
+
+    const controlDir = path.join(state, "control");
+    mkdirSync(controlDir, { recursive: true });
+    const daemon = new ControlDaemon(
+      { name: "test-host", mode: "safe", folders: [], receivers: [] },
+      controlDir,
+      path.join(controlDir, "sock"),
+      {
+        env: { ...process.env, HOME: home, SESSIONPIPE_CONFIG: cfgFile, SESSIONPIPE_STATE: state },
+        now: () => Date.now(),
+        log: () => {},
+      } as never,
+    );
+
+    const origAppend = Outbox.prototype.append;
+    vi.spyOn(Outbox.prototype, "append").mockImplementationOnce(function (this: Outbox, ref, evs) {
+      origAppend.call(this, ref, evs);
+      writeConfig({ ...DEFAULT_CONFIG, sinks: [{ ...work.cfg, exclude_folders: ["~/private"] }] }, cfgFile);
+    });
+
+    await (
+      daemon as unknown as {
+        record: (
+          on: { harness: string; id: string },
+          type: string,
+          via: string,
+          data: Record<string, unknown>,
+        ) => Promise<void>;
+      }
+    ).record({ harness: "claude-code", id: "daemon-s1" }, "delegation.started", "ask", {});
+
+    expect(readJsonl(work.file)).toEqual([]);
+
+    const releaseRelax = takeNamedLock(state, "relax");
+    expect(releaseRelax).not.toBeNull();
+    expect(await waitRelaxBarrier(state, 40, 10)).toBe(false);
+    expect(await acquireSessionLock(state, { harness: "codex", session: "blocked" }, 40, 10)).toBeNull();
+    setTimeout(() => releaseRelax?.(), 30);
+    expect(await waitRelaxBarrier(state, 500, 10)).toBe(true);
+    const acquired = await acquireSessionLock(state, { harness: "codex", session: "blocked" }, 200, 10);
+    expect(acquired).not.toBeNull();
+    acquired?.();
+
+    const relaxLockPath = path.join(state, "locks", "relax.lock");
+    writeFileSync(relaxLockPath, `${process.pid} deadbeef`);
+    const old = new Date(Date.now() - 10 * 60_000);
+    utimesSync(relaxLockPath, old, old);
+    expect(await waitRelaxBarrier(state, 100, 10)).toBe(true);
+    unlinkSync(relaxLockPath);
+
+    const rx401 = http.createServer((_req, res) => {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+    });
+    await new Promise<void>((r) => rx401.listen(0, "127.0.0.1", r));
+    const port = (rx401.address() as { port: number }).port;
+    const httpSink: SinkConfig = { name: "rx401", url: `http://127.0.0.1:${port}/v1/events`, tier: 1, pii: false };
+    writeConfig({ ...DEFAULT_CONFIG, sinks: [httpSink] }, cfgFile);
+    outbox.append({ harness: "codex", session: "s-401" }, [
+      mkEvent("codex", "s-401", 0, "session.started", { cwd: home }),
+    ]);
+    const releaseCfg = takeNamedLock(state, "config");
+    try {
+      await flush(state, [httpSink], outbox);
+      expect(readConfig(cfgFile).sinks[0]?.paused).toBeUndefined();
+    } finally {
+      releaseCfg?.();
+    }
+    await flush(state, [httpSink], outbox);
+    expect(readConfig(cfgFile).sinks[0]?.paused).toContain("unauthorized");
+    rx401.close();
+
+    let releasedOnRace = false;
+    const raceRel = trySessionLock(state, { harness: "codex", session: "race-relax" }, () => {
+      const r = takeNamedLock(state, "relax");
+      return () => {
+        releasedOnRace = true;
+        r?.();
+      };
+    });
+    expect(raceRel).toBeNull();
+    expect(releasedOnRace).toBe(true);
   });
 });

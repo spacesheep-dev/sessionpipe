@@ -54,7 +54,6 @@ import {
   type Session,
   safeId,
   type TriggersFile,
-  takeLock,
   tilde,
   triggerPlaces,
   ulid,
@@ -75,7 +74,7 @@ import {
 } from "@sessionpipe/core/control";
 import type { SkillsEnv } from "@sessionpipe/skills";
 import type { Pool } from "../pool/index.js";
-import { drain, factsState } from "../run.js";
+import { acquireSessionLock, drain, factsState } from "../run.js";
 import { type Alias, type Aliases, aliasFile, readAliases, receiverIdOf, writeAliases } from "./aliases.js";
 import { closerOf, questionOver } from "./attention.js";
 import {
@@ -5729,13 +5728,10 @@ export class ControlDaemon {
     const state = path.dirname(this.dir);
     const ref = { harness: on.harness, session: on.id };
     // A worker holds the session's lock for the milliseconds its append takes.
-    let release = takeLock(state, ref);
-    for (let i = 0; !release && i < 40; i++) {
-      await sleep(50);
-      release = takeLock(state, ref);
-    }
+    const release = await acquireSessionLock(state, ref, 2000, 50);
     if (!release) throw new Error("the session's outbox stayed locked");
-    const cfg = readConfig(configFile(this.deps.env));
+    const cfgFile = configFile(this.deps.env);
+    const cfg = readConfig(cfgFile);
     const outbox = new Outbox(state);
     try {
       const known = (factsState(state).get(on.harness, on.id).session as Partial<Session> | undefined) ?? {};
@@ -5757,7 +5753,7 @@ export class ControlDaemon {
     } finally {
       release();
     }
-    await drain(state, cfg.sinks, outbox, ref);
+    await drain(state, cfg.sinks, outbox, ref, { reloadSinks: () => readConfig(cfgFile).sinks });
   }
 
   private closeIdleSdk(): void {

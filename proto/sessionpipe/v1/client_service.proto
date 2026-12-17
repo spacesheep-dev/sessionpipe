@@ -96,7 +96,7 @@ service ClientService {
     option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
   }
 
-  // Delete one session locally and at sinks that see it (pass --all for every sink).
+  // Delete one session locally and at sinks that see it (pass --all for every active sink).
   rpc Forget(ForgetRequest) returns (ForgetResponse) {
     option (sessionpipe.v1.doors) = DOOR_CLI;
     option (sessionpipe.v1.cli_name) = "forget";
@@ -393,12 +393,12 @@ message ForgetRequest {
     (google.api.field_behavior) = REQUIRED,
     (sessionpipe.v1.positional) = true
   ];
-  // Session identifier to delete locally and at sinks that see it (pass --all for every sink).
+  // Session identifier to delete locally and at sinks that see it (pass --all for every active sink).
   string session = 2 [
     (google.api.field_behavior) = REQUIRED,
     (sessionpipe.v1.positional) = true
   ];
-  // Also send the delete notice to sinks that exclude this session's folder.
+  // Also send the delete notice to active sinks that exclude this session's folder.
   bool all = 3;
 }
 

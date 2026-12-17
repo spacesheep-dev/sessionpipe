@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -34,7 +36,8 @@ import { aliasFile, writeAliases } from "../src/control/aliases.js";
 import { adoptSinkToken } from "../src/control/cli.js";
 import { writeControl } from "../src/control/store.js";
 import { ToolClock } from "../src/fold.js";
-import { factsState } from "../src/run.js";
+import { factsState, flush, runJob } from "../src/run.js";
+import { moveSinkSecrets, type Runner } from "../src/secrets.js";
 import { plain } from "../src/style.js";
 
 const linkType = process.platform === "win32" ? "junction" : "dir";
@@ -992,6 +995,21 @@ describe("sink exclude CLI", () => {
     expect(rOverflow.code).toBe(2);
     expect(rOverflow.text).toContain(`at most ${MAX_EXCLUDE_FOLDERS} excluded folders`);
 
+    const rxCorruptFresh = await startReceiver({
+      onWellKnown: () => {
+        const cur = readConfig(cfgFile);
+        const target = cur.sinks.find((s) => s.name === "corrupt-fresh");
+        if (target) {
+          target.exclude_folders = [""];
+          writeConfig(cur, cfgFile);
+        }
+      },
+    });
+    writeConfig({ sinks: [{ name: "corrupt-fresh", url: rxCorruptFresh.url, tier: 1 }], harnesses: {} }, cfgFile);
+    const rCorruptFresh = await run(["sink", "add", rxCorruptFresh.url, "--name", "corrupt-fresh"]);
+    expect(rCorruptFresh.code).toBe(2);
+    expect(rCorruptFresh.text).toContain("invalid exclude_folders");
+
     for (const a of ADAPTERS) vi.spyOn(a, "detect").mockReturnValue(false);
     vi.spyOn(claudeControl, "findClaude").mockReturnValue(null);
 
@@ -1198,5 +1216,495 @@ describe("sink exclude CLI", () => {
     expect(filled).toHaveLength(1);
     expect(filled[0]?.token).toBe("ss_tok2");
     expect(filled[0]?.exclude_folders).toEqual(["~/private"]);
+
+    const longHost = `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(46)}.example`;
+    expect(longHost.length).toBeGreaterThan(160);
+    writeConfig(
+      {
+        sinks: [{ name: longHost, url: "file:/tmp/existing.jsonl", tier: 1 }],
+        harnesses: {},
+      },
+      cfgFile,
+    );
+    expect(adoptSinkToken(`https://${longHost}`, "ss_long", 2, cfgFile)).toBe("added");
+    const longSinks = readConfig(cfgFile).sinks;
+    expect(longSinks).toHaveLength(2);
+    expect(longSinks[1]?.name.endsWith("-2")).toBe(true);
+    expect(longSinks[1]?.name.length).toBeLessThanOrEqual(160);
+
+    const releaseCfg = takeNamedLock(state, "config");
+    try {
+      expect(() => adoptSinkToken("https://locked.example", "ss_tok", 2, cfgFile, state)).toThrow(
+        "config lock is held",
+      );
+    } finally {
+      releaseCfg?.();
+    }
+  });
+
+  it("blocks malformed/ambiguous/case-colliding sink re-adds and preserves credentials on failed replacement", async () => {
+    const privDir = path.join(home, "private");
+    mkdirSync(privDir, { recursive: true });
+    const rx = await startReceiver();
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "claude-code", session: "s-priv" }, [makeSessionEvent("s-priv", privDir)]);
+
+    writeConfig(
+      {
+        sinks: [{ name: "bad-sink", url: rx.url, tier: 1, exclude_folders: {} as unknown as string[] }],
+        harnesses: {},
+      },
+      cfgFile,
+    );
+    const rBad = await run(["sink", "add", rx.url, "--name", "bad-sink", "--tier", "1"]);
+    expect(rBad.code).toBe(2);
+    expect(rBad.text).toContain("invalid exclude_folders");
+    expect(readConfig(cfgFile).sinks[0]?.exclude_folders).toEqual({});
+    expect((await flush(state, readConfig(cfgFile).sinks, outbox))["bad-sink"]).toBe(0);
+    expect(rx.requests.filter((r) => r.method === "POST")).toHaveLength(0);
+
+    writeConfig(
+      {
+        sinks: [
+          { name: "dup", url: rx.url, tier: 1 },
+          { name: "dup", url: rx.url, tier: 1, exclude_folders: ["~/private"] },
+        ],
+        harnesses: {},
+      },
+      cfgFile,
+    );
+    const rDup = await run(["sink", "add", rx.url, "--name", "dup", "--tier", "1"]);
+    expect(rDup.code).toBe(2);
+    expect(rDup.text).toContain("ambiguous duplicate sinks");
+    expect(readConfig(cfgFile).sinks).toHaveLength(2);
+
+    if (process.platform === "darwin" || process.platform === "win32") {
+      writeConfig(
+        {
+          sinks: [{ name: "Work", url: rx.url, tier: 1, exclude_folders: ["~/private"] }],
+          harnesses: {},
+        },
+        cfgFile,
+      );
+      const rCase = await run(["sink", "add", rx.url, "--name", "work", "--tier", "1"]);
+      expect(rCase.code).toBe(2);
+      expect(rCase.text).toContain("collides with existing sink");
+    }
+
+    writeConfig(
+      {
+        sinks: [{ name: "kc-sink", url: rx.url, tier: 1, token_in: "keychain", exclude_folders: ["~/private"] }],
+        harnesses: {},
+      },
+      cfgFile,
+    );
+    const rFailReplace = await run([
+      "sink",
+      "add",
+      rx.url,
+      "--name",
+      "kc-sink",
+      "--tier",
+      "1",
+      "--token",
+      "new_tok",
+      "--exclude-folder",
+      "~baduser/nope",
+    ]);
+    expect(rFailReplace.code).toBe(2);
+    expect(readConfig(cfgFile).sinks[0]?.token_in).toBe("keychain");
+  });
+
+  it("enforces global relax barrier, strict enumeration, mixed-ID abort, and drains flush.more on early failure", async () => {
+    const privDir = path.join(home, "private");
+    const pubDir = path.join(home, "public");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(pubDir, { recursive: true });
+
+    const outFile = path.join(home, "delivered.jsonl");
+    writeConfig(
+      {
+        sinks: [{ name: "work", url: `file:${outFile}`, tier: 1, exclude_folders: ["~/private"] }],
+        harnesses: {},
+      },
+      cfgFile,
+    );
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "claude-code", session: "s-a" }, [makeSessionEvent("s-a", privDir)]);
+    outbox.append({ harness: "claude-code", session: "s-b" }, [makeSessionEvent("s-b", privDir)]);
+
+    const origComplete = Outbox.prototype.completeOffset;
+    let concurrentAppends: Promise<unknown> | null = null;
+    vi.spyOn(Outbox.prototype, "completeOffset").mockImplementation(function (this: Outbox, ref, from) {
+      const off = origComplete.call(this, ref, from);
+      if (ref.session === "s-a" && !concurrentAppends) {
+        concurrentAppends = Promise.all([
+          runJob(
+            {
+              harness: "claude-code",
+              event: "UserPromptSubmit",
+              argv: ["claude-code", "UserPromptSubmit"],
+              stdin: JSON.stringify({ session_id: "s-a", cwd: privDir, prompt: "more" }),
+              cwd: privDir,
+              env: {},
+              at: Date.now(),
+            },
+            { state, drain: false },
+          ),
+          runJob(
+            {
+              harness: "claude-code",
+              event: "SessionStart",
+              argv: ["claude-code", "SessionStart"],
+              stdin: JSON.stringify({ session_id: "s-c", cwd: privDir, source: "startup" }),
+              cwd: privDir,
+              env: {},
+              at: Date.now(),
+            },
+            { state, drain: false },
+          ),
+        ]);
+      }
+      return off;
+    });
+
+    const rClear = await run(["sink", "exclude", "work", "clear"]);
+    expect(rClear.code).toBe(0);
+    expect(concurrentAppends).not.toBeNull();
+    await concurrentAppends;
+    vi.restoreAllMocks();
+
+    const cursorsAfter = new Cursors(state, "work").read();
+    expect(cursorsAfter["claude-code/s-a"]).toBeGreaterThan(0);
+    expect(cursorsAfter["claude-code/s-b"]).toBeGreaterThan(0);
+
+    outbox.append({ harness: "claude-code", session: "mix_id" }, [
+      makeSessionEvent("mix_id", pubDir),
+      { ...makeSessionEvent("mix:id", privDir), session: { id: "mix:id", seq: 1, cwd: privDir } },
+    ]);
+    writeConfig(
+      {
+        sinks: [{ name: "work", url: `file:${outFile}`, tier: 1, exclude_folders: ["~/private"] }],
+        harnesses: {},
+      },
+      cfgFile,
+    );
+    const rMixed = await run(["sink", "exclude", "work", "clear"]);
+    expect(rMixed.code).toBe(1);
+    expect(rMixed.text).toContain("mixed session IDs");
+    expect(readConfig(cfgFile).sinks[0]?.exclude_folders).toEqual(["~/private"]);
+
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      outbox.delete({ harness: "claude-code", session: "mix_id" });
+      const lockedHarnessDir = outbox.dir("codex");
+      outbox.append({ harness: "codex", session: "hidden" }, [makeSessionEvent("hidden", privDir)]);
+      chmodSync(lockedHarnessDir, 0o000);
+      try {
+        const rEacces = await run(["sink", "exclude", "work", "clear"]);
+        expect(rEacces.code).toBe(1);
+        expect(rEacces.text).toContain("cannot list outbox");
+        expect(readConfig(cfgFile).sinks[0]?.exclude_folders).toEqual(["~/private"]);
+      } finally {
+        chmodSync(lockedHarnessDir, 0o700);
+      }
+    }
+
+    const moreFile = path.join(state, "locks", "flush.more");
+    mkdirSync(path.dirname(moreFile), { recursive: true });
+    outbox.append({ harness: "claude-code", session: "s-pub-more" }, [makeSessionEvent("s-pub-more", pubDir)]);
+    writeFileSync(moreFile, "");
+    const rEarlyErr = await run(["sink", "exclude", "work", "add", "~baduser/x"]);
+    expect(rEarlyErr.code).toBe(2);
+    expect(existsSync(moreFile)).toBe(false);
+    expect(existsSync(outFile)).toBe(true);
+  });
+
+  it("serializes sink remove, update, titles, and moveSinkSecrets without clobbering concurrent exclusions", async () => {
+    const privDir = path.join(home, "private");
+    mkdirSync(privDir, { recursive: true });
+    writeConfig(
+      {
+        sinks: [
+          { name: "keep", url: "https://keep.example/v1", tier: 1, token: "ss_keep" },
+          { name: "drop", url: "stdout", tier: 0 },
+        ],
+        harnesses: {},
+      },
+      cfgFile,
+    );
+
+    const releaseCfg = takeNamedLock(state, "config");
+    setTimeout(() => {
+      const cur = readConfig(cfgFile);
+      const keep = cur.sinks.find((s) => s.name === "keep");
+      if (keep) keep.exclude_folders = ["~/private"];
+      writeConfig(cur, cfgFile);
+      releaseCfg?.();
+    }, 80);
+
+    const rRemove = await run(["sink", "remove", "drop"]);
+    expect(rRemove.code).toBe(0);
+    expect(readConfig(cfgFile).sinks.find((s) => s.name === "keep")?.exclude_folders).toEqual(["~/private"]);
+
+    expect((await run(["update", "off"])).code).toBe(0);
+    expect(readConfig(cfgFile).update_check).toBe(false);
+    expect((await run(["titles", "off"])).code).toBe(0);
+    expect(readConfig(cfgFile).remote_titles).toBe(false);
+
+    const store = new Map<string, string>();
+    const runner: Runner = (_cmd, a, input) => {
+      if (a[0] === "-i") {
+        const m = /-a "([^"]*)" .* -w "([^"]*)"/.exec(input ?? "");
+        if (m) {
+          store.set(m[1] as string, m[2] as string);
+          const cur = readConfig(cfgFile);
+          const keep = cur.sinks.find((s) => s.name === "keep");
+          if (keep) keep.exclude_folders = ["~/private", "~/extra"];
+          writeConfig(cur, cfgFile);
+        }
+        return { status: 0, stdout: "" };
+      }
+      if (a[0] === "find-generic-password") {
+        const acc = a[a.indexOf("-a") + 1] as string;
+        return store.has(acc) ? { status: 0, stdout: `${store.get(acc)}\n` } : { status: 44, stdout: "" };
+      }
+      return { status: 0, stdout: "" };
+    };
+    const moved = moveSinkSecrets("keychain", { run: runner, file: cfgFile, state });
+    expect(moved).toEqual({ moved: ["keep"], kept: [] });
+    const afterMove = readConfig(cfgFile).sinks.find((s) => s.name === "keep");
+    expect(afterMove?.token_in).toBe("keychain");
+    expect(afterMove?.exclude_folders).toEqual(["~/private", "~/extra"]);
+
+    const held = takeNamedLock(state, "config");
+    try {
+      expect(() => moveSinkSecrets("file", { run: runner, file: cfgFile, state })).toThrow("config lock is held");
+    } finally {
+      held?.();
+    }
+
+    writeConfig(
+      { sinks: [{ name: "gone-mid-move", url: "https://gone.example/v1", tier: 1, token: "ss_g" }], harnesses: {} },
+      cfgFile,
+    );
+    const vanishRunner: Runner = (_cmd, a, input) => {
+      if (a[0] === "-i") {
+        const m = /-a "([^"]*)" .* -w "([^"]*)"/.exec(input ?? "");
+        if (m) {
+          store.set(m[1] as string, m[2] as string);
+          writeConfig({ sinks: [], harnesses: {} }, cfgFile);
+        }
+        return { status: 0, stdout: "" };
+      }
+      if (a[0] === "find-generic-password") {
+        const acc = a[a.indexOf("-a") + 1] as string;
+        return store.has(acc) ? { status: 0, stdout: `${store.get(acc)}\n` } : { status: 44, stdout: "" };
+      }
+      return { status: 0, stdout: "" };
+    };
+    expect(moveSinkSecrets("keychain", { run: vanishRunner, file: cfgFile, state })).toEqual({
+      moved: ["gone-mid-move"],
+      kept: [],
+    });
+    expect(readConfig(cfgFile).sinks).toEqual([]);
+  });
+
+  it("reuses replay's single compiled policy snapshot, blocks colliding forget, handles aliased backfill, rejects foreign CLI paths, and counts pending accurately", async () => {
+    const privDir = path.join(home, "private");
+    const pubDir = path.join(home, "public");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(pubDir, { recursive: true });
+    const rx = await startReceiver();
+
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "opencode", session: "a_b" }, [makeSessionEvent("a_b", pubDir)]);
+    writeConfig(
+      {
+        sinks: [
+          { name: "work", url: rx.url, tier: 1, exclude_folders: ["~/private"] },
+          { name: "bad", url: rx.url, tier: 1, exclude_folders: ["relative/bad"] },
+        ],
+        harnesses: {},
+      },
+      cfgFile,
+    );
+
+    const rForgetCollide = await run(["forget", "opencode", "a:b"]);
+    expect(rForgetCollide.code).toBe(1);
+    expect(rForgetCollide.text).toContain("belongs to a different session");
+    expect(existsSync(outbox.file({ harness: "opencode", session: "a_b" }))).toBe(true);
+    expect(rx.requests.filter((r) => r.method === "POST")).toHaveLength(0);
+
+    const rForeign = await run(["sink", "exclude", "work", "add", "C:\\private"]);
+    expect(rForeign.code).toBe(2);
+    expect(readConfig(cfgFile).sinks.find((s) => s.name === "work")?.exclude_folders).toEqual(["~/private"]);
+
+    outbox.append({ harness: "opencode", session: "s-orphan" }, [
+      makeSessionEvent("s-orphan", pubDir, "missing-parent"),
+    ]);
+    const statusJson = JSON.parse((await run(["status", "--json"])).text) as {
+      sinks: { name: string; pending_sessions: number }[];
+    };
+    expect(statusJson.sinks.find((s) => s.name === "work")?.pending_sessions).toBe(1);
+    expect(statusJson.sinks.find((s) => s.name === "bad")?.pending_sessions).toBe(0);
+
+    new Cursors(state, "work").write({ "opencode/a_b": 100 });
+    new ToolClock(state, "work").write({ "opencode/a_b": 77 });
+    const origCursorWrite = Cursors.prototype.write;
+    let brokeAfterRewind = false;
+    const cursorSpy = vi.spyOn(Cursors.prototype, "write").mockImplementation(function (this: Cursors, map) {
+      origCursorWrite.call(this, map);
+      if (!brokeAfterRewind && Object.keys(map).length === 0 && process.platform !== "win32") {
+        brokeAfterRewind = true;
+        rmSync(privDir, { recursive: true, force: true });
+        const loopTarget = path.join(home, "priv-loop");
+        symlinkSync(privDir, loopTarget);
+        symlinkSync(loopTarget, privDir);
+      }
+    });
+    const rReplay = await run(["replay", "--sink", "work", "--from-start"]);
+    cursorSpy.mockRestore();
+    if (process.platform !== "win32") {
+      rmSync(privDir, { force: true });
+      rmSync(path.join(home, "priv-loop"), { force: true });
+      mkdirSync(privDir, { recursive: true });
+    }
+    expect(rReplay.code).toBe(0);
+    expect(rReplay.text).toContain("work: 1 event delivered");
+
+    const rawId = "bbbbbbbb-0000-4000-8000-000000000099";
+    writeAliases(aliasFile(path.join(state, "control")), {
+      "claude-code:cmd-alias": { id: rawId, cwd: pubDir, at: "2026-12-18T00:00:00Z" },
+    });
+    vi.spyOn(claudeCode, "backfill").mockReturnValue([
+      { session: { id: rawId, cwd: pubDir }, started_at: 1000, last_at: 2000, turns: 1 },
+    ]);
+    const rBackfill = await run(["backfill", "--claude-code"]);
+    expect(rBackfill.code).toBe(0);
+    expect(existsSync(outbox.file({ harness: "claude-code", session: "cmd-alias" }))).toBe(true);
+    expect(existsSync(outbox.file({ harness: "claude-code", session: rawId }))).toBe(false);
+    const outFile = path.join(home, "aliased-out.jsonl");
+    const deliveredAliased = await flush(
+      state,
+      [{ name: "al", url: `file:${outFile}`, tier: 1, exclude_folders: ["~/private"] }],
+      outbox,
+    );
+    expect(deliveredAliased.al).toBeGreaterThanOrEqual(1);
+    expect(readFileSync(outFile, "utf8")).toContain("cmd-alias");
+
+    const validator = path.resolve(process.cwd(), "scripts/conformance-fixtures.mjs");
+    expect(existsSync(validator)).toBe(true);
+    const scriptRes = execFileSync(process.execPath, [validator], { encoding: "utf8" });
+    expect(scriptRes).toContain("0 failed");
+  });
+
+  it("handles relax/config lock timeouts, pre-existing session lock drain, read errors in sweep, and unreadable forget files", async () => {
+    const privDir = path.join(home, "private");
+    const pubDir = path.join(home, "public");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(pubDir, { recursive: true });
+    const outbox = new Outbox(state);
+
+    writeConfig(
+      { sinks: [{ name: "work", url: "stdout", tier: 1, exclude_folders: ["~/private"] }], harnesses: {} },
+      cfgFile,
+    );
+    outbox.append({ harness: "claude-code", session: "s-pub-clean" }, [makeSessionEvent("s-pub-clean", pubDir)]);
+    new Cursors(state, "work").write({
+      "claude-code/s-pub-clean": outbox.read({ harness: "claude-code", session: "s-pub-clean" }, 0).offset,
+    });
+    appendFileSync(outbox.file({ harness: "claude-code", session: "s-pub-clean" }), "corrupt-tail\n");
+    const preLock = takeLock(state, { harness: "claude-code", session: "s-inflight" });
+    setTimeout(() => preLock?.(), 30);
+    expect((await run(["sink", "exclude", "work", "clear"])).code).toBe(0);
+
+    writeConfig(
+      { sinks: [{ name: "work", url: "stdout", tier: 1, exclude_folders: ["~/private"] }], harnesses: {} },
+      cfgFile,
+    );
+    new Cursors(state, "work").write({});
+    const readSpy = vi.spyOn(Outbox.prototype, "read").mockImplementationOnce(() => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    });
+    const rSweepReadErr = await run(["sink", "exclude", "work", "clear"]);
+    readSpy.mockRestore();
+    expect(rSweepReadErr.code).toBe(1);
+    expect(rSweepReadErr.text).toContain("EACCES");
+
+    const relRelax = takeNamedLock(state, "relax");
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      const pRelax = run(["sink", "exclude", "work", "clear"]);
+      await vi.advanceTimersByTimeAsync(10_500);
+      const rRelax = await pRelax;
+      expect(rRelax.code).toBe(1);
+      expect(rRelax.text).toContain("relax lock is held");
+
+      vi.spyOn(claudeCode, "backfill").mockReturnValue([
+        { session: { id: "s-bf-wait", cwd: pubDir }, started_at: 1000, last_at: 2000, turns: 1 },
+      ]);
+      const pBf = run(["backfill", "--claude-code"]);
+      await vi.advanceTimersByTimeAsync(5_500);
+      await pBf;
+      expect(existsSync(outbox.file({ harness: "claude-code", session: "s-bf-wait" }))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      relRelax?.();
+    }
+
+    const relCfg = takeNamedLock(state, "config");
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      for (const argv of [
+        ["sink", "remove", "work"],
+        ["update", "off"],
+        ["titles", "off"],
+      ]) {
+        const p = run(argv);
+        await vi.advanceTimersByTimeAsync(10_500);
+        const r = await p;
+        expect(r.code).toBe(1);
+        expect(r.text).toContain("config lock is held");
+      }
+    } finally {
+      vi.useRealTimers();
+      relCfg?.();
+    }
+
+    mkdirSync(path.join(state, "facts", "opencode"), { recursive: true });
+    writeFileSync(path.join(state, "facts", "opencode", "bad-facts.json"), "{broken");
+    const rForgetFacts = await run(["forget", "opencode", "bad-facts"]);
+    expect(rForgetFacts.code).toBe(1);
+    expect(rForgetFacts.text).toContain("INVALID_JSON");
+
+    mkdirSync(outbox.file({ harness: "opencode", session: "dir-outbox" }), { recursive: true });
+    const rForgetDir = await run(["forget", "opencode", "dir-outbox"]);
+    expect(rForgetDir.code).toBe(1);
+    expect(rForgetDir.text).toContain("EISDIR");
+
+    factsState(state).save("opencode", "o_c", {
+      origin: { status: "resolved", raw_id: "o_c", cwd: pubDir, real_cwd: pubDir },
+    });
+    const rForgetOriginCollide = await run(["forget", "opencode", "o:c"]);
+    expect(rForgetOriginCollide.code).toBe(1);
+    expect(rForgetOriginCollide.text).toContain("o_c");
+
+    const rx = await startReceiver();
+    writeConfig({ sinks: [{ name: "w", url: rx.url, tier: 1 }], harnesses: {} }, cfgFile);
+    writeAliases(aliasFile(path.join(state, "control")), {
+      "claude-code:c-raw": { id: "raw-orig", cwd: pubDir, at: "2026-12-18T00:00:00Z" },
+    });
+    outbox.append({ harness: "claude-code", session: "raw-orig" }, [makeSessionEvent("raw-orig", pubDir)]);
+    const rForgetAlias = await run(["forget", "claude-code", "raw-orig"]);
+    expect(rForgetAlias.code).toBe(0);
+    expect(existsSync(outbox.file({ harness: "claude-code", session: "raw-orig" }))).toBe(false);
+
+    writeAliases(aliasFile(path.join(state, "control")), {
+      "claude-code:c-raw2": { id: "raw:col", cwd: pubDir, at: "2026-12-18T00:00:00Z" },
+    });
+    outbox.append({ harness: "claude-code", session: "raw_col" }, [makeSessionEvent("raw_col", pubDir)]);
+    const rForgetAliasCollide = await run(["forget", "claude-code", "raw:col"]);
+    expect(rForgetAliasCollide.code).toBe(0);
+    expect(existsSync(outbox.file({ harness: "claude-code", session: "raw_col" }))).toBe(true);
   });
 });

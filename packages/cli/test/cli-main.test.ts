@@ -3206,10 +3206,11 @@ describe.skipIf(process.platform === "win32")("tail, backfill, forget, replay", 
       // A receiver counts the turns it accepts: `turns` as well would count them twice.
       expect(counts[0]?.data).not.toHaveProperty("turns");
       expect(outboxOf("claude-code", busy)).toEqual([]);
-      expect(shape(outboxOf("claude-code", aliased))).toEqual([["session.backfill", 0, undefined]]);
+      expect(outboxOf("claude-code", aliased)).toEqual([]);
+      expect(shape(outboxOf("claude-code", "cmd-1"))).toEqual([["session.backfill", 0, undefined]]);
       expect(shape(outboxOf("claude-code", gone))).toEqual([["session.backfill", 0, undefined]]);
       // Words that cannot go this run leave `turns` where it was.
-      expect(outboxOf("claude-code", aliased)[0]?.data.turns).toBe(2);
+      expect(outboxOf("claude-code", "cmd-1")[0]?.data.turns).toBe(2);
       expect(outboxOf("claude-code", bare)[0]?.data.turns).toBe(2);
       expect(outboxOf("claude-code", gone)[0]?.data).not.toHaveProperty("turns");
       expect(shape(outboxOf("claude-code", open))).toEqual([

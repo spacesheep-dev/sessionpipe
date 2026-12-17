@@ -144,7 +144,7 @@ describe("outbox readHead and completeOffset", () => {
 
     writeFileSync(outbox.dir("notdir"), "file");
     expect(() => outbox.readHead({ harness: "notdir", session: "x" })).toThrow();
-    expect(outbox.read({ harness: "notdir", session: "x" }, 0)).toEqual({ events: [], offset: 0 });
+    expect(() => outbox.read({ harness: "notdir", session: "x" }, 0)).toThrow();
   });
 
   it("read respects maxOffset snapshot bounds", () => {
