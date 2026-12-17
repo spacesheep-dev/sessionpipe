@@ -14,8 +14,10 @@ import {
   machineName,
   Outbox,
   readConfig,
+  safeId,
   stateDir,
   type Tier,
+  takeNamedLock,
   writeConfig,
 } from "@sessionpipe/core";
 
@@ -495,7 +497,10 @@ async function runDaemon(out: (s?: string) => void, distDir: string): Promise<vo
   // wait and the machine-wide delivery lock, wherever its token lives.
   const drainTimer = setInterval(() => {
     const sinks = readConfig().sinks.filter((s) => !s.paused);
-    if (sinks.length) void drain(stateDir(), sinks, new Outbox(stateDir())).catch(() => {});
+    if (sinks.length)
+      void drain(stateDir(), sinks, new Outbox(stateDir()), undefined, {
+        reloadSinks: () => readConfig().sinks,
+      }).catch(() => {});
   }, 60_000);
   drainTimer.unref();
   watchFile(controlFile(), { interval: 5000 }, () => {
@@ -672,13 +677,36 @@ export async function channelMain(
 /** Give a sink the key a receiver handed over at pairing. A sink for the receiver that
  *  has a key keeps it ("kept"); one without a key gets this one ("filled"); otherwise a
  *  new sink at `tier` ("added"). */
-export function adoptSinkToken(url: string, token: string, tier: Tier, file?: string): "kept" | "filled" | "added" {
-  const now = file ? readConfig(file) : readConfig();
-  const same = now.sinks.find((x) => x.url.replace(/\/$/, "") === url);
-  if (same && (same.token || same.token_in)) return "kept";
-  if (same) same.token = token;
-  else now.sinks.push({ name: new URL(url).host, url, tier, pii: false, token });
-  if (file) writeConfig(now, file);
-  else writeConfig(now);
-  return same ? "filled" : "added";
+export function adoptSinkToken(
+  url: string,
+  token: string,
+  tier: Tier,
+  file?: string,
+  lockState?: string,
+): "kept" | "filled" | "added" {
+  const lockRoot = lockState ?? (file ? undefined : stateDir());
+  const release = lockRoot ? takeNamedLock(lockRoot, "config") : null;
+  if (lockRoot && !release) throw new Error("config lock is held; try again in a moment");
+  try {
+    const now = file ? readConfig(file) : readConfig();
+    const normalizedUrl = url.replace(/\/$/, "");
+    const same = now.sinks.find((x) => x.url.replace(/\/$/, "") === normalizedUrl);
+    if (same && (same.token || same.token_in)) return "kept";
+    if (same) same.token = token;
+    else {
+      const base = new URL(url).host;
+      const taken = new Set(now.sinks.map((x) => safeId(x.name).toLowerCase()));
+      let name = base;
+      for (let n = 2; taken.has(safeId(name).toLowerCase()); n++) {
+        const suffix = `-${n}`;
+        name = `${base.slice(0, 160 - suffix.length)}${suffix}`;
+      }
+      now.sinks.push({ name, url, tier, pii: false, token });
+    }
+    if (file) writeConfig(now, file);
+    else writeConfig(now);
+    return same ? "filled" : "added";
+  } finally {
+    release?.();
+  }
 }

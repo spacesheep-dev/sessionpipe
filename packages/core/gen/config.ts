@@ -59,6 +59,8 @@ export interface SinkConfig {
   headers?: Record<string, string> | undefined;
   /** Lowercase names of OTLP headers whose values live in `token_in`. */
   header_names?: string[] | undefined;
+  /** Folders whose sessions are never sent to this sink, absolute or `~/…` (issue #400). */
+  exclude_folders?: string[] | undefined;
 }
 
 /** Per-harness installation state stored in config.json. */

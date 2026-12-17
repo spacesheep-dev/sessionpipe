@@ -3,8 +3,10 @@
 //   config  ~/.config/sessionpipe/config.json        SESSIONPIPE_CONFIG
 //   state   ~/.local/state/sessionpipe/               SESSIONPIPE_STATE
 //   Windows %APPDATA%\sessionpipe\ and %LOCALAPPDATA%\sessionpipe\
+import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { RealPathResult } from "./folders.js";
 
 /** The home directory, read when asked: a test that sets HOME after importing core
  *  (or a process whose HOME changes) gets the new one, never one cached at load. */
@@ -44,3 +46,27 @@ export const safeId = (s: string): string =>
   String(s)
     .replace(/[^A-Za-z0-9_.-]/g, "_")
     .slice(0, 160);
+
+/** Resolve symlinks and filesystem case via `realpathSync.native`; walks up to the nearest
+ *  existing ancestor on ENOENT/ENOTDIR, and surfaces other errors (ELOOP, EACCES, EPERM) so
+ *  callers like privacy filtering can fail closed. */
+export function resolveRealPath(p: string): RealPathResult {
+  const target = p || ".";
+  try {
+    return { ok: true, path: realpathSync.native(target) };
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      const parent = path.dirname(target);
+      if (parent === target) return { ok: true, path: path.resolve(target) };
+      const res = resolveRealPath(parent);
+      return res.ok ? { ok: true, path: path.join(res.path, path.basename(target)) } : res;
+    }
+    return { ok: false, code: code ?? "UNKNOWN" };
+  }
+}
+
+export function realPath(p: string): string {
+  const res = resolveRealPath(p);
+  return res.ok ? res.path : path.resolve(p);
+}

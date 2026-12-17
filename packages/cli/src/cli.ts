@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -24,31 +25,39 @@ import {
   ADAPTERS,
   type Adapter,
   type AdapterEvent,
-  adapterByName,
   assertConfigWritable,
   type BackfillRow,
   type Config,
   Cursors,
+  captureSessionOrigin,
+  changeExcludeFolders,
   claudeControl,
   claudeDirs,
+  compileSinkFolderFilter,
   configFile,
+  createOriginCache,
   type Event,
+  type ExcludeChangeItem,
   type FactsState,
   filterEvent,
   type HookCommand,
   hasOtlpCredentials,
   isLoopbackHost,
+  isSessionExcluded,
   machineName,
   makeEvent,
   Outbox,
   parseOtlpHeader,
   parseOtlpUrl,
   readConfig,
+  resolveRealPath,
+  resolveSessionRootCwd,
   type Session,
   type SinkConfig,
+  type SinkFolderFilter,
+  safeId,
   stateDir,
   type Tier,
-  takeLock,
   tilde,
   waitNamedLock,
   writeConfig,
@@ -107,6 +116,7 @@ import {
   atRest,
   buildSinks,
   closedTurns,
+  compileSinkPolicies,
   cursorPast,
   drain,
   factsState,
@@ -114,8 +124,11 @@ import {
   jobNames,
   runJob,
   sinkAt,
+  sinkCursorKey,
   transcriptTurn,
+  trySessionLock,
   VERSION,
+  waitRelaxBarrier,
 } from "./run.js";
 import { assertSetupVersion, cliPath, rerunGlobally, stableNode, viaNpx } from "./runtime.js";
 import {
@@ -167,7 +180,7 @@ import {
   versionAt,
 } from "./update.js";
 import { overview, usage } from "./usage.js";
-import { applyWellKnown, readWellKnown } from "./wellknown.js";
+import { applyWellKnown, mergeWellKnown, readWellKnown } from "./wellknown.js";
 
 const print = (s = ""): void => {
   process.stdout.write(`${s}\n`);
@@ -196,6 +209,158 @@ const flags = (name: string): string[] => {
     if (args[i] === name && args[i + 1] !== undefined) out.push(args[++i] as string);
   return out;
 };
+function strictFlags(name: string): { ok: true; values: string[] } | { ok: false } {
+  const values: string[] = [];
+  const prefix = `${name}=`;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg.startsWith(prefix)) {
+      const value = arg.slice(prefix.length);
+      if (!value) return { ok: false };
+      values.push(value);
+      continue;
+    }
+    if (arg !== name) continue;
+    const next = args[i + 1];
+    if (next === undefined || next === "" || next.startsWith("--")) return { ok: false };
+    values.push(next);
+    i++;
+  }
+  return { ok: true, values };
+}
+function statKind(abs: string): "dir" | "file" | "missing" {
+  try {
+    return statSync(abs).isDirectory() ? "dir" : "file";
+  } catch {
+    return "missing";
+  }
+}
+const excludeEnv = () => ({
+  home: os.homedir(),
+  platform: process.platform,
+  cwd: process.cwd(),
+  resolveRealPath,
+  statKind,
+});
+function rejectExcludeItems(items: readonly ExcludeChangeItem[], prefix: string, suffix: string): boolean {
+  const rejected = items.filter((i) => i.status === "rejected");
+  if (!rejected.length) return false;
+  for (const r of rejected) out(`  ! ${prefix}${r.input}: ${r.error}${suffix}`);
+  process.exitCode = 2;
+  return true;
+}
+function reportExcludeWarnings(items: readonly ExcludeChangeItem[]): void {
+  for (const item of items) {
+    if (item.status !== "added") continue;
+    if (item.missing) out(`  ! note: ${item.folder} does not exist yet; excluded anyway`);
+    if (item.broad) out(`  ! warning: ${item.folder} excludes a very broad subtree`);
+  }
+}
+function aliasResolver(): (harness: string, session: string) => string | undefined {
+  const aliases = readAliases(aliasFile(path.join(state, "control")));
+  return (h, id) => receiverIdOf(aliases, h, id) ?? undefined;
+}
+type ExcludeFilter = Extract<SinkFolderFilter, { kind: "exclude" }>;
+type SweepResult = { readonly ok: true; readonly swept: boolean } | { readonly ok: false; readonly reason: string };
+
+async function sweepExcludedCursors(outbox: Outbox, sinkName: string, oldFilter: ExcludeFilter): Promise<SweepResult> {
+  const locksDir = path.join(state, "locks");
+  const activeSessionLocks = readdirSync(locksDir).filter(
+    (n) => n.endsWith(".lock") && n !== "config.lock" && n !== "flush.lock" && n !== "relax.lock",
+  );
+  for (const lockFile of activeSessionLocks) {
+    const lockName = lockFile.slice(0, -5);
+    const rel = await waitNamedLock(state, lockName, 500, 25);
+    if (!rel) {
+      return { ok: false, reason: `session lock ${lockName} is busy; try again in a moment` };
+    }
+    rel();
+  }
+  let refs: { harness: string; session: string }[];
+  try {
+    refs = outbox.sessionsStrict();
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code as string;
+    return {
+      ok: false,
+      reason: `cannot list outbox under ${path.join(state, "outbox")} (${code}); fix permissions before relaxing exclusions`,
+    };
+  }
+  const cursors = new Cursors(state, sinkName);
+  const c = cursors.read();
+  const facts = factsState(state);
+  const originCache = createOriginCache();
+  const resolveAlias = aliasResolver();
+  let swept = false;
+  for (const ref of refs) {
+    const releaseSession = await waitNamedLock(state, `${safeId(ref.harness)}-${safeId(ref.session)}`, 500, 25);
+    if (!releaseSession) {
+      return { ok: false, reason: `session ${ref.harness}:${ref.session} is busy; try again in a moment` };
+    }
+    try {
+      const origin = resolveSessionRootCwd(outbox, facts, ref, { cache: originCache, resolveAlias });
+      if (origin.kind === "unreadable") {
+        return {
+          ok: false,
+          reason: `cannot read ${origin.file} (${origin.code}); fix permissions before relaxing exclusions`,
+        };
+      }
+      if (origin.kind === "unresolved_parent") {
+        return {
+          ok: false,
+          reason: `session ${ref.harness}:${ref.session} has unresolved parent ancestry; wait for its parent or forget it before relaxing exclusions`,
+        };
+      }
+      const key = cursors.key(ref);
+      const cur = c[key] ?? 0;
+      let end: number;
+      try {
+        end = outbox.completeOffset(ref, cur);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code ?? "UNKNOWN";
+        return {
+          ok: false,
+          reason: `cannot read ${outbox.file(ref)} (${code}); fix permissions before relaxing exclusions`,
+        };
+      }
+      if (origin.kind === "resolved" && !isSessionExcluded(oldFilter, origin.cwd, { real: !!origin.real }).excluded) {
+        let seenId = origin.rawId;
+        for (let pos = cur; pos < end; ) {
+          let read: { events: Event[]; offset: number };
+          try {
+            read = outbox.read(ref, pos, 500, end);
+          } catch (e) {
+            const code = (e as NodeJS.ErrnoException).code as string;
+            return {
+              ok: false,
+              reason: `cannot read ${outbox.file(ref)} (${code}); fix permissions before relaxing exclusions`,
+            };
+          }
+          if (!read.events.length) break;
+          for (const ev of read.events) {
+            seenId ??= ev.session.id;
+            if (ev.session.id !== seenId) {
+              return {
+                ok: false,
+                reason: `session ${ref.harness}:${ref.session} has mixed session IDs in outbox; resolve or forget it before relaxing exclusions`,
+              };
+            }
+          }
+          pos = read.offset;
+        }
+        continue;
+      }
+      if (end > cur) {
+        c[key] = end;
+        swept = true;
+      }
+    } finally {
+      releaseSession();
+    }
+  }
+  if (swept) cursors.write(c);
+  return { ok: true, swept };
+}
 const has = (name: string): boolean => args.includes(name);
 const distDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -486,14 +651,33 @@ function setupConfig(): Config {
 }
 
 async function install(): Promise<void> {
-  if (strayWord(["--machine", "--backfill", "--sink", "--tier", "--name", "--token", "--secret", "--header"])) return;
+  if (
+    strayWord([
+      "--machine",
+      "--backfill",
+      "--sink",
+      "--tier",
+      "--name",
+      "--token",
+      "--secret",
+      "--header",
+      "--exclude-folder",
+    ])
+  )
+    return;
+  const sinkUrl = flag("--sink");
+  const hasExcludeFlag = args.some((a) => a === "--exclude-folder" || a.startsWith("--exclude-folder="));
+  if (hasExcludeFlag && !sinkUrl) {
+    out("  ! --exclude-folder requires --sink: nothing was changed");
+    process.exitCode = 2;
+    return;
+  }
   const cfg = setupConfig();
   if (viaNpx(distDir)) return rerunGlobally(args, out, { allowDowngrade: has("--allow-downgrade") });
   assertSetupVersion(has("--allow-downgrade"));
   // A sink URL given here is added first, so the install knows whether it needs
   // every tool event or only the heartbeat's one.
-  const sinkUrl = flag("--sink");
-  if (sinkUrl) await sinkAdd(sinkUrl, cfg);
+  if (sinkUrl && !(await sinkAdd(sinkUrl, cfg))) return;
   const adapters = selectedAdapters();
   if (!adapters.length) {
     out(
@@ -508,7 +692,13 @@ async function install(): Promise<void> {
       "  No sink above tier 0: hooking one tool event per harness (the heartbeat's). `sink add … --tier 1` or higher hooks the rest.",
     );
   const skipped = installHarnesses(adapters, cfg, lean);
-  writeConfig(cfg);
+  await updateConfig((fresh) => {
+    fresh.machine = cfg.machine as string;
+    for (const a of adapters)
+      fresh.harnesses[a.name] = cfg.harnesses[a.name] as NonNullable<Config["harnesses"][string]>;
+    cfg.sinks = fresh.sinks;
+    cfg.harnesses = fresh.harnesses;
+  });
   const days = Number(flag("--backfill") ?? 30);
   if (days > 0) await backfillRows(adapters, days, cfg);
   out("");
@@ -535,7 +725,7 @@ function isLean(cfg: Config): boolean {
 
 /** A sink crossing tier 0 changes which events the hooks watch (isLean): rewrite the
  *  hooks of every harness that has them, as `install` promised when it hooked the lean set. */
-function rehook(cfg: Config, wasLean: boolean): void {
+async function rehook(cfg: Config, wasLean: boolean): Promise<void> {
   const lean = isLean(cfg);
   if (lean === wasLean) return;
   const hc = hookCommand();
@@ -568,7 +758,10 @@ function rehook(cfg: Config, wasLean: boolean): void {
       : "  A sink above tier 0: hooking every event.",
   );
   installHarnesses(hooked, cfg, lean);
-  writeConfig(cfg);
+  await updateConfig((fresh) => {
+    for (const a of hooked) fresh.harnesses[a.name] = cfg.harnesses[a.name] as NonNullable<Config["harnesses"][string]>;
+    cfg.harnesses = fresh.harnesses;
+  });
 }
 
 /** Write the hooks for these harnesses; remember which files sessionpipe created. Returns
@@ -645,7 +838,13 @@ async function connect(): Promise<void> {
       "  ! No coding agent here yet (Claude Code, Codex, Gemini CLI, Antigravity, Devin, Grok Build): run `sessionpipe install` once you have one.",
     );
   else installHarnesses(adapters, cfg, tier < 1);
-  writeConfig(cfg);
+  await updateConfig((fresh) => {
+    fresh.machine = cfg.machine as string;
+    for (const a of adapters)
+      fresh.harnesses[a.name] = cfg.harnesses[a.name] as NonNullable<Config["harnesses"][string]>;
+    cfg.sinks = fresh.sinks;
+    cfg.harnesses = fresh.harnesses;
+  });
   await reportClaudeAccounts();
   const rows = collectRows(adapters, 30);
 
@@ -711,11 +910,23 @@ async function connect(): Promise<void> {
   const sink = after.sinks.find((x) => x.url.replace(/\/$/, "") === url);
   if (sink) {
     const old = sink.tier;
-    sink.tier = tier;
-    await learnReceiver(sink, tier);
-    writeConfig(after);
-    const eff = Math.min(sink.tier, sink.max_tier ?? 3) as Tier;
-    out(`  ✓ Sink ${sink.name}: tier ${eff}${old !== tier ? ` (was ${old})` : ""} — sends ${TIER_TEXT[eff]}`);
+    const probe: SinkConfig = { ...sink, tier };
+    await learnReceiver(probe, tier);
+    const releaseCfg = await configLock();
+    if (!releaseCfg) return;
+    try {
+      const latest = readConfig();
+      const target = latest.sinks.find((x) => x.url.replace(/\/$/, "") === url);
+      if (target) {
+        target.tier = tier;
+        mergeWellKnown(probe, target);
+        writeConfig(latest);
+        const eff = Math.min(target.tier, target.max_tier ?? 3) as Tier;
+        out(`  ✓ Sink ${target.name}: tier ${eff}${old !== tier ? ` (was ${old})` : ""} — sends ${TIER_TEXT[eff]}`);
+      }
+    } finally {
+      releaseCfg();
+    }
   } else out(`  ! No sink for ${host}: \`sessionpipe sink add ${shq(url)} --token <key> --tier ${tier}\``);
 
   // 4. Keys into the keychain, when this session has one unlocked.
@@ -853,14 +1064,18 @@ async function uninstall(): Promise<void> {
   // at a daemon this uninstall is about to take away.
   if (all || named.some((a) => a.name === "claude-code")) await poolOffForUninstall(out);
   const cfg = readConfig();
-  for (const a of all ? ADAPTERS : named) {
+  const targets = all ? ADAPTERS : named;
+  for (const a of targets) {
     const created = cfg.harnesses[a.name]?.created ?? [];
     for (const r of a.uninstall(process.env, { created }))
       if (r.skipped) out(`  ! ${a.name}: ${tilde(r.file)} — ${r.note}`);
       else if (r.changed) out(`  ✓ ${a.name}: ${r.note ?? `hooks removed from ${tilde(r.file)}`}`);
     delete cfg.harnesses[a.name];
   }
-  writeConfig(cfg);
+  await updateConfig((fresh) => {
+    for (const a of targets) delete fresh.harnesses[a.name];
+    cfg.harnesses = fresh.harnesses;
+  });
   // The launcher is shared: removing it while another harness still has hook entries
   // would leave that harness running a path that is gone.
   if (all && usesLauncher()) removeLauncher();
@@ -884,37 +1099,54 @@ async function sink(): Promise<void> {
   if (sub === "add" && args[2]) {
     const wasLean = isLean(cfg);
     await sinkAdd(args[2], cfg);
-    rehook(cfg, wasLean);
+    await rehook(cfg, wasLean);
     return;
   }
+  if (sub === "exclude" && args[2]) return sinkExclude(args[2], cfg);
   if (sub === "list") {
     if (has("--json")) {
       out(JSON.stringify({ sinks: sanitizeSinks(cfg.sinks) }, null, 2));
       return;
     }
     if (!cfg.sinks.length) out("  no sinks");
-    const rest = (s: SinkConfig): string =>
-      `tier ${s.tier}${s.max_tier !== undefined && s.max_tier < s.tier ? ` (capped ${s.max_tier})` : ""}${s.pii ? " pii" : ""}${s.control ? " control" : ""}${s.paused ? ` PAUSED ${clean(s.paused)}` : ""}${toolsNote(s.tier, s.max_tier, toolsMode(s))}`;
+    const filters = compileSinkPolicies(cfg.sinks);
+    const rest = (s: SinkConfig, filter: SinkFolderFilter): string => {
+      const excludeText =
+        filter.kind === "invalid"
+          ? ` · INVALID exclude_folders (${filter.reason})`
+          : filter.kind === "exclude"
+            ? ` · excludes ${(s.exclude_folders as string[]).join(", ")}`
+            : "";
+      return `tier ${s.tier}${s.max_tier !== undefined && s.max_tier < s.tier ? ` (capped ${s.max_tier})` : ""}${s.pii ? " pii" : ""}${s.control ? " control" : ""}${s.paused ? ` PAUSED ${clean(s.paused)}` : ""}${toolsNote(s.tier, s.max_tier, toolsMode(s))}${excludeText}`;
+    };
     // A pipe keeps the line it always had. A terminal gets columns as wide as they need,
     // the last one folded under itself: the old line is over 80 columns before it says much.
     if (ui.width === Number.POSITIVE_INFINITY)
-      for (const s of cfg.sinks) out(`  ${s.name.padEnd(16)} ${redactUrl(s.url).padEnd(44)} ${rest(s)}`);
+      for (let i = 0; i < cfg.sinks.length; i++) {
+        const s = cfg.sinks[i] as SinkConfig;
+        out(`  ${s.name.padEnd(16)} ${redactUrl(s.url).padEnd(44)} ${rest(s, filters[i] as SinkFolderFilter)}`);
+      }
     else
       for (const l of table(
         ui,
-        cfg.sinks.map((s) => [s.name, redactUrl(s.url), rest(s)]),
+        cfg.sinks.map((s, i) => [s.name, redactUrl(s.url), rest(s, filters[i] as SinkFolderFilter)]),
       ))
         say(l);
     return;
   }
   if (sub === "remove" && args[2]) {
-    const n = cfg.sinks.length;
-    const wasLean = isLean(cfg);
-    for (const s of cfg.sinks) if (s.name === args[2]) dropSinkSecrets(s);
-    cfg.sinks = cfg.sinks.filter((s) => s.name !== args[2]);
-    writeConfig(cfg);
-    out(cfg.sinks.length < n ? `  ✓ removed ${args[2]}` : `  no sink named ${args[2]}`);
-    rehook(cfg, wasLean);
+    assertConfigWritable();
+    let removed: SinkConfig[] = [];
+    let wasLean = false;
+    const latest = await updateConfig((fresh) => {
+      wasLean = isLean(fresh);
+      removed = fresh.sinks.filter((s) => s.name === args[2]);
+      if (removed.length) fresh.sinks = fresh.sinks.filter((s) => s.name !== args[2]);
+    });
+    if (!latest) return;
+    for (const s of removed) dropSinkSecrets(s);
+    out(removed.length ? `  ✓ removed ${args[2]}` : `  no sink named ${args[2]}`);
+    await rehook(latest, wasLean);
     return;
   }
   if (sub === "test" && args[2]) {
@@ -940,7 +1172,175 @@ async function sink(): Promise<void> {
     );
     return;
   }
-  out(`usage: sessionpipe ${usageTable([])["sink add"]} | list | remove <name> | test <name>`);
+  out(`usage: sessionpipe ${usageTable([])["sink add"]} | list | exclude <name> | remove <name> | test <name>`);
+}
+
+function validateExistingSinkForAdd(
+  sinks: readonly SinkConfig[],
+  name: string,
+  env: ReturnType<typeof excludeEnv>,
+): { ok: true; existing: SinkConfig | undefined } | { ok: false } {
+  const key = sinkCursorKey(name, env.platform);
+  const matches = sinks.filter((x) => x.name === name || sinkCursorKey(x.name, env.platform) === key);
+  if (matches.length > 1) {
+    out(`  ! ambiguous duplicate sinks for ${name}; repair config.json first: nothing was changed`);
+    process.exitCode = 2;
+    return { ok: false };
+  }
+  const existing = matches[0];
+  if (existing && existing.name !== name) {
+    out(`  ! sink name "${name}" collides with existing sink "${existing.name}" cursor file: nothing was changed`);
+    process.exitCode = 2;
+    return { ok: false };
+  }
+  const existingFilter = existing ? compileSinkFolderFilter(existing.exclude_folders, env) : null;
+  if (existingFilter?.kind === "invalid") {
+    out(
+      `  ! existing sink "${name}" has invalid exclude_folders (${existingFilter.reason}); repair config.json first: nothing was changed`,
+    );
+    process.exitCode = 2;
+    return { ok: false };
+  }
+  return { ok: true, existing };
+}
+
+async function sinkExclude(name: string, cfg: Config): Promise<void> {
+  const sinkIdx = cfg.sinks.findIndex((x) => x.name === name);
+  const s = sinkIdx >= 0 ? cfg.sinks[sinkIdx] : undefined;
+  if (!s) {
+    out(`  no sink named ${name}`);
+    process.exitCode = 1;
+    return;
+  }
+  const action = args[3];
+  const dirs = args.slice(4);
+  if (!action) {
+    const filter = compileSinkPolicies(cfg.sinks)[sinkIdx] as SinkFolderFilter;
+    if (filter.kind === "invalid") {
+      out(`  ✗ invalid exclude_folders for ${name}: ${filter.reason}`);
+      process.exitCode = 1;
+      return;
+    }
+    if (filter.kind === "none") {
+      out(`  no excluded folders for ${name}`);
+      return;
+    }
+    for (const f of s.exclude_folders as string[]) out(`  ${f}`);
+    return;
+  }
+  if (
+    (action !== "add" && action !== "remove" && action !== "clear") ||
+    ((action === "add" || action === "remove") && dirs.length === 0) ||
+    (action === "clear" && dirs.length > 0)
+  ) {
+    out(`usage: sessionpipe ${usageTable([])["sink exclude"]}`);
+    process.exitCode = 2;
+    return;
+  }
+  assertConfigWritable();
+  const env = excludeEnv();
+  if (action === "add") {
+    const releaseLocks = await configAndFlushLock();
+    if (!releaseLocks) return;
+    const outbox = new Outbox(state);
+    try {
+      const fresh = readConfig();
+      const targetIdx = fresh.sinks.findIndex((x) => x.name === name);
+      const target = targetIdx >= 0 ? fresh.sinks[targetIdx] : undefined;
+      if (!target) {
+        out(`  no sink named ${name}`);
+        process.exitCode = 1;
+        return;
+      }
+      const existing = compileSinkPolicies(fresh.sinks, env)[targetIdx] as SinkFolderFilter;
+      if (existing.kind === "invalid") {
+        out(
+          `  ✗ existing exclude_folders is invalid (${existing.reason}); repair config.json first; nothing was changed`,
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const change = changeExcludeFolders(target.exclude_folders ?? [], "add", dirs, env);
+      if (rejectExcludeItems(change.items, "", "")) return;
+      if (change.changed) {
+        target.exclude_folders = change.folders;
+        writeConfig(fresh);
+      }
+      for (const item of change.items) {
+        if (item.status === "added") out(`  ✓ excluded ${item.folder}`);
+        if (item.status === "already") out(`  · ${item.folder} is already excluded`);
+      }
+      reportExcludeWarnings(change.items);
+      if (change.changed) out("    (requires sessionpipe >= 0.23.0)");
+    } finally {
+      releaseLocks();
+      await drainIfMarked(readConfig(), outbox);
+    }
+    return;
+  }
+  if (
+    action === "remove" &&
+    Array.isArray(s.exclude_folders) &&
+    rejectExcludeItems(changeExcludeFolders(s.exclude_folders, "remove", dirs, env).items, "", "")
+  )
+    return;
+  const releaseLocks = await configAndFlushLock();
+  if (!releaseLocks) return;
+  const outbox = new Outbox(state);
+  let releaseRelax: (() => void) | null = null;
+  try {
+    const fresh = readConfig();
+    const targetIdx = fresh.sinks.findIndex((x) => x.name === name);
+    const target = targetIdx >= 0 ? fresh.sinks[targetIdx] : undefined;
+    if (!target) {
+      out(`  no sink named ${name}`);
+      process.exitCode = 1;
+      return;
+    }
+    const oldFilter = compileSinkPolicies(fresh.sinks, env)[targetIdx] as SinkFolderFilter;
+    if (oldFilter.kind === "invalid") {
+      out(
+        `  ✗ existing exclude_folders is invalid (${oldFilter.reason}); repair config.json before relaxing exclusions; nothing was changed`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const prevFolders = target.exclude_folders ?? [];
+    const change = changeExcludeFolders(prevFolders, action, dirs, env);
+    if (oldFilter.kind === "exclude" && change.changed) {
+      releaseRelax = await waitNamedLock(state, "relax", 10_000, 25);
+      if (!releaseRelax) {
+        out("  ✗ another exclusion relaxation is running (the relax lock is held); nothing was changed");
+        process.exitCode = 1;
+        return;
+      }
+      const sweep = await sweepExcludedCursors(outbox, target.name, oldFilter);
+      if (!sweep.ok) {
+        out(`  ✗ ${sweep.reason}; nothing was changed`);
+        process.exitCode = 1;
+        return;
+      }
+      if (change.folders.length) target.exclude_folders = change.folders;
+      else delete target.exclude_folders;
+      writeConfig(fresh);
+    }
+    if (action === "clear" && !change.items.length) {
+      out(`  · no excluded folders for ${name}`);
+    } else {
+      for (const item of change.items) {
+        if (item.status === "removed") out(`  ✓ removed exclusion ${item.folder}`);
+        if (item.status === "absent") out(`  · ${item.folder} wasn't excluded`);
+      }
+    }
+    if (change.changed)
+      out(
+        `    past excluded sessions stay skipped; run \`sessionpipe replay --sink ${shq(name)} --from-start\` to deliver them`,
+      );
+  } finally {
+    releaseRelax?.();
+    releaseLocks();
+    await drainIfMarked(readConfig(), outbox);
+  }
 }
 
 function parseHeaders(raw: string[]): Record<string, string> | string {
@@ -953,7 +1353,7 @@ function parseHeaders(raw: string[]): Record<string, string> | string {
   return out;
 }
 
-async function sinkAdd(url: string, cfg: Config): Promise<void> {
+async function sinkAdd(url: string, cfg: Config): Promise<boolean> {
   // Before the receiver is asked anything: its answer could not be saved.
   assertConfigWritable();
   const tier = Math.max(0, Math.min(3, Number(flag("--tier") ?? 0))) as Tier;
@@ -974,29 +1374,43 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
   if (tools !== undefined && !isToolsMode(tools)) {
     out(`  ! --tools takes all, main or beat (got ${JSON.stringify(tools)}): nothing was changed`);
     process.exitCode = 2;
-    return;
+    return false;
   }
   const rawHeaders = flags("--header");
   if (rawHeaders.length && !otlp) {
     out("  ! --header is only supported for OTLP sinks (otlp:URL): nothing was changed");
     process.exitCode = 2;
-    return;
+    return false;
   }
   const parsedHeaders = rawHeaders.length ? parseHeaders(rawHeaders) : null;
   if (typeof parsedHeaders === "string") {
     out(`  ! ${parsedHeaders}: nothing was changed`);
     process.exitCode = 2;
-    return;
+    return false;
   }
+  const parsedExcludes = strictFlags("--exclude-folder");
+  if (!parsedExcludes.ok) {
+    out("  ! --exclude-folder needs a folder path: nothing was changed");
+    process.exitCode = 2;
+    return false;
+  }
+  const env = excludeEnv();
+  const checkedPrev = validateExistingSinkForAdd(cfg.sinks, name, env);
+  if (!checkedPrev.ok) return false;
+  const prevByName = checkedPrev.existing;
+  const excludeChange = changeExcludeFolders(prevByName?.exclude_folders ?? [], "add", parsedExcludes.values, env);
+  if (rejectExcludeItems(excludeChange.items, "--exclude-folder ", ": nothing was changed")) return false;
   const s: SinkConfig = { name, url, tier, pii: has("--pii") };
+  if (excludeChange.folders.length) s.exclude_folders = excludeChange.folders;
   // Changing a sink's tier keeps the key it has (pairing may have handed it over, and
   // it may live in a keychain): only --token / --secret / --header replace one. Its
   // --tools stays too, unless given again.
-  const prev = cfg.sinks.find((x) => x.name === name && x.url === url);
+  const prev = prevByName?.url === url ? prevByName : undefined;
   const keptTools = tools ?? prev?.tools;
   if (keptTools) s.tools = keptTools;
   const token = flag("--token");
   const secret = flag("--secret");
+  let prevToDrop: SinkConfig | undefined;
   if (prev?.token_in && !token && !secret && !parsedHeaders) {
     s.token_in = prev.token_in;
     if (prev.header_names?.length) s.header_names = prev.header_names;
@@ -1008,11 +1422,39 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
     if (t) s.token = t;
     if (sec) s.secret = sec;
     if (hdrs) s.headers = hdrs;
-    if (prev?.token_in) dropSinkSecrets(prev);
+    if (prev?.token_in) prevToDrop = prev;
   }
   await learnReceiver(s, tier);
-  cfg.sinks = cfg.sinks.filter((x) => x.name !== name).concat([s]);
-  writeConfig(cfg);
+  const releaseCfg = await configLock();
+  if (!releaseCfg) return false;
+  let releaseFlush: (() => void) | null = null;
+  let finalItems = excludeChange.items;
+  let committed = false;
+  try {
+    const fresh = readConfig();
+    const checkedFresh = validateExistingSinkForAdd(fresh.sinks, name, env);
+    if (!checkedFresh.ok) return false;
+    const freshPrev = checkedFresh.existing;
+    if (parsedExcludes.values.length > 0 || freshPrev?.exclude_folders !== undefined) {
+      releaseFlush = await flushLock();
+      if (!releaseFlush) return false;
+    }
+    const freshChange = changeExcludeFolders(freshPrev?.exclude_folders ?? [], "add", parsedExcludes.values, env);
+    if (rejectExcludeItems(freshChange.items, "--exclude-folder ", ": nothing was changed")) return false;
+    finalItems = freshChange.items;
+    if (freshChange.folders.length) s.exclude_folders = freshChange.folders;
+    else delete s.exclude_folders;
+    fresh.sinks = fresh.sinks.filter((x) => x.name !== name).concat([s]);
+    writeConfig(fresh);
+    cfg.sinks = fresh.sinks;
+    committed = true;
+  } finally {
+    const hadFlush = releaseFlush !== null;
+    releaseFlush?.();
+    releaseCfg();
+    if (hadFlush) await drainIfMarked(readConfig(), new Outbox(state));
+  }
+  if (committed && prevToDrop) dropSinkSecrets(prevToDrop);
   out(`  ✓ sink ${name}: ${url} at tier ${Math.min(tier, s.max_tier ?? 3)}${s.pii ? ", pii" : ""}`);
   out(`    tier ${tier} sends: ${TIER_TEXT[Math.min(tier, s.max_tier ?? 3) as Tier]}`);
   if (otlp) {
@@ -1026,6 +1468,11 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
       );
   }
   if (Math.min(tier, s.max_tier ?? 3) >= 1) out(`    tool events: ${TOOLS_TEXT[toolsMode(s)]}`);
+  if (s.exclude_folders?.length) {
+    reportExcludeWarnings(finalItems);
+    out(`    excluded folders: ${s.exclude_folders.join(", ")} (requires sessionpipe >= 0.23.0)`);
+  }
+  return true;
 }
 /** Read the receiver's well-known file onto the sink: its tier cap and endpoints. */
 async function learnReceiver(s: SinkConfig, tier: Tier): Promise<void> {
@@ -1156,15 +1603,18 @@ async function queueBackfill(
   // A session the control daemon started goes by the id its start command named, and its
   // hooks send its words under that id: read here under the harness's id, they would
   // arrive a second time, as another session.
-  const aliases = sendWords ? readAliases(aliasFile(path.join(state, "control"))) : {};
+  const aliases = readAliases(aliasFile(path.join(state, "control")));
   let n = 0;
   let named = 0;
   let renamed = 0;
   let turns = 0;
   let told = 0;
   const one = async ({ harness, row }: { harness: string; row: BackfillRow }): Promise<void> => {
-    const ref = { harness, session: row.session.id };
-    const release = takeLock(state, ref);
+    const rawId = row.session.id;
+    const canonicalId = receiverIdOf(aliases, harness, rawId) ?? rawId;
+    const ref = { harness, session: canonicalId };
+    if (!(await waitRelaxBarrier(state, 5000))) return;
+    const release = trySessionLock(state, ref);
     if (!release) return;
     try {
       const adapter = ADAPTERS.find((a) => a.name === harness) as Adapter;
@@ -1177,17 +1627,23 @@ async function queueBackfill(
           named++;
         }
       }
-      const mem = facts.get(harness, row.session.id);
+      const mem = facts.get(harness, canonicalId);
       const known = mem.session as Partial<Session> | undefined;
       const rename = remote && (mem.backfilled || known) && row.session.title !== (known?.title ?? mem.sent_title);
       const meta = renames ? rename : !mem.backfilled;
-      const { id, ...rest } = row.session;
+      const { id: _rawId, ...rest } = row.session;
       // This session's words can go this run.
-      const speaks = sendWords && !!row.transcript && !receiverIdOf(aliases, harness, id);
+      const speaks = sendWords && !!row.transcript && canonicalId === rawId;
       const stamp = (a: AdapterEvent, now: number): Event =>
         makeEvent(a, {
           harness: { name: harness },
-          session: { ...rest, id, seq: outbox.nextSeq(ref), machine, ...(rest.cwd ? { cwd: tilde(rest.cwd) } : {}) },
+          session: {
+            ...rest,
+            id: canonicalId,
+            seq: outbox.nextSeq(ref),
+            machine,
+            ...(rest.cwd ? { cwd: tilde(rest.cwd) } : {}),
+          },
           now,
         });
       const events: Event[] = [];
@@ -1208,6 +1664,18 @@ async function queueBackfill(
         );
       const said = speaks ? backfillTurns(adapter, ref, row.transcript as string, facts, stamp) : [];
       events.push(...said);
+      if (events.length) {
+        const existingOpener = !mem.origin && existsSync(outbox.file(ref)) ? outbox.readHead(ref, 1)[0] : undefined;
+        const nextOrigin = captureSessionOrigin(mem.origin, {
+          rawId: canonicalId,
+          ...(rest.cwd ? { cwd: rest.cwd } : {}),
+          ...(rest.parent_id ? { parentId: rest.parent_id } : {}),
+          isOpener: true,
+          ...(existingOpener ? { existingOpener } : {}),
+          env: { home: os.homedir(), platform: process.platform, resolveRealPath },
+        });
+        if (nextOrigin) facts.save(harness, canonicalId, { origin: nextOrigin });
+      }
       outbox.append(ref, events.map(atRest));
       if (said.length) {
         turns += said.length;
@@ -1216,7 +1684,7 @@ async function queueBackfill(
       if (!meta) return;
       // What was sent is what a later rename compares with; a live session's next light
       // event (which reads no facts) carries it too.
-      facts.save(harness, row.session.id, {
+      facts.save(harness, canonicalId, {
         backfilled: true,
         sent_title: row.session.title,
         ...(known ? { session: { ...known, title: row.session.title, title_source: row.session.title_source } } : {}),
@@ -1244,13 +1712,51 @@ async function queueBackfill(
         );
     }
   }
-  void drain(state, cfg.sinks, outbox);
+  void drain(state, cfg.sinks, outbox, undefined, { reloadSinks: () => readConfig().sinks });
   return { named, renamed };
 }
 
 async function backfill(): Promise<void> {
   if (strayWord(["--days"])) return;
   return backfillRows(selectedAdapters(), Number(flag("--days") ?? 30), readConfig(), true);
+}
+
+async function configLock(): Promise<(() => void) | null> {
+  const release = await waitNamedLock(state, "config", 10_000);
+  if (!release) {
+    process.exitCode = 1;
+    out("  ✗ another command is updating config (the config lock is held); nothing was changed, try again in a moment");
+  }
+  return release;
+}
+
+async function updateConfig(edit: (fresh: Config) => void): Promise<Config | null> {
+  const releaseCfg = await configLock();
+  if (!releaseCfg) return null;
+  try {
+    const fresh = readConfig();
+    edit(fresh);
+    writeConfig(fresh);
+    return fresh;
+  } finally {
+    releaseCfg();
+  }
+}
+
+async function configAndFlushLock(): Promise<(() => void) | null> {
+  const releaseCfg = await configLock();
+  if (!releaseCfg) return null;
+  let releaseFlush: (() => void) | null = null;
+  try {
+    releaseFlush = await flushLock();
+  } finally {
+    if (!releaseFlush) releaseCfg();
+  }
+  if (!releaseFlush) return null;
+  return () => {
+    releaseFlush();
+    releaseCfg();
+  };
 }
 
 /** The drain's `flush` lock, waited for: a drain holds every sink's cursor map and
@@ -1269,42 +1775,111 @@ async function flushLock(): Promise<(() => void) | null> {
 /** What `drain` does once it has let the lock go: a worker that found it held left
  *  its events and this mark, and a command that held it sends them before it ends. */
 async function drainIfMarked(cfg: Config, outbox: Outbox): Promise<void> {
-  if (existsSync(path.join(state, "locks", "flush.more"))) await drain(state, cfg.sinks, outbox);
+  if (existsSync(path.join(state, "locks", "flush.more")))
+    await drain(state, cfg.sinks, outbox, undefined, { reloadSinks: () => readConfig().sinks });
 }
 
 async function forget(): Promise<void> {
-  const [, harness, session] = args;
+  const sendAll = has("--all");
+  const [harness, session] = args.slice(1).filter((a) => a !== "--all");
   if (!harness || !session) return out("usage: sessionpipe forget <harness> <session>");
-  const cfg = readConfig();
   const outbox = new Outbox(state);
-  const ref = { harness, session };
+  const rawRef = { harness, session };
   // Under the lock: the session's keys go out of every sink's cursor (Outbox.delete),
   // and nothing is sent or removed when the lock stays held.
   const release = await flushLock();
   if (!release) return;
   try {
+    const cfg = readConfig();
+    const aliases = readAliases(aliasFile(path.join(state, "control")));
+    const resolveAlias = (h: string, id: string) => receiverIdOf(aliases, h, id) ?? undefined;
+    const canonicalId = receiverIdOf(aliases, harness, session) ?? session;
+    const canonicalRef = { harness, session: canonicalId };
+    const facts = factsState(state);
+    const factsRes = facts.readChecked(harness, canonicalId);
+    if (!factsRes.ok) {
+      out(`  ✗ cannot read ${factsRes.file} (${factsRes.code}); nothing was forgotten`);
+      process.exitCode = 1;
+      return;
+    }
+    let headEvent: Event | undefined;
+    try {
+      headEvent = outbox.readHead(canonicalRef, 1)[0];
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code as string;
+      out(`  ✗ cannot read ${outbox.file(canonicalRef)} (${code}); nothing was forgotten`);
+      process.exitCode = 1;
+      return;
+    }
+    const rawOrigin = factsRes.data.origin;
+    const originRawId =
+      rawOrigin && typeof rawOrigin === "object" && typeof (rawOrigin as { raw_id?: unknown }).raw_id === "string"
+        ? (rawOrigin as { raw_id: string }).raw_id
+        : undefined;
+    const headRawId = headEvent?.session?.id;
+    const collides = (raw: string | undefined): boolean =>
+      !!raw && raw !== canonicalId && safeId(raw) === safeId(canonicalId);
+    if (collides(originRawId) || collides(headRawId)) {
+      out(
+        `  ✗ local outbox file for ${harness}:${canonicalId} belongs to a different session (${headRawId ?? originRawId}); refusing to delete an unrelated session`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const origin = resolveSessionRootCwd(outbox, facts, canonicalRef, { resolveAlias, expectedRawId: canonicalId });
     const e = makeEvent(
       { type: "session.forgotten", harnessEvent: "forget", data: {} },
       {
         harness: { name: harness },
-        session: { id: session, seq: outbox.nextSeq(ref), machine: machineName(cfg, os.hostname()) },
+        session: { id: canonicalId, seq: outbox.nextSeq(canonicalRef), machine: machineName(cfg, os.hostname()) },
       },
     );
-    const sinks = buildSinks(cfg.sinks);
-    for (const s of sinks) {
+    const filters = compileSinkPolicies(cfg.sinks);
+    const toSend: SinkConfig[] = [];
+    for (let i = 0; i < cfg.sinks.length; i++) {
+      const sc = cfg.sinks[i] as SinkConfig;
+      const filter = filters[i] as SinkFolderFilter;
+      if (!sendAll && filter.kind !== "none") {
+        if (filter.kind === "invalid") {
+          out(`  · ${sc.name}: skipped (invalid exclude_folders: ${filter.reason}; pass --all to send delete anyway)`);
+          continue;
+        }
+        if (origin.kind !== "resolved" || isSessionExcluded(filter, origin.cwd, { real: !!origin.real }).excluded) {
+          out(`  · ${sc.name}: skipped (folder excluded; pass --all to send delete anyway)`);
+          continue;
+        }
+      }
+      toSend.push(sc);
+    }
+    for (const s of buildSinks(toSend)) {
       const r = await s.send([filterEvent(e, s.tier, s.pii) as Event]);
       out(
         r.ok
-          ? `  ✓ ${s.name}: asked to delete ${harness}:${session}`
+          ? `  ✓ ${s.name}: asked to delete ${harness}:${canonicalId}`
           : `  ✗ ${s.name}: ${clean(String(r.error ?? r.status))}`,
       );
     }
-    outbox.delete(ref);
+    outbox.delete(canonicalRef);
+    if (canonicalId !== session && safeId(rawRef.session) !== safeId(canonicalId)) {
+      let rawHead: Event | undefined;
+      try {
+        rawHead = outbox.readHead(rawRef, 1)[0];
+      } catch {}
+      const rawHeadId = rawHead?.session?.id;
+      if (!rawHeadId || rawHeadId === session) outbox.delete(rawRef);
+    }
     out("  local outbox for the session removed, and every sink's cursor into it");
   } finally {
     release();
+    await drainIfMarked(readConfig(), outbox);
   }
-  await drainIfMarked(cfg, outbox);
+}
+
+export function formatReplayLine(name: string, delivered: number, thinned = 0, excluded = 0): string {
+  const parts = [`${delivered} event${delivered === 1 ? "" : "s"} delivered`];
+  if (thinned) parts.push(`${thinned} tool event${thinned === 1 ? "" : "s"} thinned (--tools all sends every one)`);
+  if (excluded) parts.push(`${excluded} event${excluded === 1 ? "" : "s"} in excluded folders skipped`);
+  return `  ${name}: ${parts.join(", ")}`;
 }
 
 async function replay(): Promise<void> {
@@ -1315,17 +1890,37 @@ async function replay(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  const cfg = readConfig();
-  const chosen = name ? cfg.sinks.filter((s) => s.name === name) : cfg.sinks;
-  if (!chosen.length) return out("  no such sink");
-  // --tools is for this replay only: a receiver rebuilt from the outbox may want every
-  // tool event once, and go back to its own setting after.
-  const sinks = tools ? chosen.map((s) => ({ ...s, tools })) : chosen;
   // Under the lock, like a drain: the rewind and the flush both write the cursors.
   const release = await flushLock();
   if (!release) return;
   const outbox = new Outbox(state);
   try {
+    const cfg = readConfig();
+    const allFilters = compileSinkPolicies(cfg.sinks);
+    const selected: { sink: SinkConfig; filter: SinkFolderFilter }[] = [];
+    for (let i = 0; i < cfg.sinks.length; i++) {
+      const s = cfg.sinks[i] as SinkConfig;
+      if (name && s.name !== name) continue;
+      // --tools is for this replay only: a receiver rebuilt from the outbox may want every
+      // tool event once, and go back to its own setting after.
+      selected.push({ sink: tools ? { ...s, tools } : s, filter: allFilters[i] as SinkFolderFilter });
+    }
+    if (!selected.length) {
+      out("  no such sink");
+      return;
+    }
+    const invalid = selected.filter(
+      (x): x is { sink: SinkConfig; filter: Extract<SinkFolderFilter, { kind: "invalid" }> } =>
+        x.filter.kind === "invalid",
+    );
+    if (invalid.length) {
+      for (const x of invalid)
+        out(`  ✗ ${x.sink.name}: invalid exclude_folders (${x.filter.reason}); nothing was rewound or sent`);
+      process.exitCode = 2;
+      return;
+    }
+    const sinks = selected.map((x) => x.sink);
+    const policies = selected.map((x) => x.filter);
     for (const s of sinks) {
       if (has("--from-start")) {
         new Cursors(state, s.name).write({});
@@ -1333,17 +1928,13 @@ async function replay(): Promise<void> {
       }
     }
     const thinned: Record<string, number> = {};
-    const d = await flush(state, sinks, outbox, undefined, { force: true, thinned });
-    for (const [k, v] of Object.entries(d)) {
-      const t = thinned[k] ?? 0;
-      out(
-        `  ${k}: ${v} event${v === 1 ? "" : "s"} delivered${t ? `, ${t} tool event${t === 1 ? "" : "s"} thinned (--tools all sends every one)` : ""}`,
-      );
-    }
+    const excluded: Record<string, number> = {};
+    const d = await flush(state, sinks, outbox, undefined, { force: true, thinned, excluded, policies });
+    for (const [k, v] of Object.entries(d)) out(formatReplayLine(k, v, thinned[k] ?? 0, excluded[k] ?? 0));
   } finally {
     release();
+    await drainIfMarked(readConfig(), outbox);
   }
-  await drainIfMarked(cfg, outbox);
 }
 
 type ControlHealth = {
@@ -1377,14 +1968,29 @@ function controlHealth(status: Status | null): ControlHealth | null {
 }
 
 /** How many of the outbox's session files hold events this sink has not been sent. */
-function pendingFor(s: SinkConfig): number {
+function pendingFor(s: SinkConfig, filter: SinkFolderFilter): number {
+  if (filter.kind === "invalid") return 0;
   const c = new Cursors(state, s.name).read();
   const outbox = new Outbox(state);
+  const excludeCtx =
+    filter.kind === "exclude"
+      ? { facts: factsState(state), cache: createOriginCache(), resolveAlias: aliasResolver() }
+      : null;
   let pending = 0;
   for (const ref of outbox.sessions()) {
-    const f = outbox.file(ref);
+    const cur = c[`${ref.harness}/${ref.session}`] ?? 0;
     try {
-      pending += Math.max(0, statSync(f).size - (c[`${ref.harness}/${ref.session}`] ?? 0)) > 0 ? 1 : 0;
+      const end = outbox.completeOffset(ref, cur);
+      if (end <= cur) continue;
+      if (excludeCtx) {
+        const origin = resolveSessionRootCwd(outbox, excludeCtx.facts, ref, {
+          cache: excludeCtx.cache,
+          resolveAlias: excludeCtx.resolveAlias,
+        });
+        if (origin.kind !== "resolved" || isSessionExcluded(filter, origin.cwd, { real: !!origin.real }).excluded)
+          continue;
+      }
+      pending++;
     } catch {}
   }
   return pending;
@@ -1935,7 +2541,10 @@ async function checkup(deep: boolean): Promise<{ report: Record<string, unknown>
   }
 
   // --- where it reports ----------------------------------------------------------------
-  for (const s of cfg.sinks) {
+  const sinkFilters = compileSinkPolicies(cfg.sinks);
+  for (let i = 0; i < cfg.sinks.length; i++) {
+    const s = cfg.sinks[i] as SinkConfig;
+    const filter = sinkFilters[i] as SinkFolderFilter;
     const hdrNames = sinkHeaderNames(s);
     const otlpEp = parseOtlpUrl(s.url);
     (report.sinks as unknown[]).push({
@@ -1949,24 +2558,43 @@ async function checkup(deep: boolean): Promise<{ report: Record<string, unknown>
       paused: s.paused ?? null,
       token: s.token_in ? `in ${s.token_in}` : s.token ? "inline" : null,
       ...(hdrNames.length ? { headers: hdrNames } : {}),
+      ...(Array.isArray(s.exclude_folders) && s.exclude_folders.length
+        ? { exclude_folders: [...s.exclude_folders] }
+        : {}),
+      ...(filter.kind === "invalid" ? { exclude_folders_error: filter.reason } : {}),
     });
     if (otlpEp?.isCleartext && !isLoopbackHost(otlpEp.hostname))
       warnings.push(
         `sink ${s.name}: sends OTLP data over unencrypted http:// to ${otlpEp.host}; use otlp:https:// for remote collectors`,
       );
-    const pending = pendingFor(s);
+    const pending = pendingFor(s, filter);
     // A key this shell can't read (a keychain, over ssh) is the service's to send with.
     const locked = sinkHasSecrets(s) && !sinkWithSecrets(s) ? " · its key can't be read from this shell" : "";
+    const excludedCount =
+      filter.kind === "exclude"
+        ? `${(s.exclude_folders as string[]).length} folder${(s.exclude_folders as string[]).length === 1 ? "" : "s"} excluded`
+        : "";
+    const excluded = excludedCount ? ` · ${excludedCount}` : "";
     const tier = `tier ${Math.min(s.tier, s.max_tier ?? 3)}${locked}`;
-    reports.rows.push(
-      s.paused
-        ? { mark: "bad", label: s.name, value: `${tier} · stopped: ${s.paused}` }
-        : {
-            mark: "ok",
-            label: s.name,
-            value: `${tier} · ${pending ? `${pending} session${pending === 1 ? "" : "s"} waiting to be sent` : "up to date"}`,
-          },
-    );
+    if (filter.kind === "invalid") {
+      warnings.push(`sink ${s.name}: invalid exclude_folders (${filter.reason}); delivery held`);
+      reports.rows.push({
+        mark: "bad",
+        label: s.name,
+        value: `${tier} · INVALID exclude_folders (${filter.reason})`,
+      });
+    } else {
+      reports.rows.push(
+        s.paused
+          ? { mark: "bad", label: s.name, value: `${tier} · stopped: ${s.paused}${excluded}` }
+          : {
+              mark: "ok",
+              label: s.name,
+              value: `${tier} · ${pending ? `${pending} session${pending === 1 ? "" : "s"} waiting to be sent` : "up to date"}${excluded}`,
+              ...(excludedCount ? { brief: `${s.name} (${excludedCount})` } : {}),
+            },
+      );
+    }
     if (s.paused)
       todo.push({
         order: 3,
@@ -2173,7 +2801,10 @@ async function statusReport(): Promise<Record<string, unknown>> {
       ...(r.note ? { note: r.note } : {}),
     }));
   }
-  for (const s of cfg.sinks) {
+  const statusFilters = compileSinkPolicies(cfg.sinks);
+  for (let i = 0; i < cfg.sinks.length; i++) {
+    const s = cfg.sinks[i] as SinkConfig;
+    const filter = statusFilters[i] as SinkFolderFilter;
     const hdrNames = sinkHeaderNames(s);
     sinks.push({
       name: s.name,
@@ -2184,8 +2815,12 @@ async function statusReport(): Promise<Record<string, unknown>> {
       tools: toolsMode(s),
       control: !!s.control,
       paused: s.paused ?? null,
-      pending_sessions: pendingFor(s),
+      pending_sessions: pendingFor(s, filter),
       ...(hdrNames.length ? { headers: hdrNames } : {}),
+      ...(Array.isArray(s.exclude_folders) && s.exclude_folders.length
+        ? { exclude_folders: [...s.exclude_folders] }
+        : {}),
+      ...(filter.kind === "invalid" ? { exclude_folders_error: filter.reason } : {}),
     });
   }
   const control = controlHealth(await serviceStatus());
@@ -2412,9 +3047,12 @@ const SIGN = { ok: "✓", warn: "!", bad: "✗", info: "·", same: "=" } as cons
 async function update(): Promise<void> {
   const sub = args[1];
   if (sub === "off" || sub === "on") {
-    const cfg = readConfig();
-    cfg.update_check = sub === "on";
-    writeConfig(cfg);
+    if (
+      !(await updateConfig((c) => {
+        c.update_check = sub === "on";
+      }))
+    )
+      return;
     return out(
       sub === "off"
         ? "  ✓ The background service no longer checks npm or updates by itself. `sessionpipe update` still updates this computer; `sessionpipe update on` undoes this."
@@ -2903,10 +3541,13 @@ const APART = [
 async function titles(): Promise<void> {
   const sub = args[1];
   const set = sub === "on" || sub === "off";
-  const cfg = readConfig();
+  let cfg = readConfig();
   if (set) {
-    cfg.remote_titles = sub === "on";
-    writeConfig(cfg);
+    const saved = await updateConfig((c) => {
+      c.remote_titles = sub === "on";
+    });
+    if (!saved) return;
+    cfg = saved;
   }
   const done = set ? "✓ " : "";
   out(

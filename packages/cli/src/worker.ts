@@ -53,7 +53,10 @@ export async function workerMain(argv: string[]): Promise<void> {
   // asks for): before the drain, so this pass already sends what it asked.
   await refreshSinks();
   if (jobFile === DRAIN_ARG) {
-    await drain(stateDir(), readConfig().sinks, new Outbox(stateDir()), undefined, life)
+    await drain(stateDir(), readConfig().sinks, new Outbox(stateDir()), undefined, {
+      ...life,
+      reloadSinks: () => readConfig().sinks,
+    })
       .then(() => sweepJobs(stateDir(), undefined, undefined, undefined, life))
       .catch(() => {})
       .finally(() => clearTimeout(deadline));

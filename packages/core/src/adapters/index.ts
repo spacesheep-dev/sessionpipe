@@ -31,7 +31,7 @@ export const ADAPTERS: readonly Adapter[] = [
 ];
 export const adapterByName = (name: string): Adapter | undefined => ADAPTERS.find((a) => a.name === name);
 export * as acpControl from "./acp-control.js";
-export { AG_STALE_PRETOOL, antigravityAnswer } from "./antigravity.js";
+export { AG_STALE_PRETOOL, antigravityAnswer, antigravityHasUserInput } from "./antigravity.js";
 export * as antigravityControl from "./antigravity-control.js";
 export { AUTOPILOT_EVENTS, autopilotConfigDir, isAutopilotPayload, protocolId } from "./autopilot.js";
 export { claudeAccountDirs, claudeAccounts, claudeDirs, notClaudeCode } from "./claude-code.js";
@@ -83,6 +83,7 @@ export type {
   Adapter,
   AdapterEvent,
   BackfillRow,
+  FactsReadResult,
   FactsState,
   HookCommand,
   HookInput,
