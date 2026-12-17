@@ -2,11 +2,12 @@
 // The places a rule's folder is checked against, for this machine (CONTROL.md §14.1, *The folder's
 // floor*), and the check on real paths. The CLI, when it adds a rule, and the daemon, when it runs
 // one, both read them here, so they agree on which folders a rule is refused for.
-import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { ADAPTERS } from "../adapters/index.js";
-import { configFile, homeDir, stateDir } from "../paths.js";
+import { configFile, homeDir, realPath, stateDir } from "../paths.js";
 import { expandFolder, folderProblem, type TriggerPlaces } from "./rules.js";
+
+export { realPath };
 
 /** This machine's places, from the environment the CLI or the daemon runs in: the home folder,
  *  the folder config.json (and triggers.json) is in, the state folder, and the folder each
@@ -22,16 +23,6 @@ export function triggerPlaces(
   // On Windows, where the system starts things from and reads at sign-in.
   const system = platform === "win32" ? [env.APPDATA, env.LOCALAPPDATA].filter((d): d is string => !!d) : [];
   return { home: homeDir(), config: path.dirname(configFile(env)), state: stateDir(env), harnesses, system, platform };
-}
-
-/** A path with every link resolved and in the case the file system keeps (`realpathSync.native`:
- *  plain `realpathSync` keeps the case it was typed in): for a path that isn't there yet, its
- *  nearest existing folder resolved and the rest appended. */
-export function realPath(p: string): string {
-  const abs = path.resolve(p);
-  // The root always exists, so this ends there at the latest.
-  if (existsSync(abs)) return realpathSync.native(abs);
-  return path.join(realPath(path.dirname(abs)), path.basename(abs));
 }
 
 /** folderProblem on real paths: the folder and every place resolved first, so a link to the home

@@ -28,6 +28,7 @@
 | `sessionpipe sink list` | Where events go | cli, mcp | yes | List every configured event sink and its privacy tier. |
 | `sessionpipe sink remove` | Where events go | cli |  | Remove a named sink from config.json and delete its stored credentials. |
 | `sessionpipe sink test` | Where events go | cli |  | Send one test heartbeat event to a named sink and report whether it succeeded. |
+| `sessionpipe sink exclude` | Where events go | cli |  | Show or change folders excluded from delivery to a named sink. |
 | `sessionpipe secrets` | Where events go | cli |  | Show which secret store currently holds each sink's credentials. |
 | `sessionpipe secrets move` | Where events go | cli |  | Move stored sink tokens and signing secrets to keychain, secret-service, or config.json. |
 | `sessionpipe control pair` | Messages from your devices | cli |  | Pair with a receiver at this terminal and enroll a trusted device key. |

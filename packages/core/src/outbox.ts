@@ -31,6 +31,7 @@ export interface OutboxRef {
 }
 
 const READ_CHUNK = 1024 * 1024;
+const HEAD_CHUNK = 8 * 1024;
 /** How much of an outbox's end is read at a time to find its last event. */
 const TAIL_CHUNK = 64 * 1024;
 const READ_MAX = 8 * 1024 * 1024;
@@ -248,6 +249,76 @@ export class Outbox {
         chunk *= 2;
       }
       return { events, offset };
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** Read up to `maxEvents` events from byte 0 using an 8 KiB initial chunk, doubling up to
+   *  READ_MAX only if line 0 exceeds 8 KiB. Returns [] on ENOENT; rethrows other I/O errors. */
+  readHead(ref: OutboxRef, maxEvents = 1): Event[] {
+    let fd: number;
+    try {
+      fd = openSync(this.file(ref), "r");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
+    }
+    try {
+      const size = fstatSync(fd).size;
+      const events: Event[] = [];
+      let offset = 0;
+      let chunk = HEAD_CHUNK;
+      while (events.length < maxEvents && offset < size) {
+        const buf = Buffer.alloc(Math.min(size - offset, chunk));
+        const data = buf.subarray(0, readSync(fd, buf, 0, buf.length, offset));
+        let used = 0;
+        while (events.length < maxEvents) {
+          const nl = data.indexOf(0x0a, used);
+          if (nl < 0) break;
+          const line = data.toString("utf8", used, nl);
+          used = nl + 1;
+          if (!line.trim()) continue;
+          try {
+            events.push(JSON.parse(line) as Event);
+          } catch {}
+        }
+        offset += used;
+        if (used) continue;
+        if (offset + data.length >= size || chunk >= READ_MAX) break;
+        chunk *= 2;
+      }
+      return events;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** Byte offset past the last complete newline at or after `from`, or `from` if missing,
+   *  not past `from`, or no newline exists at/after `from`. Rethrows non-ENOENT I/O errors. */
+  completeOffset(ref: OutboxRef, from: number): number {
+    let fd: number;
+    try {
+      fd = openSync(this.file(ref), "r");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return from;
+      throw e;
+    }
+    try {
+      const size = fstatSync(fd).size;
+      if (size <= from) return from;
+      const last = Buffer.alloc(1);
+      readSync(fd, last, 0, 1, size - 1);
+      if (last[0] === 0x0a) return size;
+      const chunk = Buffer.alloc(TAIL_CHUNK);
+      for (let pos = size - 1; pos > from; ) {
+        const n = Math.min(chunk.length, pos - from);
+        pos -= n;
+        const got = chunk.subarray(0, readSync(fd, chunk, 0, n, pos));
+        const nl = got.lastIndexOf(0x0a);
+        if (nl >= 0) return pos + nl + 1;
+      }
+      return from;
     } finally {
       closeSync(fd);
     }

@@ -1010,7 +1010,7 @@ export const DOORS: readonly DoorEntry[] = [
     "daemon": false,
     "cli": {
       "name": "forget",
-      "usage": "forget <harness> <session>",
+      "usage": "forget <harness> <session> [--all]",
       "group": "Where events go",
       "replaces": [],
       "internal": false,
@@ -1038,6 +1038,15 @@ export const DOORS: readonly DoorEntry[] = [
         "flag": null,
         "secret": false,
         "cli_only": false
+      },
+      {
+        "name": "all",
+        "description": "Also send the delete notice to sinks that exclude this session's folder.",
+        "required": false,
+        "positional": false,
+        "flag": null,
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1050,6 +1059,10 @@ export const DOORS: readonly DoorEntry[] = [
         "session": {
           "type": "string",
           "description": "Session identifier to delete locally and at every sink."
+        },
+        "all": {
+          "type": "boolean",
+          "description": "Also send the delete notice to sinks that exclude this session's folder."
         }
       },
       "required": [
@@ -1753,7 +1766,7 @@ export const DOORS: readonly DoorEntry[] = [
     "daemon": false,
     "cli": {
       "name": "sink add",
-      "usage": "sink add <url|otlp:URL|file:PATH|stdout> [--tier 0-3] [--token T] [--secret S] [--header K:V]… [--pii] [--tools all|main|beat] [--name N]",
+      "usage": "sink add <url|otlp:URL|file:PATH|stdout> [--tier 0-3] [--token T] [--secret S] [--header K:V]… [--exclude-folder DIR]… [--pii] [--tools all|main|beat] [--name N]",
       "group": "Where events go",
       "replaces": [],
       "internal": false,
@@ -1836,6 +1849,15 @@ export const DOORS: readonly DoorEntry[] = [
         "flag": null,
         "secret": true,
         "cli_only": false
+      },
+      {
+        "name": "exclude_folder",
+        "description": "Repeatable folder whose sessions are never sent to this sink.",
+        "required": false,
+        "positional": false,
+        "flag": null,
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -1892,6 +1914,13 @@ export const DOORS: readonly DoorEntry[] = [
             "type": "string"
           },
           "description": "Repeatable OTLP HTTP header (`Name: Value` or `Name=Value`)."
+        },
+        "exclude_folder": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Repeatable folder whose sessions are never sent to this sink."
         }
       },
       "required": [
@@ -2000,6 +2029,12 @@ export const DOORS: readonly DoorEntry[] = [
               },
               "paused": {
                 "type": "string"
+              },
+              "exclude_folders": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -2129,6 +2164,99 @@ export const DOORS: readonly DoorEntry[] = [
       },
       "required": [
         "ok"
+      ]
+    }
+  },
+  {
+    "id": "SinkService.Exclude",
+    "service": "SinkService",
+    "method": "Exclude",
+    "summary": "Show or change folders excluded from delivery to a named sink.",
+    "description": "Show or change folders excluded from delivery to a named sink.",
+    "doors": [
+      "cli"
+    ],
+    "daemon": false,
+    "cli": {
+      "name": "sink exclude",
+      "usage": "sink exclude <name> [add|remove <dir>… | clear]",
+      "group": "Where events go",
+      "replaces": [],
+      "internal": false,
+      "supports_json": false
+    },
+    "errors": [
+      "invalid_argument",
+      "not_found"
+    ],
+    "mcp": null,
+    "fields": [
+      {
+        "name": "name",
+        "description": "Name of the sink whose excluded folders to inspect or edit.",
+        "required": true,
+        "positional": true,
+        "flag": null,
+        "secret": false,
+        "cli_only": false
+      },
+      {
+        "name": "action",
+        "description": "Optional subcommand (`add`, `remove`, or `clear`).",
+        "required": false,
+        "positional": true,
+        "flag": null,
+        "secret": false,
+        "cli_only": false
+      },
+      {
+        "name": "folder",
+        "description": "Folders to add to or remove from the sink's exclusion list.",
+        "required": false,
+        "positional": true,
+        "flag": null,
+        "secret": false,
+        "cli_only": false
+      }
+    ],
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the sink whose excluded folders to inspect or edit."
+        },
+        "action": {
+          "type": "string",
+          "description": "Optional subcommand (`add`, `remove`, or `clear`)."
+        },
+        "folder": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Folders to add to or remove from the sink's exclusion list."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "exclude_folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name"
       ]
     }
   },
@@ -4534,7 +4662,7 @@ export const DOORS: readonly DoorEntry[] = [
 ];
 
 export const DOOR_PARENTS: Readonly<Record<string, string>> = {
-  "sink": "sink add|list|remove|test (use --help after a subcommand for its options)",
+  "sink": "sink add|list|remove|test|exclude (use --help after a subcommand for its options)",
   "control": "control pair|mode|status|keys|off|run (use --help after a subcommand for its options)",
   "trigger": "trigger add|list|pause|resume|remove|test|line (use --help after a subcommand for its options)"
 };

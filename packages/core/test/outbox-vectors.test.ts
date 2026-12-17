@@ -94,3 +94,89 @@ describe("outbox append vectors (OUTBOX.md §2, a line a reader can read)", () =
     });
   }
 });
+
+describe("outbox readHead and completeOffset", () => {
+  const sampleEvent = (seq: number, extra = ""): Event =>
+    ({
+      protocol: 1,
+      id: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      type: "session.started",
+      time: "2026-09-28T00:00:00.000Z",
+      tier: 0,
+      harness: { name: "codex" },
+      session: { id: "s1", seq, cwd: "~/work" },
+      privacy: { rulesets: [], pii: false },
+      data: extra ? { text: extra } : {},
+    }) as unknown as Event;
+
+  it("readHead reads opener with 8 KiB chunk growth, skips blank/corrupt lines, handles ENOENT/empty/oversized, and rethrows I/O errors", () => {
+    const outbox = new Outbox(mkdtempSync(path.join(os.tmpdir(), "sp-outbox-head-")));
+    const ref = { harness: "codex", session: "s1" };
+
+    expect(outbox.readHead(ref)).toEqual([]);
+
+    mkdirSync(outbox.dir("codex"), { recursive: true });
+    writeFileSync(outbox.file(ref), "");
+    expect(outbox.readHead(ref)).toEqual([]);
+
+    writeFileSync(
+      outbox.file(ref),
+      `\n   \nnot-json\n${JSON.stringify(sampleEvent(0))}\n${JSON.stringify(sampleEvent(1))}\n`,
+    );
+    expect(outbox.readHead(ref).map((e) => e.session.seq)).toEqual([0]);
+    expect(outbox.readHead(ref, 2).map((e) => e.session.seq)).toEqual([0, 1]);
+
+    const bigRef = { harness: "codex", session: "big" };
+    writeFileSync(outbox.file(bigRef), `${JSON.stringify(sampleEvent(3, "x".repeat(20_000)))}\n`);
+    expect(outbox.readHead(bigRef).map((e) => e.session.seq)).toEqual([3]);
+
+    const partialRef = { harness: "codex", session: "partial" };
+    writeFileSync(outbox.file(partialRef), JSON.stringify(sampleEvent(4)));
+    expect(outbox.readHead(partialRef)).toEqual([]);
+
+    const hugeRef = { harness: "codex", session: "huge" };
+    writeFileSync(outbox.file(hugeRef), `${"x".repeat(9 * 1024 * 1024)}\n`);
+    expect(outbox.readHead(hugeRef)).toEqual([]);
+
+    const dirRef = { harness: "codex", session: "dir" };
+    mkdirSync(outbox.file(dirRef), { recursive: true });
+    expect(() => outbox.readHead(dirRef)).toThrow();
+
+    writeFileSync(outbox.dir("notdir"), "file");
+    expect(() => outbox.readHead({ harness: "notdir", session: "x" })).toThrow();
+  });
+
+  it("completeOffset handles O(1) newline tail, partial writes, multi-chunk scans, ENOENT, and I/O errors", () => {
+    const outbox = new Outbox(mkdtempSync(path.join(os.tmpdir(), "sp-outbox-complete-")));
+    const ref = { harness: "codex", session: "s1" };
+
+    expect(outbox.completeOffset(ref, 0)).toBe(0);
+    expect(outbox.completeOffset(ref, 12)).toBe(12);
+
+    mkdirSync(outbox.dir("codex"), { recursive: true });
+    writeFileSync(outbox.file(ref), "");
+    expect(outbox.completeOffset(ref, 0)).toBe(0);
+
+    writeFileSync(outbox.file(ref), "line1\nline2\n");
+    expect(outbox.completeOffset(ref, 0)).toBe(12);
+    expect(outbox.completeOffset(ref, 12)).toBe(12);
+    expect(outbox.completeOffset(ref, 20)).toBe(20);
+
+    writeFileSync(outbox.file(ref), "line1\npartial");
+    expect(outbox.completeOffset(ref, 0)).toBe(6);
+    expect(outbox.completeOffset(ref, 6)).toBe(6);
+    expect(outbox.completeOffset(ref, 12)).toBe(12);
+
+    const longRef = { harness: "codex", session: "long" };
+    writeFileSync(outbox.file(longRef), `first\n${"a".repeat(70_000)}`);
+    expect(outbox.completeOffset(longRef, 0)).toBe(6);
+    expect(outbox.completeOffset(longRef, 6)).toBe(6);
+
+    const dirRef = { harness: "codex", session: "dir" };
+    mkdirSync(outbox.file(dirRef), { recursive: true });
+    expect(() => outbox.completeOffset(dirRef, 0)).toThrow();
+
+    writeFileSync(outbox.dir("notdir"), "file");
+    expect(() => outbox.completeOffset({ harness: "notdir", session: "x" }, 0)).toThrow();
+  });
+});

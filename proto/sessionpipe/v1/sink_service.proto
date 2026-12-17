@@ -14,7 +14,7 @@ service SinkService {
   rpc Add(AddRequest) returns (AddResponse) {
     option (sessionpipe.v1.doors) = DOOR_CLI;
     option (sessionpipe.v1.cli_name) = "sink add";
-    option (sessionpipe.v1.cli_usage) = "sink add <url|otlp:URL|file:PATH|stdout> [--tier 0-3] [--token T] [--secret S] [--header K:V]… [--pii] [--tools all|main|beat] [--name N]";
+    option (sessionpipe.v1.cli_usage) = "sink add <url|otlp:URL|file:PATH|stdout> [--tier 0-3] [--token T] [--secret S] [--header K:V]… [--exclude-folder DIR]… [--pii] [--tools all|main|beat] [--name N]";
     option (sessionpipe.v1.cli_group) = "Where events go";
     option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
     option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
@@ -51,6 +51,16 @@ service SinkService {
     option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
     option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
     option (sessionpipe.v1.errors) = ERROR_CODE_UNAVAILABLE;
+  }
+
+  // Show or change folders excluded from delivery to a named sink.
+  rpc Exclude(ExcludeRequest) returns (ExcludeResponse) {
+    option (sessionpipe.v1.doors) = DOOR_CLI;
+    option (sessionpipe.v1.cli_name) = "sink exclude";
+    option (sessionpipe.v1.cli_usage) = "sink exclude <name> [add|remove <dir>… | clear]";
+    option (sessionpipe.v1.cli_group) = "Where events go";
+    option (sessionpipe.v1.errors) = ERROR_CODE_INVALID_ARGUMENT;
+    option (sessionpipe.v1.errors) = ERROR_CODE_NOT_FOUND;
   }
 }
 
@@ -98,6 +108,8 @@ message AddRequest {
   string name = 7;
   // Repeatable OTLP HTTP header (`Name: Value` or `Name=Value`).
   repeated string header = 8 [(sessionpipe.v1.secret) = true];
+  // Repeatable folder whose sessions are never sent to this sink.
+  repeated string exclude_folder = 9;
 }
 
 // Result of `sessionpipe sink add`.
@@ -128,6 +140,8 @@ message SinkSummary {
   ToolEventMode tools = 6;
   // Pause reason when delivery is paused.
   string paused = 7;
+  // Folders whose sessions are excluded from this sink.
+  repeated string exclude_folders = 8;
 }
 
 // Result of `sessionpipe sink list`.
@@ -164,6 +178,27 @@ message TestRequest {
 message TestResponse {
   // Whether the test heartbeat was accepted.
   bool ok = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Arguments for `sessionpipe sink exclude`.
+message ExcludeRequest {
+  // Name of the sink whose excluded folders to inspect or edit.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (sessionpipe.v1.positional) = true
+  ];
+  // Optional subcommand (`add`, `remove`, or `clear`).
+  string action = 2 [(sessionpipe.v1.positional) = true];
+  // Folders to add to or remove from the sink's exclusion list.
+  repeated string folder = 3 [(sessionpipe.v1.positional) = true];
+}
+
+// Result of `sessionpipe sink exclude`.
+message ExcludeResponse {
+  // Name of the sink.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  // Folders excluded from this sink after the operation.
+  repeated string exclude_folders = 2;
 }
 
 // Arguments for `sessionpipe secrets`.
