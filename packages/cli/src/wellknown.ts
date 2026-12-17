@@ -77,12 +77,38 @@ export async function refreshWellKnown(
   return changed;
 }
 
+const WELL_KNOWN_KEYS = ["max_tier", "receiver_tools", "endpoints", "well_known_at", "well_known_checked_at"] as const;
+
+type WellKnownKey = (typeof WELL_KNOWN_KEYS)[number];
+type SinkWithWellKnown = SinkConfig & { endpoints?: unknown };
+
+function mergeWellKnown(src: SinkWithWellKnown, dst: SinkWithWellKnown): void {
+  const from: Partial<Record<WellKnownKey, unknown>> = src;
+  const to: Partial<Record<WellKnownKey, unknown>> = dst;
+  for (const k of WELL_KNOWN_KEYS) {
+    if (from[k] !== undefined) to[k] = from[k];
+    else delete to[k];
+  }
+}
+
 /** The worker's call: the config read, refreshed where stale, and written back only when
- *  something was learned or tried. Nothing a drain depends on; errors are swallowed. */
+ *  something was learned or tried. Re-reads config before writing so concurrent edits
+ *  survive the network round trip. Errors are swallowed. */
 export async function refreshSinks(o: Parameters<typeof refreshWellKnown>[1] = {}): Promise<void> {
   try {
-    const cfg = readConfig();
-    if (await refreshWellKnown(cfg, o)) writeConfig(cfg);
+    const snapshot = readConfig();
+    const prevChecked = new Map(snapshot.sinks.map((s) => [s, s.well_known_checked_at]));
+    if (!(await refreshWellKnown(snapshot, o))) return;
+    const latest = readConfig();
+    let merged = false;
+    for (const s of snapshot.sinks) {
+      if (s.well_known_checked_at === prevChecked.get(s)) continue;
+      const target = latest.sinks.find((x) => x.name === s.name && x.url === s.url);
+      if (!target) continue;
+      mergeWellKnown(s, target);
+      merged = true;
+    }
+    if (merged) writeConfig(latest);
   } catch {}
 }
 

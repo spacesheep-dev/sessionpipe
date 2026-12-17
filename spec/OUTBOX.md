@@ -73,11 +73,27 @@ stray file that is not `.jsonl` is skipped.
 
 ## 4. Cursors
 
-One file per sink. The map moves **only when the sink acknowledged** a batch (a 2xx). It
-is written whole to `<file>.<pid>.tmp` and renamed into place. A missing file, one cut off
-mid-write, or one holding anything but an object reads as an empty map, never as "past
-anything". A failed delivery re-reads the same bytes; a crash between the append and the
-cursor move loses nothing, because the next drain re-reads.
+One file per sink. The map moves **only when the sink acknowledged** a batch (a 2xx),
+except for sessions excluded by that sink's local `exclude_folders` list
+([PROTOCOL.md §4](PROTOCOL.md#4-event-vocabulary)). It is written whole to
+`<file>.<pid>.tmp` and renamed into place. A missing file, one cut off mid-write, or one
+holding anything but an object reads as an empty map, never as "past anything". A failed
+delivery re-reads the same bytes; a crash between the append and the cursor move loses
+nothing, because the next drain re-reads.
+
+For a session excluded on a sink, the drain advances that sink's cursor past the session's
+bytes without a transport 2xx, subject to three rules:
+
+- The cursor advances only to a complete `\n`-terminated line boundary (`completeOffset`),
+  never past a partial trailing write in progress.
+- Excluded cursor advances are tracked independently of in-flight delivery batches and are
+  committed even when an unrelated allowed batch fails and retries.
+- Before weakening or removing an exclusion on a sink, the client sweeps any unread
+  excluded backlog under the `flush` lock so previously excluded history is not delivered
+  unless the person explicitly replays from the start.
+
+Cursors do not advance when `exclude_folders` is invalid (delivery is held) or when a
+subagent's `parent_id` is transiently unresolved (held until the parent arrives).
 
 ## 5. Locks
 

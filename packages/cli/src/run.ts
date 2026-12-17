@@ -21,24 +21,32 @@ import {
   Cursors,
   capTail,
   claudeControl,
+  compileSinkFolderFilter,
+  createOriginCache,
   type DataOf,
   type DeliveryResult,
   type Event,
+  expandFolder,
   type FactsState,
   FileSink,
   filterEvent,
   gitFacts,
+  isFolderPathShape,
   isInjected,
   isOtlpUrl,
+  isSessionExcluded,
   machineName,
   makeEvent,
   OtlpSink,
   Outbox,
   type OutboxRef,
   processAlive,
+  type RecordedOrigin,
   readConfig,
   readHook,
   redactDeep,
+  resolveRealPath,
+  resolveSessionRootCwd,
   type Session,
   type Sink,
   type SinkConfig,
@@ -715,6 +723,7 @@ export async function runJob(
     }
     const known = (mem.session as Partial<Session> | undefined) ?? {};
     const cwdRaw = learned.cwd ?? r.session.cwd ?? known.cwd;
+    const parentId = learned.parent_id ?? known.parent_id ?? r.session.parent_id;
     const git = heavy ? gitFacts(cwdRaw) : {};
     const session: Session = {
       ...known,
@@ -725,9 +734,29 @@ export async function runJob(
       seq: 0,
       machine: machineName(cfg, os.hostname()),
       ...(cwdRaw ? { cwd: tilde(cwdRaw) } : {}),
+      ...(parentId ? { parent_id: parentId } : {}),
       ...(r.session.model ? { model: r.session.model } : {}),
       ...(r.session.effort ? { effort: r.session.effort } : {}),
     };
+    const prevOrigin = (mem.origin as RecordedOrigin | undefined) ?? {};
+    const nextOrigin: { cwd?: string; real_cwd?: string; parent_id?: string } = { ...prevOrigin };
+    let originChanged = false;
+    if (!prevOrigin.cwd && cwdRaw) {
+      nextOrigin.cwd = cwdRaw;
+      originChanged = true;
+    }
+    if (!prevOrigin.real_cwd && cwdRaw && isFolderPathShape(cwdRaw)) {
+      const res = resolveRealPath(expandFolder(cwdRaw, os.homedir(), process.platform));
+      if (res.ok) {
+        nextOrigin.real_cwd = res.path;
+        originChanged = true;
+      }
+    }
+    if (!prevOrigin.parent_id && session.parent_id) {
+      nextOrigin.parent_id = session.parent_id;
+      originChanged = true;
+    }
+    if (originChanged) facts.save(job.harness, id, { origin: nextOrigin });
     // A subagent's lineage is its parent, which carries the launcher, the asker and the rule
     // (PROTOCOL.md §3). readHook leaves them off a session whose hook names its parent; they are
     // left off here when only its facts do, as an Antigravity subagent's do (its hooks never name one).
@@ -1281,6 +1310,8 @@ export async function flush(
     /** Stamps the machine's last request (drain's pace). */ clock?: Clock;
     /** Counts, per sink, the tool events it was configured not to be sent (`replay`). */
     thinned?: Record<string, number>;
+    /** Counts, per sink, the events in excluded/unknown-cwd sessions skipped (`replay`). */
+    excluded?: Record<string, number>;
   } = {},
 ): Promise<Record<string, number>> {
   const delivered: Record<string, number> = {};
@@ -1289,6 +1320,20 @@ export async function flush(
     locked: (name) => log(state, `sink ${name}: its token is in a keychain this process can't read; left for later`),
   });
   const modes = new Map(sinkConfigs.map((s) => [s.name, toolsMode(s)]));
+  const filters = new Map(
+    sinkConfigs.map((s) => [
+      s.name,
+      compileSinkFolderFilter(s.exclude_folders, {
+        home: os.homedir(),
+        platform: process.platform,
+        resolveRealPath,
+      }),
+    ]),
+  );
+  const originCache = createOriginCache();
+  const facts = factsState(state);
+  const aliases = readAliases(aliasFile(path.join(state, "control")));
+  const resolveAlias = (h: string, s: string) => receiverIdOf(aliases, h, s) ?? undefined;
   const refs = outbox.sessions();
   if (first) {
     const k = `${first.harness}/${safeId(first.session)}`;
@@ -1305,21 +1350,33 @@ export async function flush(
   // unreadable. Only a system error (one with a code) is a skip; anything else is a
   // bug and throws as before.
   const unreadable = new Set<string>();
-  const readOrSkip = (ref: OutboxRef, offset: number, room: number): { events: Event[]; offset: number } | null => {
+  const noteUnreadable = (file: string, code: string): void => {
+    if (!unreadable.has(file)) {
+      unreadable.add(file);
+      log(state, `drain: can't read ${file} (${code}); skipped, its cursors stay`);
+    }
+  };
+  const ioOrSkip = <T>(ref: OutboxRef, fn: () => T): T | null => {
     try {
-      return outbox.read(ref, offset, room);
+      return fn();
     } catch (e) {
       const code = (e as { code?: unknown }).code;
       if (typeof code !== "string") throw e;
-      const f = outbox.file(ref);
-      if (!unreadable.has(f)) {
-        unreadable.add(f);
-        log(state, `drain: can't read ${f} (${code}); skipped, its cursors stay`);
-      }
+      noteUnreadable(outbox.file(ref), code);
       return null;
     }
   };
+  const readOrSkip = (ref: OutboxRef, offset: number, room: number): { events: Event[]; offset: number } | null =>
+    ioOrSkip(ref, () => outbox.read(ref, offset, room));
+  const completeOffsetOrSkip = (ref: OutboxRef, offset: number): number | null =>
+    ioOrSkip(ref, () => outbox.completeOffset(ref, offset));
   const drainSink = async (sink: Sink): Promise<void> => {
+    const filter = filters.get(sink.name)!;
+    if (filter.kind === "invalid") {
+      log(state, `sink ${sink.name}: invalid exclude_folders (${filter.reason}); delivery held, cursors unchanged`);
+      delivered[sink.name] = 0;
+      return;
+    }
     let backoff = readBackoff(state, sink.name);
     if (backoff && !o.force && backoff.until > Date.now()) {
       delivered[sink.name] = 0;
@@ -1336,6 +1393,7 @@ export async function flush(
     let clockNext = { ...clockNow };
     let sent = 0;
     let stalled = false;
+    let excludedDirty = false;
     // Pull filtered events session by session into one batch; remember where each
     // session's offset would land if the batch goes through.
     let batch: Event[] = [];
@@ -1388,6 +1446,7 @@ export async function flush(
         Object.assign(c, pending);
         pending = {};
         cursors.write(c);
+        excludedDirty = false;
         commitClock();
         return true;
       }
@@ -1414,6 +1473,7 @@ export async function flush(
       sent += batch.length;
       Object.assign(c, pending);
       cursors.write(c);
+      excludedDirty = false;
       commitClock();
       batch = [];
       pending = {};
@@ -1421,7 +1481,33 @@ export async function flush(
     };
     for (const ref of refs) {
       if (stalled || sent >= MAX_PER_RUN) break;
-      let offset = pending[cursors.key(ref)] ?? c[cursors.key(ref)] ?? 0;
+      const key = cursors.key(ref);
+      let offset = pending[key] ?? c[key] ?? 0;
+      if (filter.kind === "exclude") {
+        const end = completeOffsetOrSkip(ref, offset);
+        if (end === null || end <= offset) continue;
+        const origin = resolveSessionRootCwd(outbox, facts, ref, { cache: originCache, resolveAlias });
+        if (origin.kind === "unreadable") {
+          noteUnreadable(origin.file, origin.code);
+          continue;
+        }
+        if (origin.kind === "unresolved_parent") continue;
+        const verdict = isSessionExcluded(filter, origin.kind === "resolved" ? origin.cwd : undefined);
+        if (verdict.excluded) {
+          if (o.excluded) {
+            let pos = offset;
+            while (pos < end) {
+              const read = readOrSkip(ref, pos, BATCH);
+              if (!read?.events.length) break;
+              o.excluded[sink.name] = (o.excluded[sink.name] ?? 0) + read.events.length;
+              pos = read.offset;
+            }
+          }
+          c[key] = end;
+          excludedDirty = true;
+          continue;
+        }
+      }
       for (;;) {
         const room = BATCH - batch.length;
         const read = readOrSkip(ref, offset, room);
@@ -1431,11 +1517,11 @@ export async function flush(
         for (const e of events) {
           const f = filterEvent(e, sink.tier, sink.pii, { home: os.homedir() });
           if (!f) continue;
-          if (sendTool(f, mode, clockNext, cursors.key(ref))) batch.push(f);
+          if (sendTool(f, mode, clockNext, key)) batch.push(f);
           else if (o.thinned) o.thinned[sink.name] = (o.thinned[sink.name] ?? 0) + 1;
         }
         offset = next;
-        pending[cursors.key(ref)] = offset;
+        pending[key] = offset;
         if (batch.length >= BATCH) {
           if (!(await send())) {
             stalled = true;
@@ -1446,6 +1532,7 @@ export async function flush(
       }
     }
     if (!stalled && (batch.length || Object.keys(pending).length)) if (!(await send())) stalled = true;
+    if (excludedDirty) cursors.write(c);
     delivered[sink.name] = sent;
   };
   await Promise.all(sinks.map(drainSink));

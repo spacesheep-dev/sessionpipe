@@ -1,0 +1,100 @@
+{
+  "spec": "PROTOCOL.md §4 Per-sink folder exclusions; OUTBOX.md §4 Cursors",
+  "note": "End-to-end sender delivery behavior for per-sink folder exclusions. Paths under ~ expand against a temp home directory. Symlinks are created there before steps run (using junctions on win32). Each step appends events to the outbox, optionally updates a sink's exclude_folders or clears its cursors for replay, drains all sinks, and checks the new session:seq pairs each sink received in that step.",
+  "dirs": [
+    "~/private",
+    "~/private/nested",
+    "~/public",
+    "~/private-2",
+    "~/café",
+    "~/PRIVATE"
+  ],
+  "symlinks": [
+    { "link": "~/link-to-private", "target": "~/private/nested" }
+  ],
+  "sinks": [
+    { "name": "all", "tier": 2, "pii": false },
+    { "name": "work", "tier": 2, "pii": false, "exclude_folders": ["~/private", "~/café"] }
+  ],
+  "steps": [
+    {
+      "name": "initial sessions across excluded, nested, allowed, sibling prefix, symlink, NFD, case variant, subagent, and missing cwd",
+      "append": [
+        { "session": "s-priv", "seq": 0, "type": "session.started", "cwd": "~/private" },
+        { "session": "s-nested", "seq": 0, "type": "session.started", "cwd": "~/private/nested" },
+        { "session": "s-pub", "seq": 0, "type": "session.started", "cwd": "~/public" },
+        { "session": "s-sibling", "seq": 0, "type": "session.started", "cwd": "~/private-2" },
+        { "session": "s-symlink", "seq": 0, "type": "session.started", "cwd": "~/link-to-private" },
+        { "session": "s-nfd", "seq": 0, "type": "session.started", "cwd": "~/cafe\u0301" },
+        { "session": "s-case", "seq": 0, "type": "session.started", "cwd": "~/PRIVATE" },
+        { "session": "s-subagent", "seq": 0, "type": "session.started", "cwd": "~/public", "parent_id": "s-priv" },
+        { "session": "s-nocwd", "seq": 0, "type": "session.started" }
+      ],
+      "expect": {
+        "all": [
+          "s-priv:0",
+          "s-nested:0",
+          "s-pub:0",
+          "s-sibling:0",
+          "s-symlink:0",
+          "s-nfd:0",
+          "s-case:0",
+          "s-subagent:0",
+          "s-nocwd:0"
+        ],
+        "work": ["s-pub:0", "s-sibling:0"],
+        "work_linux": ["s-pub:0", "s-sibling:0", "s-case:0"]
+      }
+    },
+    {
+      "name": "follow-up events at offset > 0 with omitted cwd stay excluded or allowed per session origin",
+      "append": [
+        { "session": "s-priv", "seq": 1, "type": "turn.started" },
+        { "session": "s-pub", "seq": 1, "type": "turn.started" }
+      ],
+      "expect": {
+        "all": ["s-priv:1", "s-pub:1"],
+        "work": ["s-pub:1"]
+      }
+    },
+    {
+      "name": "removing exclusion does not resurrect previously skipped history",
+      "set_exclude_folders": { "work": [] },
+      "expect": {
+        "all": [],
+        "work": []
+      }
+    },
+    {
+      "name": "new events after removing exclusion are delivered",
+      "append": [
+        { "session": "s-priv", "seq": 2, "type": "turn.ended" }
+      ],
+      "expect": {
+        "all": ["s-priv:2"],
+        "work": ["s-priv:2"]
+      }
+    },
+    {
+      "name": "replay from start delivers previously excluded sessions once exclusion is removed",
+      "reset_cursors": ["work"],
+      "expect": {
+        "all": [],
+        "work": [
+          "s-priv:0",
+          "s-priv:1",
+          "s-priv:2",
+          "s-nested:0",
+          "s-pub:0",
+          "s-pub:1",
+          "s-sibling:0",
+          "s-symlink:0",
+          "s-nfd:0",
+          "s-case:0",
+          "s-subagent:0",
+          "s-nocwd:0"
+        ]
+      }
+    }
+  ]
+}

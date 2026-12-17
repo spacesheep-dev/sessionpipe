@@ -140,6 +140,28 @@ for (const f of vectors) {
   rows.push([rel, problems.length ? "FAIL" : "ok", problems.join(" | ")]);
 }
 
+const sinkExcludeFile = path.join(root, "conformance/sender-sink-exclude-folder.json");
+if (existsSync(sinkExcludeFile)) {
+  const rel = path.relative(root, sinkExcludeFile);
+  try {
+    const j = JSON.parse(readFileSync(sinkExcludeFile, "utf8"));
+    if (
+      typeof j.spec !== "string" ||
+      !j.spec ||
+      !Array.isArray(j.sinks) ||
+      !j.sinks.length ||
+      !Array.isArray(j.steps) ||
+      !j.steps.length
+    ) {
+      throw new Error("needs spec, non-empty sinks[], and non-empty steps[]");
+    }
+    rows.push([rel, "ok", ""]);
+  } catch (e) {
+    failed++;
+    rows.push([rel, "FAIL", String(e.message)]);
+  }
+}
+
 // Behaviour, once the runner exists.
 const runner = path.join(root, "packages/conformance/dist/index.js");
 let ran = false;
