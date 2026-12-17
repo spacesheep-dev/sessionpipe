@@ -29,21 +29,28 @@ import {
   type BackfillRow,
   type Config,
   Cursors,
+  changeExcludeFolders,
   claudeControl,
   claudeDirs,
+  compileSinkFolderFilter,
   configFile,
+  createOriginCache,
   type Event,
+  type ExcludeChangeItem,
   type FactsState,
   filterEvent,
   type HookCommand,
   hasOtlpCredentials,
   isLoopbackHost,
+  isSessionExcluded,
   machineName,
   makeEvent,
   Outbox,
   parseOtlpHeader,
   parseOtlpUrl,
   readConfig,
+  resolveRealPath,
+  resolveSessionRootCwd,
   type Session,
   type SinkConfig,
   stateDir,
@@ -196,6 +203,77 @@ const flags = (name: string): string[] => {
     if (args[i] === name && args[i + 1] !== undefined) out.push(args[++i] as string);
   return out;
 };
+function strictFlags(name: string): { ok: true; values: string[] } | { ok: false } {
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== name) continue;
+    const next = args[i + 1];
+    if (next === undefined || next === "" || next.startsWith("--")) return { ok: false };
+    values.push(next);
+    i++;
+  }
+  return { ok: true, values };
+}
+function statKind(abs: string): "dir" | "file" | "missing" {
+  try {
+    return statSync(abs).isDirectory() ? "dir" : "file";
+  } catch {
+    return "missing";
+  }
+}
+const excludeEnv = () => ({
+  home: os.homedir(),
+  platform: process.platform,
+  cwd: process.cwd(),
+  resolveRealPath,
+  statKind,
+});
+function rejectExcludeItems(items: readonly ExcludeChangeItem[], prefix: string, suffix: string): boolean {
+  const rejected = items.filter((i) => i.status === "rejected");
+  if (!rejected.length) return false;
+  for (const r of rejected) out(`  ! ${prefix}${r.input}: ${r.error}${suffix}`);
+  process.exitCode = 2;
+  return true;
+}
+function reportExcludeWarnings(items: readonly ExcludeChangeItem[]): void {
+  for (const item of items) {
+    if (item.status !== "added") continue;
+    if (item.missing) out(`  ! note: ${item.folder} does not exist yet; excluded anyway`);
+    if (item.broad) out(`  ! warning: ${item.folder} excludes a very broad subtree`);
+  }
+}
+function aliasResolver(): (harness: string, session: string) => string | undefined {
+  const aliases = readAliases(aliasFile(path.join(state, "control")));
+  return (h, id) => receiverIdOf(aliases, h, id) ?? undefined;
+}
+function sweepExcludedCursors(outbox: Outbox, sinkName: string, oldFolders: readonly string[]): void {
+  const oldFilter = compileSinkFolderFilter(oldFolders, {
+    home: os.homedir(),
+    platform: process.platform,
+    resolveRealPath,
+  });
+  if (oldFilter.kind !== "exclude") return;
+  const cursors = new Cursors(state, sinkName);
+  const c = cursors.read();
+  const facts = factsState(state);
+  const originCache = createOriginCache();
+  const resolveAlias = aliasResolver();
+  let swept = false;
+  for (const ref of outbox.sessions()) {
+    const origin = resolveSessionRootCwd(outbox, facts, ref, { cache: originCache, resolveAlias });
+    if (origin.kind !== "resolved" && origin.kind !== "unknown_cwd") continue;
+    const cwd = origin.kind === "resolved" ? origin.cwd : undefined;
+    if (!isSessionExcluded(oldFilter, cwd).excluded) continue;
+    const key = cursors.key(ref);
+    const cur = c[key] ?? 0;
+    const end = outbox.completeOffset(ref, cur);
+    if (end > cur) {
+      c[key] = end;
+      swept = true;
+    }
+  }
+  if (swept) cursors.write(c);
+}
 const has = (name: string): boolean => args.includes(name);
 const distDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -486,14 +564,27 @@ function setupConfig(): Config {
 }
 
 async function install(): Promise<void> {
-  if (strayWord(["--machine", "--backfill", "--sink", "--tier", "--name", "--token", "--secret", "--header"])) return;
+  if (
+    strayWord([
+      "--machine",
+      "--backfill",
+      "--sink",
+      "--tier",
+      "--name",
+      "--token",
+      "--secret",
+      "--header",
+      "--exclude-folder",
+    ])
+  )
+    return;
   const cfg = setupConfig();
   if (viaNpx(distDir)) return rerunGlobally(args, out, { allowDowngrade: has("--allow-downgrade") });
   assertSetupVersion(has("--allow-downgrade"));
   // A sink URL given here is added first, so the install knows whether it needs
   // every tool event or only the heartbeat's one.
   const sinkUrl = flag("--sink");
-  if (sinkUrl) await sinkAdd(sinkUrl, cfg);
+  if (sinkUrl && !(await sinkAdd(sinkUrl, cfg))) return;
   const adapters = selectedAdapters();
   if (!adapters.length) {
     out(
@@ -887,6 +978,7 @@ async function sink(): Promise<void> {
     rehook(cfg, wasLean);
     return;
   }
+  if (sub === "exclude" && args[2]) return sinkExclude(args[2], cfg);
   if (sub === "list") {
     if (has("--json")) {
       out(JSON.stringify({ sinks: sanitizeSinks(cfg.sinks) }, null, 2));
@@ -894,7 +986,7 @@ async function sink(): Promise<void> {
     }
     if (!cfg.sinks.length) out("  no sinks");
     const rest = (s: SinkConfig): string =>
-      `tier ${s.tier}${s.max_tier !== undefined && s.max_tier < s.tier ? ` (capped ${s.max_tier})` : ""}${s.pii ? " pii" : ""}${s.control ? " control" : ""}${s.paused ? ` PAUSED ${clean(s.paused)}` : ""}${toolsNote(s.tier, s.max_tier, toolsMode(s))}`;
+      `tier ${s.tier}${s.max_tier !== undefined && s.max_tier < s.tier ? ` (capped ${s.max_tier})` : ""}${s.pii ? " pii" : ""}${s.control ? " control" : ""}${s.paused ? ` PAUSED ${clean(s.paused)}` : ""}${toolsNote(s.tier, s.max_tier, toolsMode(s))}${s.exclude_folders?.length ? ` · excludes ${s.exclude_folders.join(", ")}` : ""}`;
     // A pipe keeps the line it always had. A terminal gets columns as wide as they need,
     // the last one folded under itself: the old line is over 80 columns before it says much.
     if (ui.width === Number.POSITIVE_INFINITY)
@@ -940,7 +1032,94 @@ async function sink(): Promise<void> {
     );
     return;
   }
-  out(`usage: sessionpipe ${usageTable([])["sink add"]} | list | remove <name> | test <name>`);
+  out(`usage: sessionpipe ${usageTable([])["sink add"]} | list | exclude <name> | remove <name> | test <name>`);
+}
+
+async function sinkExclude(name: string, cfg: Config): Promise<void> {
+  const s = cfg.sinks.find((x) => x.name === name);
+  if (!s) {
+    out(`  no sink named ${name}`);
+    process.exitCode = 1;
+    return;
+  }
+  const action = args[3];
+  const dirs = args.slice(4);
+  if (!action) {
+    if (!s.exclude_folders?.length) {
+      out(`  no excluded folders for ${name}`);
+      return;
+    }
+    for (const f of s.exclude_folders) out(`  ${f}`);
+    return;
+  }
+  if (
+    (action !== "add" && action !== "remove" && action !== "clear") ||
+    ((action === "add" || action === "remove") && dirs.length === 0) ||
+    (action === "clear" && dirs.length > 0)
+  ) {
+    out(`usage: sessionpipe ${usageTable([])["sink exclude"]}`);
+    process.exitCode = 2;
+    return;
+  }
+  assertConfigWritable();
+  const env = excludeEnv();
+  if (action === "add") {
+    const change = changeExcludeFolders(s.exclude_folders ?? [], "add", dirs, env);
+    if (rejectExcludeItems(change.items, "", "")) return;
+    if (change.changed) {
+      const fresh = readConfig();
+      fresh.sinks = fresh.sinks.map((x) => (x.name === name ? { ...x, exclude_folders: change.folders } : x));
+      writeConfig(fresh);
+    }
+    for (const item of change.items) {
+      if (item.status === "added") out(`  ✓ excluded ${item.folder}`);
+      if (item.status === "already") out(`  · ${item.folder} is already excluded`);
+    }
+    reportExcludeWarnings(change.items);
+    if (change.changed) out("    (requires sessionpipe >= 0.23.0)");
+    return;
+  }
+  if (
+    action === "remove" &&
+    rejectExcludeItems(changeExcludeFolders(s.exclude_folders ?? [], "remove", dirs, env).items, "", "")
+  )
+    return;
+  const release = await flushLock();
+  if (!release) return;
+  const outbox = new Outbox(state);
+  try {
+    const fresh = readConfig();
+    const target = fresh.sinks.find((x) => x.name === name);
+    if (!target) {
+      out(`  no sink named ${name}`);
+      process.exitCode = 1;
+      return;
+    }
+    const prevFolders = target.exclude_folders ?? [];
+    const change = changeExcludeFolders(prevFolders, action, dirs, env);
+    if (change.changed) {
+      // Advance cursors under the old policy before writing relaxed config so paused/backed-off history cannot leak.
+      sweepExcludedCursors(outbox, target.name, prevFolders);
+      if (change.folders.length) target.exclude_folders = change.folders;
+      else delete target.exclude_folders;
+      writeConfig(fresh);
+    }
+    if (action === "clear" && !change.items.length) {
+      out(`  · no excluded folders for ${name}`);
+    } else {
+      for (const item of change.items) {
+        if (item.status === "removed") out(`  ✓ removed exclusion ${item.folder}`);
+        if (item.status === "absent") out(`  · ${item.folder} wasn't excluded`);
+      }
+    }
+    if (change.changed)
+      out(
+        `    past excluded sessions stay skipped; run \`sessionpipe replay --sink ${shq(name)} --from-start\` to deliver them`,
+      );
+  } finally {
+    release();
+  }
+  await drainIfMarked(readConfig(), outbox);
 }
 
 function parseHeaders(raw: string[]): Record<string, string> | string {
@@ -953,7 +1132,7 @@ function parseHeaders(raw: string[]): Record<string, string> | string {
   return out;
 }
 
-async function sinkAdd(url: string, cfg: Config): Promise<void> {
+async function sinkAdd(url: string, cfg: Config): Promise<boolean> {
   // Before the receiver is asked anything: its answer could not be saved.
   assertConfigWritable();
   const tier = Math.max(0, Math.min(3, Number(flag("--tier") ?? 0))) as Tier;
@@ -974,25 +1153,41 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
   if (tools !== undefined && !isToolsMode(tools)) {
     out(`  ! --tools takes all, main or beat (got ${JSON.stringify(tools)}): nothing was changed`);
     process.exitCode = 2;
-    return;
+    return false;
   }
   const rawHeaders = flags("--header");
   if (rawHeaders.length && !otlp) {
     out("  ! --header is only supported for OTLP sinks (otlp:URL): nothing was changed");
     process.exitCode = 2;
-    return;
+    return false;
   }
   const parsedHeaders = rawHeaders.length ? parseHeaders(rawHeaders) : null;
   if (typeof parsedHeaders === "string") {
     out(`  ! ${parsedHeaders}: nothing was changed`);
     process.exitCode = 2;
-    return;
+    return false;
   }
+  const parsedExcludes = strictFlags("--exclude-folder");
+  if (!parsedExcludes.ok) {
+    out("  ! --exclude-folder needs a folder path: nothing was changed");
+    process.exitCode = 2;
+    return false;
+  }
+  // Keep prior exclusions on same-name updates so re-running `sink add` never weakens protection.
+  const prevByName = cfg.sinks.find((x) => x.name === name);
+  const excludeChange = changeExcludeFolders(
+    prevByName?.exclude_folders ?? [],
+    "add",
+    parsedExcludes.values,
+    excludeEnv(),
+  );
+  if (rejectExcludeItems(excludeChange.items, "--exclude-folder ", ": nothing was changed")) return false;
   const s: SinkConfig = { name, url, tier, pii: has("--pii") };
+  if (excludeChange.folders.length) s.exclude_folders = excludeChange.folders;
   // Changing a sink's tier keeps the key it has (pairing may have handed it over, and
   // it may live in a keychain): only --token / --secret / --header replace one. Its
   // --tools stays too, unless given again.
-  const prev = cfg.sinks.find((x) => x.name === name && x.url === url);
+  const prev = prevByName?.url === url ? prevByName : undefined;
   const keptTools = tools ?? prev?.tools;
   if (keptTools) s.tools = keptTools;
   const token = flag("--token");
@@ -1026,6 +1221,11 @@ async function sinkAdd(url: string, cfg: Config): Promise<void> {
       );
   }
   if (Math.min(tier, s.max_tier ?? 3) >= 1) out(`    tool events: ${TOOLS_TEXT[toolsMode(s)]}`);
+  if (s.exclude_folders?.length) {
+    reportExcludeWarnings(excludeChange.items);
+    out(`    excluded folders: ${s.exclude_folders.join(", ")} (requires sessionpipe >= 0.23.0)`);
+  }
+  return true;
 }
 /** Read the receiver's well-known file onto the sink: its tier cap and endpoints. */
 async function learnReceiver(s: SinkConfig, tier: Tier): Promise<void> {
@@ -1273,7 +1473,8 @@ async function drainIfMarked(cfg: Config, outbox: Outbox): Promise<void> {
 }
 
 async function forget(): Promise<void> {
-  const [, harness, session] = args;
+  const sendAll = has("--all");
+  const [harness, session] = args.slice(1).filter((a) => a !== "--all");
   if (!harness || !session) return out("usage: sessionpipe forget <harness> <session>");
   const cfg = readConfig();
   const outbox = new Outbox(state);
@@ -1283,6 +1484,7 @@ async function forget(): Promise<void> {
   const release = await flushLock();
   if (!release) return;
   try {
+    const origin = resolveSessionRootCwd(outbox, factsState(state), ref, { resolveAlias: aliasResolver() });
     const e = makeEvent(
       { type: "session.forgotten", harnessEvent: "forget", data: {} },
       {
@@ -1290,8 +1492,19 @@ async function forget(): Promise<void> {
         session: { id: session, seq: outbox.nextSeq(ref), machine: machineName(cfg, os.hostname()) },
       },
     );
-    const sinks = buildSinks(cfg.sinks);
-    for (const s of sinks) {
+    const folderEnv = { home: os.homedir(), platform: process.platform, resolveRealPath };
+    const toSend: SinkConfig[] = [];
+    for (const sc of cfg.sinks) {
+      if (!sendAll && sc.exclude_folders?.length) {
+        const filter = compileSinkFolderFilter(sc.exclude_folders, folderEnv);
+        if (origin.kind !== "resolved" || isSessionExcluded(filter, origin.cwd).excluded) {
+          out(`  · ${sc.name}: skipped (folder excluded; pass --all to send delete anyway)`);
+          continue;
+        }
+      }
+      toSend.push(sc);
+    }
+    for (const s of buildSinks(toSend)) {
       const r = await s.send([filterEvent(e, s.tier, s.pii) as Event]);
       out(
         r.ok
@@ -1305,6 +1518,13 @@ async function forget(): Promise<void> {
     release();
   }
   await drainIfMarked(cfg, outbox);
+}
+
+export function formatReplayLine(name: string, delivered: number, thinned = 0, excluded = 0): string {
+  const parts = [`${delivered} event${delivered === 1 ? "" : "s"} delivered`];
+  if (thinned) parts.push(`${thinned} tool event${thinned === 1 ? "" : "s"} thinned (--tools all sends every one)`);
+  if (excluded) parts.push(`${excluded} session${excluded === 1 ? "" : "s"} excluded`);
+  return `  ${name}: ${parts.join(", ")}`;
 }
 
 async function replay(): Promise<void> {
@@ -1334,12 +1554,7 @@ async function replay(): Promise<void> {
     }
     const thinned: Record<string, number> = {};
     const d = await flush(state, sinks, outbox, undefined, { force: true, thinned });
-    for (const [k, v] of Object.entries(d)) {
-      const t = thinned[k] ?? 0;
-      out(
-        `  ${k}: ${v} event${v === 1 ? "" : "s"} delivered${t ? `, ${t} tool event${t === 1 ? "" : "s"} thinned (--tools all sends every one)` : ""}`,
-      );
-    }
+    for (const [k, v] of Object.entries(d)) out(formatReplayLine(k, v, thinned[k] ?? 0));
   } finally {
     release();
   }
@@ -1949,6 +2164,7 @@ async function checkup(deep: boolean): Promise<{ report: Record<string, unknown>
       paused: s.paused ?? null,
       token: s.token_in ? `in ${s.token_in}` : s.token ? "inline" : null,
       ...(hdrNames.length ? { headers: hdrNames } : {}),
+      ...(s.exclude_folders?.length ? { exclude_folders: [...s.exclude_folders] } : {}),
     });
     if (otlpEp?.isCleartext && !isLoopbackHost(otlpEp.hostname))
       warnings.push(
@@ -1957,14 +2173,19 @@ async function checkup(deep: boolean): Promise<{ report: Record<string, unknown>
     const pending = pendingFor(s);
     // A key this shell can't read (a keychain, over ssh) is the service's to send with.
     const locked = sinkHasSecrets(s) && !sinkWithSecrets(s) ? " · its key can't be read from this shell" : "";
+    const excludedCount = s.exclude_folders?.length
+      ? `${s.exclude_folders.length} folder${s.exclude_folders.length === 1 ? "" : "s"} excluded`
+      : "";
+    const excluded = excludedCount ? ` · ${excludedCount}` : "";
     const tier = `tier ${Math.min(s.tier, s.max_tier ?? 3)}${locked}`;
     reports.rows.push(
       s.paused
-        ? { mark: "bad", label: s.name, value: `${tier} · stopped: ${s.paused}` }
+        ? { mark: "bad", label: s.name, value: `${tier} · stopped: ${s.paused}${excluded}` }
         : {
             mark: "ok",
             label: s.name,
-            value: `${tier} · ${pending ? `${pending} session${pending === 1 ? "" : "s"} waiting to be sent` : "up to date"}`,
+            value: `${tier} · ${pending ? `${pending} session${pending === 1 ? "" : "s"} waiting to be sent` : "up to date"}${excluded}`,
+            ...(excludedCount ? { brief: `${s.name} (${excludedCount})` } : {}),
           },
     );
     if (s.paused)
@@ -2186,6 +2407,7 @@ async function statusReport(): Promise<Record<string, unknown>> {
       paused: s.paused ?? null,
       pending_sessions: pendingFor(s),
       ...(hdrNames.length ? { headers: hdrNames } : {}),
+      ...(s.exclude_folders?.length ? { exclude_folders: [...s.exclude_folders] } : {}),
     });
   }
   const control = controlHealth(await serviceStatus());

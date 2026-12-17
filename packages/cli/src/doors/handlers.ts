@@ -100,6 +100,7 @@ export function sanitizeSinks(sinks: readonly SinkConfig[]) {
       ...(headerNames.length ? { header_names: headerNames } : {}),
       ...(s.tools ? { tools: s.tools } : {}),
       ...(s.paused ? { paused: s.paused } : {}),
+      ...(s.exclude_folders?.length ? { exclude_folders: [...s.exclude_folders] } : {}),
     };
   });
 }

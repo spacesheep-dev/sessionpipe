@@ -55,7 +55,7 @@ describe("doors table (proto → shared/doors.json → CLI & MCP)", () => {
   it("expands harness flags, parent groups, and legacy aliases", () => {
     const u = usageTable(["claude-code", "codex"]);
     expect(u.install).toContain("[--claude-code --codex]");
-    expect(u.sink).toBe("sink add|list|remove|test (use --help after a subcommand for its options)");
+    expect(u.sink).toBe("sink add|list|remove|test|exclude (use --help after a subcommand for its options)");
     expect(u.control).toBe("control pair|mode|status|keys|off|run (use --help after a subcommand for its options)");
     expect(u["--version"]).toBe("--version (print the installed version)");
     expect(u["-v"]).toBe("-v (print the installed version)");
@@ -240,8 +240,10 @@ describe("shared door handlers", () => {
             token_in: "keychain",
             tools: "main",
             paused: "rate limited",
+            exclude_folders: ["~/private"],
           },
           { name: "local", url: "stdout", tier: 0 },
+          { name: "empty", url: "stdout", tier: 0, exclude_folders: [] },
         ],
         harnesses: {},
       },
@@ -258,8 +260,10 @@ describe("shared door handlers", () => {
           token_in: "keychain",
           tools: "main",
           paused: "rate limited",
+          exclude_folders: ["~/private"],
         },
         { name: "local", url: "stdout", tier: 0 },
+        { name: "empty", url: "stdout", tier: 0 },
       ],
     });
   });
