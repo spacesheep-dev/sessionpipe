@@ -43,13 +43,13 @@ const plain = (src) => {
 const version = JSON.parse(read("packages/core/package.json")).version;
 // The sessionpipe-gui release the home page offers, with each file's size in bytes as the
 // release lists it: the one place to bump. The page prints decimal MB, as Finder does.
-const guiVersion = "0.9.5";
+const guiVersion = "0.9.7";
 const gui = {
   version: guiVersion,
   files: {
-    dmg: [`sessionpipe_${guiVersion}_universal.dmg`, 11783211],
-    deb: [`sessionpipe_${guiVersion}_amd64.deb`, 5349926],
-    appimage: [`sessionpipe_${guiVersion}_amd64.AppImage`, 83966456],
+    dmg: [`sessionpipe_${guiVersion}_universal.dmg`, 11792453],
+    deb: [`sessionpipe_${guiVersion}_amd64.deb`, 5354646],
+    appimage: [`sessionpipe_${guiVersion}_amd64.AppImage`, 83970552],
     tgz: [`sessionpipe-gui-${guiVersion}.tgz`],
   },
 };
