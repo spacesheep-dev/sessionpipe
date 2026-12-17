@@ -185,7 +185,11 @@ Rules for all types:
     stripped per segment. A folder matches itself and every descendant directory, never a
     sibling sharing a name prefix.
   - Exclusion means complete silence for that sink: no event of an excluded session is
-    sent, not even a tier-0 stub.
+    sent, not even a tier-0 stub. The sole intentional exception is an explicit delete
+    override (`sessionpipe forget --all`), which sends a `session.forgotten` tombstone to
+    every active sink even when its current `exclude_folders` hide that session (for
+    example, to purge a session that was delivered before the exclusion was added); doing
+    so reveals `session.id` to that sink and MUST require an explicit user opt-in.
   - Matching fails closed: when a sink has a non-empty `exclude_folders` list, a session
     with an unknown or unresolvable `cwd`, or with broken or cyclic `parent_id` ancestry,
     MUST NOT be sent to that sink. When `exclude_folders` itself is invalid, the sender
@@ -254,7 +258,8 @@ receiver's well-known file declares `max_tier`; the sender uses the lower.
 ## 6. Invariants a sender keeps
 
 1. **Never lose, never duplicate.** The outbox is append-only; a sink's cursor
-   advances only on a 2xx; every event carries `seq`; a receiver deduplicates on
+   advances only on a 2xx, except for locally excluded sessions and thinned tool events
+   (§4); every event carries `seq`; a receiver deduplicates on
    (harness.name, session.id, session.seq). An outage costs delay, never an event.
    A tool event or a session a sink is configured not to receive (§4, thinned tool
    events and per-sink folder exclusions) is skipped by that choice, and stays in

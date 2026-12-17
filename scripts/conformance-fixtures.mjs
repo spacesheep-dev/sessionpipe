@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { envelope } from "./lib/envelope.mjs";
-import { walkFiles as walk } from "./lib/walk.mjs";
+import { refuseLink, walkFiles as walk } from "./lib/walk.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // A symbolic link under conformance/ is an error (scripts/lib/walk.mjs): nothing outside is read.
@@ -141,6 +141,7 @@ for (const f of vectors) {
 }
 
 const sinkExcludeFile = path.join(root, "conformance/sender-sink-exclude-folder.json");
+refuseLink(sinkExcludeFile);
 if (existsSync(sinkExcludeFile)) {
   const rel = path.relative(root, sinkExcludeFile);
   try {
@@ -154,6 +155,80 @@ if (existsSync(sinkExcludeFile)) {
       !j.steps.length
     ) {
       throw new Error("needs spec, non-empty sinks[], and non-empty steps[]");
+    }
+    const sinkNames = new Set();
+    for (const [i, s] of j.sinks.entries()) {
+      if (!s || typeof s !== "object" || typeof s.name !== "string" || !s.name || !/^[A-Za-z0-9_.-]+$/.test(s.name))
+        throw new Error(`sinks[${i}] needs a safe non-empty name`);
+      if (sinkNames.has(s.name)) throw new Error(`duplicate sink name "${s.name}"`);
+      sinkNames.add(s.name);
+      if (typeof s.tier !== "number" || !Number.isInteger(s.tier) || s.tier < 0 || s.tier > 3)
+        throw new Error(`sinks[${i}].tier must be 0..3`);
+      if (typeof s.pii !== "boolean") throw new Error(`sinks[${i}].pii must be boolean`);
+      if (
+        s.exclude_folders !== undefined &&
+        (!Array.isArray(s.exclude_folders) || s.exclude_folders.some((d) => typeof d !== "string"))
+      )
+        throw new Error(`sinks[${i}].exclude_folders must be string[]`);
+    }
+    if (j.dirs !== undefined && (!Array.isArray(j.dirs) || j.dirs.some((d) => typeof d !== "string")))
+      throw new Error("dirs must be string[]");
+    if (
+      j.symlinks !== undefined &&
+      (!Array.isArray(j.symlinks) ||
+        j.symlinks.some((l) => !l || typeof l.link !== "string" || typeof l.target !== "string"))
+    )
+      throw new Error("symlinks must be {link, target}[]");
+    const isKnownSinkKey = (k) => {
+      if (sinkNames.has(k)) return true;
+      const idx = k.lastIndexOf("_");
+      return idx > 0 && sinkNames.has(k.slice(0, idx));
+    };
+    for (const [i, step] of j.steps.entries()) {
+      if (!step || typeof step !== "object" || typeof step.name !== "string" || !step.name)
+        throw new Error(`steps[${i}] needs a non-empty name`);
+      if (step.append !== undefined) {
+        if (
+          !Array.isArray(step.append) ||
+          step.append.some(
+            (ev) =>
+              !ev ||
+              typeof ev.session !== "string" ||
+              !ev.session ||
+              typeof ev.seq !== "number" ||
+              typeof ev.type !== "string" ||
+              !ev.type,
+          )
+        )
+          throw new Error(`steps[${i}].append entries need session, seq, and type`);
+      }
+      if (step.set_exclude_folders !== undefined) {
+        if (
+          !step.set_exclude_folders ||
+          typeof step.set_exclude_folders !== "object" ||
+          Array.isArray(step.set_exclude_folders)
+        )
+          throw new Error(`steps[${i}].set_exclude_folders must be an object`);
+        for (const [k, v] of Object.entries(step.set_exclude_folders)) {
+          if (!sinkNames.has(k)) throw new Error(`steps[${i}].set_exclude_folders references unknown sink "${k}"`);
+          if (!Array.isArray(v) || v.some((d) => typeof d !== "string"))
+            throw new Error(`steps[${i}].set_exclude_folders.${k} must be string[]`);
+        }
+      }
+      if (step.reset_cursors !== undefined) {
+        if (
+          !Array.isArray(step.reset_cursors) ||
+          step.reset_cursors.some((k) => typeof k !== "string" || !sinkNames.has(k))
+        )
+          throw new Error(`steps[${i}].reset_cursors must name declared sinks`);
+      }
+      if (!step.expect || typeof step.expect !== "object" || Array.isArray(step.expect))
+        throw new Error(`steps[${i}].expect must be an object`);
+      for (const [k, v] of Object.entries(step.expect)) {
+        if (!isKnownSinkKey(k)) throw new Error(`steps[${i}].expect references unknown sink "${k}"`);
+        if (!Array.isArray(v) || v.some((x) => typeof x !== "string"))
+          throw new Error(`steps[${i}].expect.${k} must be string[]`);
+      }
     }
     rows.push([rel, "ok", ""]);
   } catch (e) {

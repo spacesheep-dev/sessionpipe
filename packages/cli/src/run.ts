@@ -20,18 +20,18 @@ import {
   adapterByName,
   Cursors,
   capTail,
+  captureSessionOrigin,
   claudeControl,
   compileSinkFolderFilter,
   createOriginCache,
   type DataOf,
   type DeliveryResult,
   type Event,
-  expandFolder,
   type FactsState,
   FileSink,
+  type FolderEnv,
   filterEvent,
   gitFacts,
-  isFolderPathShape,
   isInjected,
   isOtlpUrl,
   isSessionExcluded,
@@ -49,6 +49,7 @@ import {
   type Session,
   type Sink,
   type SinkConfig,
+  type SinkFolderFilter,
   StdoutSink,
   safeId,
   shortId,
@@ -308,7 +309,11 @@ export async function sweepJobs(
     }
     ran++;
   }
-  if (ran) await drain(state, readConfig().sinks, new Outbox(state), undefined, o);
+  if (ran)
+    await drain(state, readConfig().sinks, new Outbox(state), undefined, {
+      ...o,
+      reloadSinks: () => readConfig().sinks,
+    });
   return ran;
 }
 
@@ -367,26 +372,54 @@ export function factsState(state: string): FactsState {
   };
 }
 
+export function compileSinkPolicies(
+  sinkConfigs: readonly SinkConfig[],
+  env: FolderEnv = { home: os.homedir(), platform: process.platform, resolveRealPath },
+): SinkFolderFilter[] {
+  const byCursorKey = new Map<string, SinkConfig[]>();
+  for (const s of sinkConfigs) {
+    const key = safeId(s.name);
+    const list = byCursorKey.get(key);
+    if (list) list.push(s);
+    else byCursorKey.set(key, [s]);
+  }
+  const collided = new Set<string>();
+  for (const [key, group] of byCursorKey) {
+    if (group.length > 1 && group.some((s) => s.exclude_folders !== undefined)) collided.add(key);
+  }
+  return sinkConfigs.map((s) =>
+    collided.has(safeId(s.name))
+      ? { kind: "invalid", reason: "duplicate sink name or cursor collision with exclude_folders" }
+      : compileSinkFolderFilter(s.exclude_folders, env),
+  );
+}
+
+function buildSink(raw: SinkConfig, o: { locked?: (name: string) => void } = {}): Sink | null {
+  if (raw.paused) return null;
+  // A token kept in a keychain is read now; one this process can't read (a keychain
+  // locked in an ssh session) leaves the sink's events waiting, never sent unsigned.
+  const s = sinkWithSecrets(raw);
+  if (!s) {
+    o.locked?.(raw.name);
+    return null;
+  }
+  // Math.trunc: a tier of 1.5 that an older `sink add --tier 1.5` stored sends as 1.
+  // `|| 0`: a sink with no tier (a hand edit) sends at 0, not as a `tier: null` no
+  // receiver takes.
+  const tier = Math.trunc(Math.min(Number(s.tier) || 0, s.max_tier ?? 3)) as 0 | 1 | 2 | 3;
+  if (s.url === "stdout") return new StdoutSink(s.name, tier, !!s.pii);
+  if (s.url.startsWith("file:"))
+    return new FileSink(s.name, s.url.slice(5).replace(/^~(?=\/|$)/, os.homedir()), tier, !!s.pii);
+  if (isOtlpUrl(s.url)) return new OtlpSink(s, tier, { scopeVersion: VERSION });
+  if (/^https?:\/\//.test(s.url)) return new HttpSink(s, tier);
+  return null;
+}
+
 export function buildSinks(sinks: SinkConfig[], o: { locked?: (name: string) => void } = {}): Sink[] {
   const out: Sink[] = [];
   for (const raw of sinks) {
-    if (raw.paused) continue;
-    // A token kept in a keychain is read now; one this process can't read (a keychain
-    // locked in an ssh session) leaves the sink's events waiting, never sent unsigned.
-    const s = sinkWithSecrets(raw);
-    if (!s) {
-      o.locked?.(raw.name);
-      continue;
-    }
-    // Math.trunc: a tier of 1.5 that an older `sink add --tier 1.5` stored sends as 1.
-    // `|| 0`: a sink with no tier (a hand edit) sends at 0, not as a `tier: null` no
-    // receiver takes.
-    const tier = Math.trunc(Math.min(Number(s.tier) || 0, s.max_tier ?? 3)) as 0 | 1 | 2 | 3;
-    if (s.url === "stdout") out.push(new StdoutSink(s.name, tier, !!s.pii));
-    else if (s.url.startsWith("file:"))
-      out.push(new FileSink(s.name, s.url.slice(5).replace(/^~(?=\/|$)/, os.homedir()), tier, !!s.pii));
-    else if (isOtlpUrl(s.url)) out.push(new OtlpSink(s, tier, { scopeVersion: VERSION }));
-    else if (/^https?:\/\//.test(s.url)) out.push(new HttpSink(s, tier));
+    const built = buildSink(raw, o);
+    if (built) out.push(built);
   }
   return out;
 }
@@ -737,25 +770,18 @@ export async function runJob(
       ...(r.session.model ? { model: r.session.model } : {}),
       ...(r.session.effort ? { effort: r.session.effort } : {}),
     };
-    const prevOrigin = (mem.origin as { cwd?: string; real_cwd?: string; parent_id?: string } | undefined) ?? {};
-    const nextOrigin: { cwd?: string; real_cwd?: string; parent_id?: string } = { ...prevOrigin };
-    let originChanged = false;
-    if (!prevOrigin.cwd && cwdRaw) {
-      nextOrigin.cwd = cwdRaw;
-      originChanged = true;
-    }
-    if (!prevOrigin.real_cwd && cwdRaw && isFolderPathShape(cwdRaw)) {
-      const res = resolveRealPath(expandFolder(cwdRaw, os.homedir(), process.platform));
-      if (res.ok) {
-        nextOrigin.real_cwd = res.path;
-        originChanged = true;
-      }
-    }
-    if (!prevOrigin.parent_id && session.parent_id) {
-      nextOrigin.parent_id = session.parent_id;
-      originChanged = true;
-    }
-    if (originChanged) facts.save(job.harness, id, { origin: nextOrigin });
+    const existingOpener = !mem.origin && existsSync(outbox.file(ref)) ? outbox.readHead(ref, 1)[0] : undefined;
+    const isOpener = r.events.some((e) => e.type === "session.started" || e.type === "session.backfill");
+    const nextOrigin = captureSessionOrigin(mem.origin, {
+      rawId: id,
+      ...(cwdRaw ? { cwd: cwdRaw } : {}),
+      ...(session.parent_id ? { parentId: session.parent_id } : {}),
+      isOpener,
+      mayHaveLateParent: LATE_PARENT_HARNESSES.has(job.harness),
+      ...(existingOpener ? { existingOpener } : {}),
+      env: { home: os.homedir(), platform: process.platform, resolveRealPath },
+    });
+    if (nextOrigin) facts.save(job.harness, id, { origin: nextOrigin });
     // A subagent's lineage is its parent, which carries the launcher, the asker and the rule
     // (PROTOCOL.md §3). readHook leaves them off a session whose hook names its parent; they are
     // left off here when only its facts do, as an Antigravity subagent's do (its hooks never name one).
@@ -1036,6 +1062,7 @@ export async function runJob(
   const send = async (): Promise<void> => {
     const sent =
       (await drain(state, cfg.sinks, outbox, ref, {
+        reloadSinks: () => readConfig().sinks,
         ...(opts.clock ? { clock: opts.clock } : {}),
         ...(opts.deadline !== undefined ? { deadline: opts.deadline } : {}),
         ...(opts.handoff ? { handoff: opts.handoff } : {}),
@@ -1096,7 +1123,7 @@ export async function appendObserved(
   } finally {
     release();
   }
-  await drain(state, cfg.sinks, outbox, ref);
+  await drain(state, cfg.sinks, outbox, ref, { reloadSinks: () => readConfig().sinks });
   return e;
 }
 
@@ -1205,7 +1232,7 @@ export async function drain(
   sinkConfigs: SinkConfig[],
   outbox: Outbox,
   first?: { harness: string; session: string },
-  o: { clock?: Clock } & DrainLife = {},
+  o: { clock?: Clock; reloadSinks?: () => SinkConfig[] } & DrainLife = {},
 ): Promise<Record<string, number> | null> {
   const clock = o.clock ?? REAL_CLOCK;
   const more = moreFile(state);
@@ -1224,15 +1251,16 @@ export async function drain(
       return delivered;
     }
     try {
+      const activeSinks = o.reloadSinks ? o.reloadSinks() : sinkConfigs;
       // Never more than PACE_MS: a stamp in the future (a clock set back) can't park it.
       // A pass with nothing for a receiver (a file sink's events, a cursor already at
       // the end) doesn't wait at all.
       const wait = Math.min(PACE_MS, lastSent(state) + PACE_MS - clock.now());
-      if (wait > 0 && waitingForReceiver(state, sinkConfigs, outbox, clock.now())) await clock.sleep(wait);
+      if (wait > 0 && waitingForReceiver(state, activeSinks, outbox, clock.now())) await clock.sleep(wait);
       try {
         unlinkSync(more);
       } catch {}
-      for (const [k, v] of Object.entries(await flush(state, sinkConfigs, outbox, first, { clock })))
+      for (const [k, v] of Object.entries(await flush(state, activeSinks, outbox, first, { clock })))
         delivered[k] = (delivered[k] ?? 0) + v;
     } finally {
       release();
@@ -1287,6 +1315,8 @@ const LOCK_WAIT_MS = 6000;
 const OBSERVED_LOCK_WAIT_MS = 2000;
 /** Harnesses whose own files do not name the session's folder: the hooks' cwd is kept. */
 const CWD_FROM_HOOKS = new Set(["antigravity", "devin"]);
+/** Harnesses whose subagents are separate sessions whose parent_id may arrive on a delayed opener. */
+const LATE_PARENT_HARNESSES = new Set(["opencode", "antigravity"]);
 
 const BATCH = 50;
 const MAX_PER_RUN = 500;
@@ -1315,20 +1345,18 @@ export async function flush(
 ): Promise<Record<string, number>> {
   const delivered: Record<string, number> = {};
   const clock = o.clock ?? REAL_CLOCK;
-  const sinks = buildSinks(sinkConfigs, {
-    locked: (name) => log(state, `sink ${name}: its token is in a keychain this process can't read; left for later`),
-  });
-  const modes = new Map(sinkConfigs.map((s) => [s.name, toolsMode(s)]));
-  const filters = new Map(
-    sinkConfigs.map((s) => [
-      s.name,
-      compileSinkFolderFilter(s.exclude_folders, {
-        home: os.homedir(),
-        platform: process.platform,
-        resolveRealPath,
-      }),
-    ]),
-  );
+  const filters = compileSinkPolicies(sinkConfigs);
+  const lockOpts = {
+    locked: (name: string) =>
+      log(state, `sink ${name}: its token is in a keychain this process can't read; left for later`),
+  };
+  const entries: { sink: Sink; filter: SinkFolderFilter; mode: ToolsMode }[] = [];
+  for (let i = 0; i < sinkConfigs.length; i++) {
+    const raw = sinkConfigs[i] as SinkConfig;
+    const sink = buildSink(raw, lockOpts);
+    if (!sink) continue;
+    entries.push({ sink, filter: filters[i] as SinkFolderFilter, mode: toolsMode(raw) });
+  }
   const originCache = createOriginCache();
   const facts = factsState(state);
   const aliases = readAliases(aliasFile(path.join(state, "control")));
@@ -1355,6 +1383,13 @@ export async function flush(
       log(state, `drain: can't read ${file} (${code}); skipped, its cursors stay`);
     }
   };
+  const collided = new Set<string>();
+  const noteCollision = (file: string): void => {
+    if (!collided.has(file)) {
+      collided.add(file);
+      log(state, `drain: session id collision in ${file}; delivery held, its cursors stay`);
+    }
+  };
   const ioOrSkip = <T>(ref: OutboxRef, fn: () => T): T | null => {
     try {
       return fn();
@@ -1365,12 +1400,23 @@ export async function flush(
       return null;
     }
   };
-  const readOrSkip = (ref: OutboxRef, offset: number, room: number): { events: Event[]; offset: number } | null =>
-    ioOrSkip(ref, () => outbox.read(ref, offset, room));
+  const readOrSkip = (
+    ref: OutboxRef,
+    offset: number,
+    room: number,
+    maxOffset?: number,
+  ): { events: Event[]; offset: number } | null => ioOrSkip(ref, () => outbox.read(ref, offset, room, maxOffset));
   const completeOffsetOrSkip = (ref: OutboxRef, offset: number): number | null =>
     ioOrSkip(ref, () => outbox.completeOffset(ref, offset));
-  const drainSink = async (sink: Sink): Promise<void> => {
-    const filter = filters.get(sink.name)!;
+  const drainSink = async ({
+    sink,
+    filter,
+    mode,
+  }: {
+    sink: Sink;
+    filter: SinkFolderFilter;
+    mode: ToolsMode;
+  }): Promise<void> => {
     if (filter.kind === "invalid") {
       log(state, `sink ${sink.name}: invalid exclude_folders (${filter.reason}); delivery held, cursors unchanged`);
       delivered[sink.name] = 0;
@@ -1386,7 +1432,6 @@ export async function flush(
     // Issue #208: the tool events this sink is not sent are skipped here, the cursor
     // moving over them. The clock moves with the cursor, only once a batch went
     // through, so a refused batch's tool event is chosen again next time.
-    const mode = modes.get(sink.name) as ToolsMode; // buildSinks names each sink after its config
     const tools = new ToolClock(state, sink.name);
     let clockNow = mode === "all" ? {} : tools.read();
     let clockNext = { ...clockNow };
@@ -1482,6 +1527,7 @@ export async function flush(
       if (stalled || sent >= MAX_PER_RUN) break;
       const key = cursors.key(ref);
       let offset = pending[key] ?? c[key] ?? 0;
+      let expectedRawId: string | undefined;
       if (filter.kind === "exclude") {
         const end = completeOffsetOrSkip(ref, offset);
         if (end === null || end <= offset) continue;
@@ -1491,12 +1537,11 @@ export async function flush(
           continue;
         }
         if (origin.kind === "unresolved_parent") continue;
-        const verdict = isSessionExcluded(filter, origin.kind === "resolved" ? origin.cwd : undefined);
-        if (verdict.excluded) {
+        if (origin.kind !== "resolved" || isSessionExcluded(filter, origin.cwd, { real: !!origin.real }).excluded) {
           if (o.excluded) {
             let pos = offset;
             while (pos < end) {
-              const read = readOrSkip(ref, pos, BATCH);
+              const read = readOrSkip(ref, pos, BATCH, end);
               if (!read?.events.length) break;
               o.excluded[sink.name] = (o.excluded[sink.name] ?? 0) + read.events.length;
               pos = read.offset;
@@ -1506,6 +1551,7 @@ export async function flush(
           excludedDirty = true;
           continue;
         }
+        expectedRawId = origin.rawId;
       }
       for (;;) {
         const room = BATCH - batch.length;
@@ -1513,6 +1559,10 @@ export async function flush(
         if (!read) break;
         const { events, offset: next } = read;
         if (!events.length) break;
+        if (expectedRawId && events.some((e) => e.session.id !== expectedRawId)) {
+          noteCollision(outbox.file(ref));
+          break;
+        }
         for (const e of events) {
           const f = filterEvent(e, sink.tier, sink.pii, { home: os.homedir() });
           if (!f) continue;
@@ -1534,7 +1584,7 @@ export async function flush(
     if (excludedDirty) cursors.write(c);
     delivered[sink.name] = sent;
   };
-  await Promise.all(sinks.map(drainSink));
+  await Promise.all(entries.map(drainSink));
   return delivered;
 }
 

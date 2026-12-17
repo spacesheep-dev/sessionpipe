@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  unlinkSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Event, expandFolder, makeEvent, Outbox, type SinkConfig } from "@sessionpipe/core";
+import {
+  Cursors,
+  type Event,
+  expandFolder,
+  isFolderWithin,
+  makeEvent,
+  Outbox,
+  type SinkConfig,
+} from "@sessionpipe/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flush } from "../src/run.js";
 
@@ -85,17 +84,28 @@ describe("conformance/sender-sink-exclude-folder.json", () => {
   });
 
   it("matches every step end-to-end against real Outbox, flush(), and FileSink", async () => {
+    const containedPath = (raw: string): string => {
+      const resolved = path.resolve(expandFolder(raw, home, process.platform));
+      expect(isFolderWithin(resolved, root, process.platform), `fixture path escapes temp root: ${raw}`).toBe(true);
+      return resolved;
+    };
+
     for (const dir of fixture.dirs) {
-      mkdirSync(expandFolder(dir, home, process.platform), { recursive: true });
+      mkdirSync(containedPath(dir), { recursive: true });
     }
     for (const { link, target } of fixture.symlinks) {
-      symlinkSync(expandFolder(target, home, process.platform), expandFolder(link, home, process.platform), linkType);
+      symlinkSync(containedPath(target), containedPath(link), linkType);
     }
 
     const outbox = new Outbox(state);
     const sinkFiles = new Map<string, string>();
+    const declaredNames = new Set<string>();
     const sinkConfigs: SinkConfig[] = fixture.sinks.map((s) => {
+      expect(/^[A-Za-z0-9_.-]+$/.test(s.name), `unsafe fixture sink name: ${s.name}`).toBe(true);
+      expect(declaredNames.has(s.name), `duplicate fixture sink name: ${s.name}`).toBe(false);
+      declaredNames.add(s.name);
       const file = path.join(root, `${s.name}.jsonl`);
+      expect(isFolderWithin(file, root, process.platform)).toBe(true);
       sinkFiles.set(s.name, file);
       return {
         name: s.name,
@@ -119,8 +129,8 @@ describe("conformance/sender-sink-exclude-folder.json", () => {
       }
       if (step.reset_cursors) {
         for (const name of step.reset_cursors) {
-          const cursorFile = path.join(state, "cursors", `${name}.json`);
-          if (existsSync(cursorFile)) unlinkSync(cursorFile);
+          expect(declaredNames.has(name), `unknown sink ${name} in reset_cursors of "${step.name}"`).toBe(true);
+          new Cursors(state, name).write({});
         }
       }
       if (step.append) {

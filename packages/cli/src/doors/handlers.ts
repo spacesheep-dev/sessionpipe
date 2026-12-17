@@ -12,6 +12,7 @@ import {
   Outbox,
   readConfig,
   type SinkConfig,
+  type SinkFolderFilter,
   type Tier,
 } from "@sessionpipe/core";
 import { parseSessionRef } from "@sessionpipe/core/control";
@@ -19,6 +20,7 @@ import { problems } from "@sessionpipe/core/schema";
 import { type AskRequest, ask, askMany, socketPath } from "../control/local.js";
 import { askOn, readControl } from "../control/store.js";
 import { waitSession } from "../control/wait.js";
+import { compileSinkPolicies } from "../run.js";
 import { doorById, mcpDoors } from "./table.js";
 
 const HARNESS_RE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -89,7 +91,9 @@ export function redactUrl(raw: string): string {
 
 /** Strip inline credentials and URL secrets from configured sinks for `--json` and MCP output. */
 export function sanitizeSinks(sinks: readonly SinkConfig[]) {
-  return sinks.map((s) => {
+  const filters = compileSinkPolicies(sinks);
+  return sinks.map((s, i) => {
+    const filter = filters[i] as SinkFolderFilter;
     const headerNames = s.header_names?.length ? s.header_names : s.headers ? Object.keys(s.headers) : [];
     return {
       name: s.name,
@@ -100,7 +104,10 @@ export function sanitizeSinks(sinks: readonly SinkConfig[]) {
       ...(headerNames.length ? { header_names: headerNames } : {}),
       ...(s.tools ? { tools: s.tools } : {}),
       ...(s.paused ? { paused: s.paused } : {}),
-      ...(s.exclude_folders?.length ? { exclude_folders: [...s.exclude_folders] } : {}),
+      ...(Array.isArray(s.exclude_folders) && s.exclude_folders.length
+        ? { exclude_folders: [...s.exclude_folders] }
+        : {}),
+      ...(filter.kind === "invalid" ? { exclude_folders_error: filter.reason } : {}),
     };
   });
 }

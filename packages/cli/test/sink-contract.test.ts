@@ -815,11 +815,21 @@ describe("the drain and its cursors (PROTOCOL.md ground rule 1, HTTP.md §2)", (
       await flush(tmp, sinks(rx.url), outbox);
       expect(readConfig().sinks).toEqual(other.sinks);
       const cfg = sinks(rx.url);
-      writeFileSync(file, JSON.stringify({ sinks: cfg, harnesses: {} }));
-      chmodSync(file, 0o400);
-      await flush(tmp, cfg, outbox);
-      expect(readConfig().sinks[0]!.paused).toBeUndefined();
-      expect(rx.hits).toHaveLength(2);
+      const roDir = path.join(tmp, "ro-cfg");
+      const roFile = path.join(roDir, "config.json");
+      mkdirSync(roDir, { recursive: true });
+      writeFileSync(roFile, JSON.stringify({ sinks: cfg, harnesses: {} }));
+      chmodSync(roFile, 0o400);
+      chmodSync(roDir, 0o500);
+      process.env.SESSIONPIPE_CONFIG = roFile;
+      try {
+        await flush(tmp, cfg, outbox);
+        expect(readConfig().sinks[0]!.paused).toBeUndefined();
+        expect(rx.hits).toHaveLength(2);
+      } finally {
+        chmodSync(roDir, 0o700);
+        chmodSync(roFile, 0o600);
+      }
     } finally {
       if (prev === undefined) delete process.env.SESSIONPIPE_CONFIG;
       else process.env.SESSIONPIPE_CONFIG = prev;

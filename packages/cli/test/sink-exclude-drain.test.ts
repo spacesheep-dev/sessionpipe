@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -23,12 +24,13 @@ import {
   Outbox,
   readConfig,
   type SinkConfig,
+  takeNamedLock,
   writeConfig,
 } from "@sessionpipe/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aliasFile, writeAliases } from "../src/control/aliases.js";
 import { ToolClock } from "../src/fold.js";
-import { factsState, flush, runJob } from "../src/run.js";
+import { drain, factsState, flush, runJob } from "../src/run.js";
 import { refreshSinks, WELL_KNOWN_MAX_AGE_MS } from "../src/wellknown.js";
 
 const linkType = process.platform === "win32" ? "junction" : "dir";
@@ -121,7 +123,13 @@ describe("sink folder exclusion in runJob and flush", () => {
     );
 
     const firstOrigin = factsState(state).get("codex", "imm-1").origin;
-    expect(firstOrigin).toEqual({ cwd: privDir, real_cwd: realpathSync.native(privDir) });
+    expect(firstOrigin).toEqual({
+      status: "resolved",
+      raw_id: "imm-1",
+      cwd: privDir,
+      real_cwd: realpathSync.native(privDir),
+      confirmed_root: true,
+    });
 
     await runJob(
       {
@@ -189,7 +197,13 @@ describe("sink folder exclusion in runJob and flush", () => {
       },
       { state, drain: false },
     );
-    expect(factsState(state).get("codex", "rel-1").origin).toEqual({ cwd: "relative/dir" });
+    expect(factsState(state).get("codex", "rel-1").origin).toEqual({
+      status: "failed",
+      raw_id: "rel-1",
+      cwd: "relative/dir",
+      reason: "invalid_cwd",
+      confirmed_root: true,
+    });
 
     await runJob(
       {
@@ -203,7 +217,11 @@ describe("sink folder exclusion in runJob and flush", () => {
       },
       { state, drain: false },
     );
-    expect(factsState(state).get("codex", "empty-1").origin).toBeUndefined();
+    expect(factsState(state).get("codex", "empty-1").origin).toEqual({
+      status: "unknown",
+      raw_id: "empty-1",
+      confirmed_root: true,
+    });
 
     const loopA = path.join(home, "loop-a");
     const loopB = path.join(home, "loop-b");
@@ -221,11 +239,34 @@ describe("sink folder exclusion in runJob and flush", () => {
       },
       { state, drain: false },
     );
-    expect(factsState(state).get("codex", "loop-1").origin).toEqual({ cwd: loopA });
+    expect(factsState(state).get("codex", "loop-1").origin).toMatchObject({
+      status: "failed",
+      raw_id: "loop-1",
+      cwd: loopA,
+      confirmed_root: true,
+    });
+
+    const pubDir = path.join(home, "open");
+    mkdirSync(pubDir, { recursive: true });
+    for (const sid of ["rel-1", "empty-1", "loop-1"]) {
+      await runJob(
+        {
+          harness: "codex",
+          event: "UserPromptSubmit",
+          argv: ["codex", "UserPromptSubmit"],
+          stdin: JSON.stringify({ session_id: sid, cwd: pubDir, hook_event_name: "UserPromptSubmit", prompt: "hi" }),
+          cwd: pubDir,
+          env: {},
+          at: Date.now() + 1000,
+        },
+        { state, drain: false },
+      );
+    }
 
     const work = fileSink("work", { exclude_folders: ["~/private"] });
     const delivered = await flush(state, [work.cfg], new Outbox(state));
     expect(delivered.work).toBe(0);
+    expect(readJsonl(work.file)).toEqual([]);
   });
 
   it("preserves OpenCode hook-only parent_id without SQLite and routes subagent with its parent", async () => {
@@ -262,6 +303,8 @@ describe("sink folder exclusion in runJob and flush", () => {
 
     expect(childStart.events[0]?.session.parent_id).toBe("oc-parent");
     expect(factsState(state).get("opencode", "oc-child").origin).toEqual({
+      status: "resolved",
+      raw_id: "oc-child",
       cwd: pubDir,
       real_cwd: realpathSync.native(pubDir),
       parent_id: "oc-parent",
@@ -703,5 +746,347 @@ describe("sink folder exclusion in runJob and flush", () => {
       cfgFile,
     );
     await refreshSinks();
+
+    writeConfig(
+      {
+        ...DEFAULT_CONFIG,
+        sinks: [
+          {
+            name: "busy",
+            url: "https://busy.example/",
+            tier: 2,
+            pii: false,
+            well_known_at: new Date(T0 - WELL_KNOWN_MAX_AGE_MS).toISOString(),
+          },
+        ],
+      },
+      cfgFile,
+    );
+    const heldCfg = takeNamedLock(state, "config");
+    expect(heldCfg).not.toBeNull();
+    try {
+      await refreshSinks({
+        now: () => T0,
+        fetchFn: vi.fn(
+          async () =>
+            ({
+              ok: true,
+              status: 200,
+              json: async () => ({ max_tier: 1 }),
+            }) as Response,
+        ) as unknown as typeof fetch,
+      });
+      expect(readConfig(cfgFile).sinks[0]?.max_tier).toBeUndefined();
+    } finally {
+      heldCfg?.();
+    }
+  });
+
+  it("keeps frozen real_cwd excluded even when the original directory is moved aside and replaced by a symlink to /public", async () => {
+    const privParent = path.join(home, "private");
+    const privProject = path.join(privParent, "project");
+    const movedAside = path.join(home, "moved-project");
+    const pubDir = path.join(home, "public");
+    mkdirSync(privProject, { recursive: true });
+    mkdirSync(pubDir, { recursive: true });
+
+    await runJob(
+      {
+        harness: "codex",
+        event: "SessionStart",
+        argv: ["codex", "SessionStart"],
+        stdin: JSON.stringify({
+          session_id: "retarget-real",
+          cwd: privProject,
+          hook_event_name: "SessionStart",
+          source: "startup",
+        }),
+        cwd: privProject,
+        env: {},
+        at: Date.now(),
+      },
+      { state, drain: false },
+    );
+
+    renameSync(privProject, movedAside);
+    symlinkSync(pubDir, privProject, linkType);
+
+    const work = fileSink("work", { exclude_folders: ["~/private"] });
+    const delivered = await flush(state, [work.cfg], new Outbox(state));
+    expect(delivered.work).toBe(0);
+    expect(readJsonl(work.file)).toEqual([]);
+  });
+
+  it("consults an existing pre-upgrade outbox opener before accepting a later hook cwd", async () => {
+    const privDir = path.join(home, "private");
+    const pubDir = path.join(home, "open");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(pubDir, { recursive: true });
+
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "codex", session: "pre-upgrade-1" }, [
+      mkEvent("codex", "pre-upgrade-1", 0, "session.started", { cwd: "~/private" }),
+    ]);
+
+    await runJob(
+      {
+        harness: "codex",
+        event: "UserPromptSubmit",
+        argv: ["codex", "UserPromptSubmit"],
+        stdin: JSON.stringify({
+          session_id: "pre-upgrade-1",
+          cwd: pubDir,
+          hook_event_name: "UserPromptSubmit",
+          prompt: "follow-up",
+        }),
+        cwd: pubDir,
+        env: {},
+        at: Date.now(),
+      },
+      { state, drain: false },
+    );
+
+    const work = fileSink("work", { exclude_folders: ["~/private"] });
+    const delivered = await flush(state, [work.cfg], outbox);
+    expect(delivered.work).toBe(0);
+    expect(readJsonl(work.file)).toEqual([]);
+  });
+
+  it("holds out-of-order OpenCode subagent hooks until delayed session.created establishes ancestry", async () => {
+    const privDir = path.join(home, "restricted");
+    const pubDir = path.join(home, "open");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(pubDir, { recursive: true });
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.created",
+        argv: ["opencode", "session.created"],
+        stdin: JSON.stringify({ sessionID: "oc-root-priv", directory: privDir }),
+        cwd: privDir,
+        env: {},
+        at: Date.now(),
+      },
+      { state, drain: false },
+    );
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.prompt",
+        argv: ["opencode", "session.prompt"],
+        stdin: JSON.stringify({ sessionID: "oc-late-child", directory: pubDir, prompt: "secret task" }),
+        cwd: pubDir,
+        env: {},
+        at: Date.now() + 100,
+      },
+      { state, drain: false },
+    );
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.prompt",
+        argv: ["opencode", "session.prompt"],
+        stdin: JSON.stringify({ sessionID: "oc-late-root", directory: pubDir, prompt: "public task" }),
+        cwd: pubDir,
+        env: {},
+        at: Date.now() + 150,
+      },
+      { state, drain: false },
+    );
+
+    const work = fileSink("work", { exclude_folders: ["~/restricted"] });
+    const outbox = new Outbox(state);
+    expect((await flush(state, [work.cfg], outbox)).work).toBe(0);
+    expect(readJsonl(work.file)).toEqual([]);
+    expect(new Cursors(state, "work").read()["opencode/oc-late-child"]).toBeUndefined();
+    expect(new Cursors(state, "work").read()["opencode/oc-late-root"]).toBeUndefined();
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.created",
+        argv: ["opencode", "session.created"],
+        stdin: JSON.stringify({ sessionID: "oc-late-child", parentID: "oc-root-priv", directory: pubDir }),
+        cwd: pubDir,
+        env: {},
+        at: Date.now() + 200,
+      },
+      { state, drain: false },
+    );
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.created",
+        argv: ["opencode", "session.created"],
+        stdin: JSON.stringify({ sessionID: "oc-late-root", directory: pubDir }),
+        cwd: pubDir,
+        env: {},
+        at: Date.now() + 250,
+      },
+      { state, drain: false },
+    );
+
+    const delivered2 = await flush(state, [work.cfg], outbox);
+    expect(delivered2.work).toBe(2);
+    expect(readJsonl(work.file).every((e) => e.session.id === "oc-late-root")).toBe(true);
+    expect(new Cursors(state, "work").read()["opencode/oc-late-child"]).toBeGreaterThan(0);
+  });
+
+  it("reloads fresh sink exclusions inside drain under the flush lock", async () => {
+    const privDir = path.join(home, "private");
+    const pubDir = path.join(home, "public");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(pubDir, { recursive: true });
+
+    const work = fileSink("work");
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "codex", session: "s-priv" }, [
+      mkEvent("codex", "s-priv", 0, "session.started", { cwd: "~/private" }),
+    ]);
+    outbox.append({ harness: "codex", session: "s-pub" }, [
+      mkEvent("codex", "s-pub", 0, "session.started", { cwd: "~/public" }),
+    ]);
+
+    writeConfig({ ...DEFAULT_CONFIG, sinks: [{ ...work.cfg, exclude_folders: ["~/private"] }] }, cfgFile);
+
+    const delivered = await drain(state, [work.cfg], outbox, undefined, {
+      reloadSinks: () => readConfig(cfgFile).sinks,
+    });
+    expect(delivered?.work).toBe(1);
+    expect(readJsonl(work.file).map((e) => e.session.id)).toEqual(["s-pub"]);
+  });
+
+  it("fails closed when duplicate sink names or colliding cursor filenames include exclude_folders", async () => {
+    const privDir = path.join(home, "private");
+    const pubDir = path.join(home, "public");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(pubDir, { recursive: true });
+
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "codex", session: "s-priv" }, [
+      mkEvent("codex", "s-priv", 0, "session.started", { cwd: "~/private" }),
+    ]);
+    outbox.append({ harness: "codex", session: "s-pub" }, [
+      mkEvent("codex", "s-pub", 0, "session.started", { cwd: "~/public" }),
+    ]);
+
+    const restricted = fileSink("dup", { exclude_folders: ["~/private"] });
+    const unrestricted = { ...fileSink("dup-alt"), cfg: { ...fileSink("dup-alt").cfg, name: "dup" } };
+    const d1 = await flush(state, [restricted.cfg, unrestricted.cfg], outbox);
+    expect(d1.dup).toBe(0);
+    expect(readJsonl(restricted.file)).toEqual([]);
+    expect(readJsonl(unrestricted.file)).toEqual([]);
+    expect(new Cursors(state, "dup").read()).toEqual({});
+
+    const pausedUnrestricted: SinkConfig = {
+      name: "dup-paused",
+      url: "stdout",
+      tier: 1,
+      pii: false,
+      paused: "paused",
+    };
+    const liveRestricted = fileSink("dup-paused", { exclude_folders: ["~/private"] });
+    const d2 = await flush(state, [liveRestricted.cfg, pausedUnrestricted], outbox);
+    expect(d2["dup-paused"]).toBe(0);
+    expect(readJsonl(liveRestricted.file)).toEqual([]);
+
+    const safeA = fileSink("rx:a", { exclude_folders: ["~/private"] });
+    const safeB = fileSink("rx_a");
+    const d3 = await flush(state, [safeA.cfg, safeB.cfg], outbox);
+    expect(d3["rx:a"]).toBe(0);
+    expect(d3.rx_a).toBe(0);
+    expect(readJsonl(safeA.file)).toEqual([]);
+    expect(readJsonl(safeB.file)).toEqual([]);
+    expect(readFileSync(path.join(state, "log"), "utf8")).toContain(
+      "duplicate sink name or cursor collision with exclude_folders",
+    );
+  });
+
+  it("holds colliding raw session IDs (a_b vs a:b) at capture and delivery without leaking events", async () => {
+    const privDir = path.join(home, "private");
+    const pubDir = path.join(home, "public");
+    mkdirSync(privDir, { recursive: true });
+    mkdirSync(pubDir, { recursive: true });
+
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.created",
+        argv: ["opencode", "session.created"],
+        stdin: JSON.stringify({ sessionID: "a_b", directory: pubDir }),
+        cwd: pubDir,
+        env: {},
+        at: Date.now(),
+      },
+      { state, drain: false },
+    );
+    await runJob(
+      {
+        harness: "opencode",
+        event: "session.created",
+        argv: ["opencode", "session.created"],
+        stdin: JSON.stringify({ sessionID: "a:b", directory: privDir }),
+        cwd: privDir,
+        env: {},
+        at: Date.now() + 100,
+      },
+      { state, drain: false },
+    );
+
+    expect(factsState(state).get("opencode", "a_b").origin).toEqual({
+      status: "failed",
+      raw_id: "a_b",
+      reason: "session_id_collision",
+    });
+
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "codex", session: "raw_id" }, [
+      mkEvent("codex", "raw_id", 0, "session.started", { cwd: "~/public" }),
+      mkEvent("codex", "raw:id", 1, "turn.started", { cwd: "~/private" }),
+    ]);
+
+    const w1 = fileSink("w1", { exclude_folders: ["~/private"] });
+    const w2 = fileSink("w2", { exclude_folders: ["~/private"] });
+    const delivered = await flush(state, [w1.cfg, w2.cfg], outbox);
+    expect(delivered.w1).toBe(0);
+    expect(delivered.w2).toBe(0);
+    expect(readJsonl(w1.file)).toEqual([]);
+    expect(readJsonl(w2.file)).toEqual([]);
+    expect(new Cursors(state, "w1").read()["codex/raw_id"]).toBeUndefined();
+    const collisionLogs = readFileSync(path.join(state, "log"), "utf8")
+      .trim()
+      .split("\n")
+      .filter((l) => l.includes("session id collision"));
+    expect(collisionLogs).toHaveLength(1);
+  });
+
+  it("bounds replay excluded event counts to the completeOffset snapshot even when events append concurrently", async () => {
+    const privDir = path.join(home, "private");
+    mkdirSync(privDir, { recursive: true });
+
+    const outbox = new Outbox(state);
+    const ref = { harness: "codex", session: "bounded-1" };
+    outbox.append(ref, [mkEvent("codex", "bounded-1", 0, "session.started", { cwd: "~/private" })]);
+    const endAfterFirst = outbox.completeOffset(ref, 0);
+
+    const origComplete = outbox.completeOffset.bind(outbox);
+    vi.spyOn(outbox, "completeOffset").mockImplementation((r, from) => {
+      const off = origComplete(r, from);
+      if (r.session === "bounded-1" && from === 0) {
+        outbox.append(ref, [mkEvent("codex", "bounded-1", 1, "turn.started", { cwd: "~/private" })]);
+        return endAfterFirst;
+      }
+      return off;
+    });
+
+    const work = fileSink("work", { exclude_folders: ["~/private"] });
+    const excluded: Record<string, number> = {};
+    await flush(state, [work.cfg], outbox, undefined, { excluded });
+    expect(excluded.work).toBe(1);
+    expect(new Cursors(state, "work").read()["codex/bounded-1"]).toBe(endAfterFirst);
   });
 });

@@ -4861,7 +4861,7 @@ describe.skipIf(process.platform === "win32")("at a terminal", () => {
     const folded = lines.slice(1, lines.indexOf(""));
     expect(folded.length).toBeGreaterThan(1);
     for (const l of folded) expect(l).toMatch(/^ {27}[[-]/);
-    expect(folded).toContain(`${" ".repeat(27)}[--backfill DAYS] [--sink URL --tier N]`);
+    expect(folded).toContain(`${" ".repeat(27)}[--sink URL --tier N [--exclude-folder DIR]…]`);
     for (const l of lines) expect(plain(l).length).toBeLessThan(80);
     expect(lines.at(-1)).toBe("  -h, --help  Show help without running the command.");
     // Help wins for a command a program reads, too.

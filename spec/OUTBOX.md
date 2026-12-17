@@ -18,6 +18,7 @@ Under the state directory (`$SESSIONPIPE_STATE`, else `$XDG_STATE_HOME/sessionpi
 |---|---|
 | `outbox/<harness>/<session>.jsonl` | the session's events, one JSON object per line, append-only |
 | `outbox/<harness>/<session>.seq` | the next `session.seq`, as decimal text |
+| `facts/<harness>/<session>.json` | per-session machine facts, including the frozen `origin` record for folder exclusions |
 | `cursors/<sink>.json` | one sink's byte offsets into session files: `{"<harness>/<session>": <offset>}` |
 | `locks/<name>.lock` | a lock: `"<pid> <16 hex>"` |
 | `jobs/<id>.json` | a hook's job for the worker (hook and worker only; not read by anything else); a payload over 1 MiB follows the job's JSON line, after its `\n`, as it came |
@@ -51,6 +52,23 @@ cursor key uses the raw values, not the safe ids.
   events for old ones.
 - **A session lock** (`locks/<safe harness>-<safe session>.lock`) is held while a worker
   appends and drains that session, so two workers never interleave.
+- **Frozen origin (`facts.origin`).** Before redacting and appending a session's first
+  event (live or backfilled), the sender captures an immutable `origin` record under the
+  session lock in `facts/<harness>/<session>.json`:
+  - `status`: `"resolved"` (carries raw `cwd` and resolved `real_cwd`), `"failed"` (carries
+    `reason` and optional `cwd`, when the initial path was invalid, redacted, unresolvable,
+    or collided on `safeId`), or `"unknown"` (initial event had no `cwd`).
+  - `raw_id`: the raw `session.id` that owns the file; a later event with a different raw
+    `session.id` mapping to the same safe id transitions `origin` to `status: "failed"`
+    with `reason: "session_id_collision"`, failing closed for restricted sinks.
+  - `parent_id`: the subagent's parent session id when known.
+  - `confirmed_root`: `false` when a harness whose subagent `parent_id` may arrive on a
+    delayed opener (OpenCode, Antigravity) has not yet delivered an opener or `parent_id`;
+    restricted sinks hold delivery without advancing cursors until an opener confirms a
+    root (`confirmed_root: true`) or supplies `parent_id`.
+  - Once written, `cwd` and `real_cwd` are immutable: delivery uses `real_cwd` directly
+    without re-resolving symlinks, and a later hook cannot replace a `"failed"` or
+    `"unknown"` origin with an allowed directory.
 
 ## 3. Reading
 

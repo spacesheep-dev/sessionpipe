@@ -14,6 +14,7 @@ import {
   machineName,
   Outbox,
   readConfig,
+  safeId,
   stateDir,
   type Tier,
   writeConfig,
@@ -495,7 +496,10 @@ async function runDaemon(out: (s?: string) => void, distDir: string): Promise<vo
   // wait and the machine-wide delivery lock, wherever its token lives.
   const drainTimer = setInterval(() => {
     const sinks = readConfig().sinks.filter((s) => !s.paused);
-    if (sinks.length) void drain(stateDir(), sinks, new Outbox(stateDir())).catch(() => {});
+    if (sinks.length)
+      void drain(stateDir(), sinks, new Outbox(stateDir()), undefined, {
+        reloadSinks: () => readConfig().sinks,
+      }).catch(() => {});
   }, 60_000);
   drainTimer.unref();
   watchFile(controlFile(), { interval: 5000 }, () => {
@@ -674,10 +678,17 @@ export async function channelMain(
  *  new sink at `tier` ("added"). */
 export function adoptSinkToken(url: string, token: string, tier: Tier, file?: string): "kept" | "filled" | "added" {
   const now = file ? readConfig(file) : readConfig();
-  const same = now.sinks.find((x) => x.url.replace(/\/$/, "") === url);
+  const normalizedUrl = url.replace(/\/$/, "");
+  const same = now.sinks.find((x) => x.url.replace(/\/$/, "") === normalizedUrl);
   if (same && (same.token || same.token_in)) return "kept";
   if (same) same.token = token;
-  else now.sinks.push({ name: new URL(url).host, url, tier, pii: false, token });
+  else {
+    const base = new URL(url).host;
+    const taken = new Set(now.sinks.map((x) => safeId(x.name)));
+    let name = base;
+    for (let n = 2; taken.has(safeId(name)); n++) name = `${base}-${n}`;
+    now.sinks.push({ name, url, tier, pii: false, token });
+  }
   if (file) writeConfig(now, file);
   else writeConfig(now);
   return same ? "filled" : "added";

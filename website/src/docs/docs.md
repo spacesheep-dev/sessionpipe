@@ -157,7 +157,8 @@ hook still holds open waits for its end. `install` and `connect` backfill withou
 {{usage replay}}
 
 Sends what's waiting to a sink now, without waiting out a backoff. `--from-start` rewinds the
-sink's cursor first, so everything in the outbox goes again. `--tools all|main|beat` replaces the
+sink's cursor first, so sessions in the outbox not excluded by its current `exclude_folders` rules
+go again. `--tools all|main|beat` replaces the
 sink's tool-event setting for this replay only; the line it prints says how many tool events were
 thinned. Runs under the drain's lock, as `forget` does.
 
@@ -166,8 +167,9 @@ thinned. Runs under the drain's lock, as `forget` does.
 Asks sinks that see the session to delete it (a `session.forgotten` event), then removes it from
 the local outbox and from every sink's cursor, so a session that goes on is sent from its start.
 Sinks whose `exclude_folders` hide that session are skipped by default so `forget` does not reveal
-its session id; pass `--all` to send `session.forgotten` to every sink anyway (for sessions sent
-before an exclusion was added).
+its session id; pass `--all` to send `session.forgotten` to every active sink anyway (for sessions
+sent before an exclusion was added; paused sinks and sinks whose keychain credentials cannot be
+read remain skipped).
 Both wait for a running drain (up to 10 s); past that they change nothing, say so and exit 1.
 
 ### Session names
