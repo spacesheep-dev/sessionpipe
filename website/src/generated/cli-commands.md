@@ -12,7 +12,7 @@
 | `sessionpipe top` | Check | cli | yes | Show a live local terminal dashboard of coding-agent sessions across every harness. |
 | `sessionpipe tail` | Check | cli, mcp | yes | Stream or inspect local events from the machine's outbox as they happen. |
 | `sessionpipe backfill` | Where events go | cli |  | Queue recent historical sessions from installed harnesses into the local outbox. |
-| `sessionpipe forget` | Where events go | cli |  | Delete one session from the local outbox and send a delete notice to every sink. |
+| `sessionpipe forget` | Where events go | cli |  | Delete one session locally and at sinks that see it (pass --all for every sink). |
 | `sessionpipe replay` | Where events go | cli |  | Drain or replay queued events from the local outbox to configured sinks. |
 | `sessionpipe update` | Set up | cli |  | Bring this whole computer up to date now, or toggle the background service's daily update. |
 | `sessionpipe update off` | Set up | cli |  | Disable automatic daily updates in the background control daemon. |

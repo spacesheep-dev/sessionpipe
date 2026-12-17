@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 describe("resolveRealPath and realPath", () => {
-  it("resolves existing paths, symlinks, and triggers/places re-export", () => {
+  it("resolves existing paths, symlinks, empty string, and triggers/places re-export", () => {
     const target = path.join(tmp, "RealDir");
     mkdirSync(target);
     const link = path.join(tmp, "link-dir");
@@ -37,8 +37,35 @@ describe("resolveRealPath and realPath", () => {
     const expected = realpathSync.native(target);
     expect(resolveRealPath(target)).toEqual({ ok: true, path: expected });
     expect(resolveRealPath(link)).toEqual({ ok: true, path: expected });
+    expect(resolveRealPath("")).toEqual({ ok: true, path: realpathSync.native(".") });
     expect(realPath(link)).toBe(expected);
     expect(triggerRealPath).toBe(realPath);
+  });
+
+  it("follows symlinks before resolving .. segments for existing and missing tails", () => {
+    const pkg = path.join(tmp, "real-pkg");
+    const coreDir = path.join(pkg, "core");
+    const cliDir = path.join(pkg, "cli");
+    const links = path.join(tmp, "links");
+    mkdirSync(coreDir, { recursive: true });
+    mkdirSync(cliDir, { recursive: true });
+    mkdirSync(links, { recursive: true });
+    const coreLink = path.join(links, "core-link");
+    symlinkSync(coreDir, coreLink);
+
+    const realPkg = realpathSync.native(pkg);
+    const realCli = realpathSync.native(cliDir);
+    const realCore = realpathSync.native(coreDir);
+
+    expect(resolveRealPath(`${coreLink}${path.sep}..${path.sep}cli`)).toEqual({ ok: true, path: realCli });
+    expect(resolveRealPath(`${coreLink}${path.sep}..${path.sep}missing`)).toEqual({
+      ok: true,
+      path: path.join(realPkg, "missing"),
+    });
+    expect(resolveRealPath(`${coreLink}${path.sep}missing${path.sep}..`)).toEqual({
+      ok: true,
+      path: realCore,
+    });
   });
 
   it("walks up to the nearest existing ancestor on ENOENT and ENOTDIR", () => {

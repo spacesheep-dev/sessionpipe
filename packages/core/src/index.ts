@@ -82,6 +82,8 @@ export {
   readGemini,
 } from "./readers/transcripts.js";
 export {
+  type CaptureSessionOriginInput,
+  captureSessionOrigin,
   createOriginCache,
   MAX_PARENT_DEPTH,
   type OriginCache,

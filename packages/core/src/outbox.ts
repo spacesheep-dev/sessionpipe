@@ -208,24 +208,30 @@ export class Outbox {
     return out.sort((a, b) => b.mtime - a.mtime).map((x) => x.ref);
   }
 
-  /** Read events after byte offset `from`; returns them and the new offset. Lines
-   *  are read whole; a partial trailing line (a write in progress) is left. A read
-   *  takes READ_CHUNK bytes at a time, not the rest of the file: a session file grows
-   *  to tens of MB and a drain takes it in batches of 50. It reads on until the batch
-   *  is full or the file ends, so lines that parse to nothing never stop a drain; one
-   *  line longer than the chunk gets a larger one, up to READ_MAX. */
-  read(ref: OutboxRef, from: number, maxEvents = 500): { events: Event[]; offset: number } {
-    const f = this.file(ref);
-    if (!existsSync(f)) return { events: [], offset: from };
-    const size = statSync(f).size;
-    if (from >= size) return { events: [], offset: from };
-    const fd = openSync(f, "r");
+  private readFrom(
+    ref: OutboxRef,
+    from: number,
+    maxEvents: number,
+    initialChunk: number,
+    throwOnError: boolean,
+    maxOffset?: number,
+  ): { events: Event[]; offset: number } {
+    let fd: number;
     try {
+      fd = openSync(this.file(ref), "r");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT" || !throwOnError) return { events: [], offset: from };
+      throw e;
+    }
+    try {
+      const fileSize = fstatSync(fd).size;
+      const limit = maxOffset !== undefined ? Math.min(fileSize, maxOffset) : fileSize;
+      if (from >= limit) return { events: [], offset: from };
       const events: Event[] = [];
       let offset = from;
-      let chunk = READ_CHUNK;
-      while (events.length < maxEvents && offset < size) {
-        const buf = Buffer.alloc(Math.min(size - offset, chunk));
+      let chunk = initialChunk;
+      while (events.length < maxEvents && offset < limit) {
+        const buf = Buffer.alloc(Math.min(limit - offset, chunk));
         const data = buf.subarray(0, readSync(fd, buf, 0, buf.length, offset));
         // Lines are found and counted in the bytes as read, not in decoded text: a
         // byte that is not UTF-8 (a torn append cut inside a character) decodes to
@@ -245,7 +251,7 @@ export class Outbox {
         offset += used;
         if (used) continue;
         // No whole line in this chunk: a line longer than it, or a write in progress.
-        if (offset + data.length >= size || chunk >= READ_MAX) break;
+        if (offset + data.length >= limit || chunk >= READ_MAX) break;
         chunk *= 2;
       }
       return { events, offset };
@@ -254,44 +260,21 @@ export class Outbox {
     }
   }
 
+  /** Read events after byte offset `from`; returns them and the new offset. Lines
+   *  are read whole; a partial trailing line (a write in progress) is left. A read
+   *  takes READ_CHUNK bytes at a time, not the rest of the file: a session file grows
+   *  to tens of MB and a drain takes it in batches of 50. It reads on until the batch
+   *  is full or the file ends, so lines that parse to nothing never stop a drain; one
+   *  line longer than the chunk gets a larger one, up to READ_MAX. When `maxOffset`
+   *  is given, bytes at or beyond `maxOffset` are not read. */
+  read(ref: OutboxRef, from: number, maxEvents = 500, maxOffset?: number): { events: Event[]; offset: number } {
+    return this.readFrom(ref, from, maxEvents, READ_CHUNK, false, maxOffset);
+  }
+
   /** Read up to `maxEvents` events from byte 0 using an 8 KiB initial chunk, doubling up to
    *  READ_MAX only if line 0 exceeds 8 KiB. Returns [] on ENOENT; rethrows other I/O errors. */
   readHead(ref: OutboxRef, maxEvents = 1): Event[] {
-    let fd: number;
-    try {
-      fd = openSync(this.file(ref), "r");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw e;
-    }
-    try {
-      const size = fstatSync(fd).size;
-      const events: Event[] = [];
-      let offset = 0;
-      let chunk = HEAD_CHUNK;
-      while (events.length < maxEvents && offset < size) {
-        const buf = Buffer.alloc(Math.min(size - offset, chunk));
-        const data = buf.subarray(0, readSync(fd, buf, 0, buf.length, offset));
-        let used = 0;
-        while (events.length < maxEvents) {
-          const nl = data.indexOf(0x0a, used);
-          if (nl < 0) break;
-          const line = data.toString("utf8", used, nl);
-          used = nl + 1;
-          if (!line.trim()) continue;
-          try {
-            events.push(JSON.parse(line) as Event);
-          } catch {}
-        }
-        offset += used;
-        if (used) continue;
-        if (offset + data.length >= size || chunk >= READ_MAX) break;
-        chunk *= 2;
-      }
-      return events;
-    } finally {
-      closeSync(fd);
-    }
+    return this.readFrom(ref, 0, maxEvents, HEAD_CHUNK, true).events;
   }
 
   /** Byte offset past the last complete newline at or after `from`, or `from` if missing,

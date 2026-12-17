@@ -52,6 +52,9 @@ export interface ExcludeChangeResult {
 }
 
 const pathFor = (platform: NodeJS.Platform) => (platform === "win32" ? path.win32 : path.posix);
+const WIN_DRIVE_RE = /^[A-Za-z]:[\\/]/;
+const WIN_UNC_RE = /^\\\\[^\\/]+[\\/][^\\/]+/;
+const HAS_DOTDOT_RE = /(?:^|[\\/])\.\.(?:$|[\\/])/;
 
 // Strip trailing dots and spaces Windows ignores per segment without regex backtracking.
 function untailed(seg: string): string {
@@ -60,9 +63,18 @@ function untailed(seg: string): string {
   return seg.slice(0, end);
 }
 
+function joinRaw(base: string, tail: string, platform: NodeJS.Platform): string {
+  const sep = platform === "win32" ? "\\" : "/";
+  const normalizedTail = platform === "win32" ? tail.replace(/\//g, "\\") : tail;
+  const trimmed = base.endsWith("/") || (platform === "win32" && base.endsWith("\\")) ? base : base + sep;
+  return trimmed + normalizedTail;
+}
+
 export function expandFolder(folder: string, home: string, platform: NodeJS.Platform): string {
-  const P = pathFor(platform);
-  return folder === "~" ? home : /^~[\\/]/.test(folder) ? P.join(home, folder.slice(2)) : folder;
+  if (folder === "~") return home;
+  if (!/^~[\\/]/.test(folder)) return folder;
+  const tail = folder.slice(2);
+  return tail ? joinRaw(home, tail, platform) : home;
 }
 
 export function canonicalFolder(abs: string, home: string, platform: NodeJS.Platform): CanonicalFolder {
@@ -91,8 +103,16 @@ export function isFolderWithin(child: string, parent: string, platform: NodeJS.P
   return r === "" || (r !== ".." && !r.startsWith(`..${P.sep}`) && !P.isAbsolute(r));
 }
 
-export function isFolderPathShape(folder: string): boolean {
-  return folder.startsWith("/") || /^[A-Za-z]:[\\/]/.test(folder) || HOME_RELATIVE_RE.test(folder);
+export function isFolderPathShape(folder: string, platform?: NodeJS.Platform): boolean {
+  if (platform === "win32") {
+    return WIN_DRIVE_RE.test(folder) || WIN_UNC_RE.test(folder) || HOME_RELATIVE_RE.test(folder);
+  }
+  if (platform !== undefined) {
+    return folder.startsWith("/") || folder === "~" || folder.startsWith("~/");
+  }
+  return (
+    folder.startsWith("/") || WIN_DRIVE_RE.test(folder) || WIN_UNC_RE.test(folder) || HOME_RELATIVE_RE.test(folder)
+  );
 }
 
 export function isBroadExcludeFolder(expanded: string, home: string, platform: NodeJS.Platform): boolean {
@@ -112,13 +132,16 @@ export function validateExcludeFolder(
     return { ok: false, error: `folder path is longer than ${MAX_EXCLUDE_FOLDER_LEN} characters` };
   const hidden = hiddenIn(raw);
   if (hidden) return { ok: false, error: hiddenProblem("the folder holds", hidden) };
-  if (/^~(?![\\/]|$)/.test(raw)) return { ok: false, error: "only ~ and ~/... are supported, not ~user" };
+  const badTilde = env.platform === "win32" ? /^~(?![\\/]|$)/ : /^~(?![/]|$)/;
+  if (badTilde.test(raw)) return { ok: false, error: "only ~ and ~/... are supported, not ~user" };
   const P = pathFor(env.platform);
   let expanded: string;
-  if (isFolderPathShape(raw)) {
-    expanded = P.resolve(expandFolder(raw, env.home, env.platform));
+  if (isFolderPathShape(raw, env.platform)) {
+    const rawExpanded = expandFolder(raw, env.home, env.platform);
+    expanded = HAS_DOTDOT_RE.test(rawExpanded) ? rawExpanded : P.resolve(rawExpanded);
   } else if (env.cwd !== undefined) {
-    expanded = P.resolve(env.cwd, raw);
+    const rawExpanded = joinRaw(env.cwd, raw, env.platform);
+    expanded = HAS_DOTDOT_RE.test(rawExpanded) ? rawExpanded : P.resolve(env.cwd, raw);
   } else {
     return { ok: false, error: "folder must be an absolute path or under ~" };
   }
@@ -129,7 +152,7 @@ export function validateExcludeFolder(
 }
 
 export function compileSinkFolderFilter(excludeFolders: unknown, env: FolderEnv): SinkFolderFilter {
-  if (excludeFolders === undefined || excludeFolders === null) return { kind: "none" };
+  if (excludeFolders === undefined) return { kind: "none" };
   if (!Array.isArray(excludeFolders)) return { kind: "invalid", reason: "exclude_folders must be a list of folders" };
   if (excludeFolders.length === 0) return { kind: "none" };
   if (excludeFolders.length > MAX_EXCLUDE_FOLDERS)
@@ -151,16 +174,21 @@ export function compileSinkFolderFilter(excludeFolders: unknown, env: FolderEnv)
   return { kind: "exclude", roots, env };
 }
 
-export function isSessionExcluded(filter: SinkFolderFilter, sessionCwd: string | undefined): ExclusionVerdict {
+export function isSessionExcluded(
+  filter: SinkFolderFilter,
+  sessionCwd: string | undefined,
+  opts?: { readonly real?: boolean },
+): ExclusionVerdict {
   switch (filter.kind) {
     case "none":
       return { excluded: false };
     case "invalid":
       return { excluded: true, reason: "invalid_config" };
     case "exclude": {
-      if (!sessionCwd || !isFolderPathShape(sessionCwd)) return { excluded: true, reason: "unknown_cwd" };
+      if (!sessionCwd || !isFolderPathShape(sessionCwd, filter.env.platform))
+        return { excluded: true, reason: "unknown_cwd" };
       let target = expandFolder(sessionCwd, filter.env.home, filter.env.platform);
-      if (filter.env.resolveRealPath) {
+      if (!opts?.real && filter.env.resolveRealPath) {
         const r = filter.env.resolveRealPath(target);
         if (!r.ok) return { excluded: true, reason: "unresolvable_cwd" };
         target = r.path;
@@ -210,19 +238,21 @@ export function changeExcludeFolders(
     }
 
     if (op === "add") {
+      let resolved = v.expanded;
       if (env.resolveRealPath) {
         const r = env.resolveRealPath(v.expanded);
         if (!r.ok) {
           items.push({ status: "rejected", input: raw, error: `could not resolve path (${r.code})` });
           continue;
         }
+        resolved = r.path;
       }
-      const kind = env.statKind?.(v.expanded) ?? "dir";
+      const kind = env.statKind?.(resolved) ?? "dir";
       if (kind === "file") {
         items.push({ status: "rejected", input: raw, error: "is a file, not a folder" });
         continue;
       }
-      const targetKey = matchKey(v.expanded, env);
+      const targetKey = normalizeFolderPath(resolved, env.platform);
       const existing = next.find((e) => matchKey(expandFolder(e, env.home, env.platform), env) === targetKey);
       if (existing !== undefined) {
         items.push({ status: "already", input: raw, folder: existing });
@@ -236,14 +266,26 @@ export function changeExcludeFolders(
         });
         continue;
       }
-      next.push(v.folder);
+      const folder =
+        env.resolveRealPath && HAS_DOTDOT_RE.test(v.expanded)
+          ? canonicalFolder(resolved, env.home, env.platform)
+          : v.folder;
+      if (folder.length > MAX_EXCLUDE_FOLDER_LEN) {
+        items.push({
+          status: "rejected",
+          input: raw,
+          error: `resolved folder path is longer than ${MAX_EXCLUDE_FOLDER_LEN} characters`,
+        });
+        continue;
+      }
+      next.push(folder);
       changed = true;
       items.push({
         status: "added",
         input: raw,
-        folder: v.folder,
+        folder,
         missing: kind === "missing",
-        broad: isBroadExcludeFolder(v.expanded, env.home, env.platform),
+        broad: isBroadExcludeFolder(resolved, env.home, env.platform),
       });
       continue;
     }

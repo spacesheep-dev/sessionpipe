@@ -241,7 +241,7 @@ export const DOORS: readonly DoorEntry[] = [
     "daemon": false,
     "cli": {
       "name": "install",
-      "usage": "install [{harnesses}] [--machine NAME] [--rename-machine] [--allow-downgrade] [--backfill DAYS] [--sink URL --tier N] [--status-line|--no-status-line]",
+      "usage": "install [{harnesses}] [--machine NAME] [--rename-machine] [--allow-downgrade] [--backfill DAYS] [--sink URL --tier N [--exclude-folder DIR]…] [--status-line|--no-status-line]",
       "group": "Set up",
       "replaces": [],
       "internal": false,
@@ -324,6 +324,15 @@ export const DOORS: readonly DoorEntry[] = [
         "flag": null,
         "secret": false,
         "cli_only": false
+      },
+      {
+        "name": "exclude_folder",
+        "description": "Folders excluded from delivery when configuring `--sink`.",
+        "required": false,
+        "positional": false,
+        "flag": null,
+        "secret": false,
+        "cli_only": false
       }
     ],
     "input_schema": {
@@ -382,6 +391,13 @@ export const DOORS: readonly DoorEntry[] = [
         "status_line": {
           "type": "boolean",
           "description": "Install Claude Code's status line integration."
+        },
+        "exclude_folder": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Folders excluded from delivery when configuring `--sink`."
         }
       }
     },
@@ -1002,8 +1018,8 @@ export const DOORS: readonly DoorEntry[] = [
     "id": "ClientService.Forget",
     "service": "ClientService",
     "method": "Forget",
-    "summary": "Delete one session from the local outbox and send a delete notice to every sink.",
-    "description": "Delete one session from the local outbox and send a delete notice to every sink.",
+    "summary": "Delete one session locally and at sinks that see it (pass --all for every sink).",
+    "description": "Delete one session locally and at sinks that see it (pass --all for every sink).",
     "doors": [
       "cli"
     ],
@@ -1032,7 +1048,7 @@ export const DOORS: readonly DoorEntry[] = [
       },
       {
         "name": "session",
-        "description": "Session identifier to delete locally and at every sink.",
+        "description": "Session identifier to delete locally and at sinks that see it (pass --all for every sink).",
         "required": true,
         "positional": true,
         "flag": null,
@@ -1058,7 +1074,7 @@ export const DOORS: readonly DoorEntry[] = [
         },
         "session": {
           "type": "string",
-          "description": "Session identifier to delete locally and at every sink."
+          "description": "Session identifier to delete locally and at sinks that see it (pass --all for every sink)."
         },
         "all": {
           "type": "boolean",

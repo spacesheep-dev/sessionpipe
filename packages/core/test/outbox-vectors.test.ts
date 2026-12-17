@@ -144,6 +144,31 @@ describe("outbox readHead and completeOffset", () => {
 
     writeFileSync(outbox.dir("notdir"), "file");
     expect(() => outbox.readHead({ harness: "notdir", session: "x" })).toThrow();
+    expect(outbox.read({ harness: "notdir", session: "x" }, 0)).toEqual({ events: [], offset: 0 });
+  });
+
+  it("read respects maxOffset snapshot bounds", () => {
+    const outbox = new Outbox(mkdtempSync(path.join(os.tmpdir(), "sp-outbox-bound-")));
+    const ref = { harness: "codex", session: "bounded" };
+    const l0 = `${JSON.stringify(sampleEvent(0))}\n`;
+    const l1 = `${JSON.stringify(sampleEvent(1))}\n`;
+    const l2 = `${JSON.stringify(sampleEvent(2))}\n`;
+    mkdirSync(outbox.dir("codex"), { recursive: true });
+    writeFileSync(outbox.file(ref), l0 + l1 + l2);
+    const b0 = Buffer.byteLength(l0);
+    const b1 = b0 + Buffer.byteLength(l1);
+    const b2 = b1 + Buffer.byteLength(l2);
+
+    const exact = outbox.read(ref, 0, 500, b1);
+    expect(exact.events.map((e) => e.session.seq)).toEqual([0, 1]);
+    expect(exact.offset).toBe(b1);
+
+    const midLine = outbox.read(ref, 0, 500, b0 + 10);
+    expect(midLine.events.map((e) => e.session.seq)).toEqual([0]);
+    expect(midLine.offset).toBe(b0);
+
+    expect(outbox.read(ref, b1, 500, b1)).toEqual({ events: [], offset: b1 });
+    expect(outbox.read(ref, 0, 500, b2 + 100).events.map((e) => e.session.seq)).toEqual([0, 1, 2]);
   });
 
   it("completeOffset handles O(1) newline tail, partial writes, multi-chunk scans, ENOENT, and I/O errors", () => {

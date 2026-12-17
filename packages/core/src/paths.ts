@@ -51,16 +51,16 @@ export const safeId = (s: string): string =>
  *  existing ancestor on ENOENT/ENOTDIR, and surfaces other errors (ELOOP, EACCES, EPERM) so
  *  callers like privacy filtering can fail closed. */
 export function resolveRealPath(p: string): RealPathResult {
-  const abs = path.resolve(p);
+  const target = p || ".";
   try {
-    return { ok: true, path: realpathSync.native(abs) };
+    return { ok: true, path: realpathSync.native(target) };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") {
-      const parent = path.dirname(abs);
-      if (parent === abs) return { ok: true, path: abs };
+      const parent = path.dirname(target);
+      if (parent === target) return { ok: true, path: path.resolve(target) };
       const res = resolveRealPath(parent);
-      return res.ok ? { ok: true, path: path.join(res.path, path.basename(abs)) } : res;
+      return res.ok ? { ok: true, path: path.join(res.path, path.basename(target)) } : res;
     }
     return { ok: false, code: code ?? "UNKNOWN" };
   }

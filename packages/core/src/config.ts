@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ~/.config/sessionpipe/config.json, mode 0600: the machine's name, the sinks with
 // their tier and token, per-harness switches, the update check, remote titles.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type {
   Config,
@@ -13,6 +13,7 @@ import type {
   UpdateFailure,
   UpdateRecord,
 } from "../gen/config.js";
+import { writeWhole } from "./outbox.js";
 import { configFile, tilde } from "./paths.js";
 
 export type {
@@ -80,7 +81,7 @@ export function assertConfigWritable(file: string = configFile()): void {
 export function writeConfig(c: Config, file: string = configFile()): void {
   assertConfigWritable(file);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o600 });
+  writeWhole(file, `${JSON.stringify(c, null, 2)}\n`);
   if (process.platform !== "win32" && existsSync(file)) {
     try {
       chmodSync(file, 0o600);

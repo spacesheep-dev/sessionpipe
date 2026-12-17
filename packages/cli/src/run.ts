@@ -41,7 +41,6 @@ import {
   Outbox,
   type OutboxRef,
   processAlive,
-  type RecordedOrigin,
   readConfig,
   readHook,
   redactDeep,
@@ -738,7 +737,7 @@ export async function runJob(
       ...(r.session.model ? { model: r.session.model } : {}),
       ...(r.session.effort ? { effort: r.session.effort } : {}),
     };
-    const prevOrigin = (mem.origin as RecordedOrigin | undefined) ?? {};
+    const prevOrigin = (mem.origin as { cwd?: string; real_cwd?: string; parent_id?: string } | undefined) ?? {};
     const nextOrigin: { cwd?: string; real_cwd?: string; parent_id?: string } = { ...prevOrigin };
     let originChanged = false;
     if (!prevOrigin.cwd && cwdRaw) {
