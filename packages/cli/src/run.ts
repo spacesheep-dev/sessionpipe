@@ -428,8 +428,8 @@ function isFreshRelaxLock(state: string): boolean {
   try {
     body = readFileSync(lockFile, "utf8");
     mtimeMs = statSync(lockFile).mtimeMs;
-  } catch {
-    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ENOENT";
   }
   if (Date.now() - mtimeMs > RELAX_LOCK_STALE_MS) return false;
   return processAlive(Number(body.split(" ")[0]));
@@ -1662,7 +1662,9 @@ export async function flush(
     if (excludedDirty) cursors.write(c);
     delivered[sink.name] = sent;
   };
-  await Promise.all(entries.map(drainSink));
+  const settled = await Promise.allSettled(entries.map(drainSink));
+  const failed = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed) throw failed.reason;
   return delivered;
 }
 

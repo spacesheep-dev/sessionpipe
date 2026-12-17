@@ -1535,7 +1535,8 @@ describe("sink exclude CLI", () => {
     expect(existsSync(outbox.file({ harness: "opencode", session: "a_b" }))).toBe(true);
     expect(rx.requests.filter((r) => r.method === "POST")).toHaveLength(0);
 
-    const rForeign = await run(["sink", "exclude", "work", "add", "C:\\private"]);
+    const foreignInput = process.platform === "win32" ? "/private" : "C:\\private";
+    const rForeign = await run(["sink", "exclude", "work", "add", foreignInput]);
     expect(rForeign.code).toBe(2);
     expect(readConfig(cfgFile).sinks.find((s) => s.name === "work")?.exclude_folders).toEqual(["~/private"]);
 

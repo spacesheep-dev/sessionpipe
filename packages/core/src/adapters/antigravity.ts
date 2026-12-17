@@ -241,7 +241,8 @@ export function agPath(p: unknown): string | null {
   if (/^file:/i.test(s)) {
     try {
       const u = new URL(s);
-      const rawMatch = /^file:\/\/(?:localhost)?(\/[^?#]*)/i.exec(s);
+      if (u.hostname && u.hostname.toLowerCase() !== "localhost") return null;
+      const rawMatch = /^file:(?:\/\/(?:localhost)?)?(\/[^?#]*)/i.exec(s);
       s = decodeURIComponent(rawMatch ? (rawMatch[1] as string) : u.pathname);
     } catch {
       return null;

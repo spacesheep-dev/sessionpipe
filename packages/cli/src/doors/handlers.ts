@@ -104,7 +104,9 @@ export function sanitizeSinks(sinks: readonly SinkConfig[]) {
       ...(headerNames.length ? { header_names: headerNames } : {}),
       ...(s.tools ? { tools: s.tools } : {}),
       ...(s.paused ? { paused: s.paused } : {}),
-      ...(Array.isArray(s.exclude_folders) && s.exclude_folders.length
+      ...(Array.isArray(s.exclude_folders) &&
+      s.exclude_folders.length &&
+      s.exclude_folders.every((x) => typeof x === "string")
         ? { exclude_folders: [...s.exclude_folders] }
         : {}),
       ...(filter.kind === "invalid" ? { exclude_folders_error: filter.reason } : {}),
