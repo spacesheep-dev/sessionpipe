@@ -49,7 +49,9 @@ default) sends every one; `main` sends the main thread's as they happen and a su
 calls at most one per session per minute (and the one that answers its permission prompt); `beat`
 thins the main thread's the same way. Left unset, a sink sends what the receiver's well-known file
 asks for (`tools`), read again once a day, so a receiver that meters requests gets `main` without
-anyone touching the machine. `replay --tools all` sends every one once. The local outbox keeps
+anyone touching the machine. Repeatable `--exclude-folder <dir>` holds sessions started under
+those folders (and their subagents) out of this sink while other sinks and the local outbox keep
+everything. `replay --tools all` sends every one once. The local outbox keeps
 every event either way. A receiver also gets at most one request a second from the machine, with
 everything that piled up meanwhile in it.
 
@@ -75,7 +77,16 @@ sessionpipe sink add otlp:https://otlp.datadoghq.com \
 
 {{usage sink list}}
 
-The sinks on this machine.
+The sinks on this machine, including any excluded folders.
+
+{{usage sink exclude}}
+
+Lists or changes the local `exclude_folders` list on an existing sink (`add <dir>…`,
+`remove <dir>…`, or `clear`). Sessions started under an excluded folder, their subagents, and
+sessions whose starting folder cannot be determined stay silent to that sink; other sinks and the
+local outbox are unaffected. Removing an exclusion sweeps the sink's cursors over already-excluded
+sessions first so past history does not flood the sink unless you run `sessionpipe replay --sink <name> --from-start`.
+Requires `sessionpipe >= 0.23.0` on every client reading `config.json`.
 
 {{usage sink remove}}
 
@@ -152,8 +163,11 @@ thinned. Runs under the drain's lock, as `forget` does.
 
 {{usage forget}}
 
-Asks every sink to delete one session (a `session.forgotten` event), then removes it from the
-local outbox and from every sink's cursor, so a session that goes on is sent from its start.
+Asks sinks that see the session to delete it (a `session.forgotten` event), then removes it from
+the local outbox and from every sink's cursor, so a session that goes on is sent from its start.
+Sinks whose `exclude_folders` hide that session are skipped by default so `forget` does not reveal
+its session id; pass `--all` to send `session.forgotten` to every sink anyway (for sessions sent
+before an exclusion was added).
 Both wait for a running drain (up to 10 s); past that they change nothing, say so and exit 1.
 
 ### Session names

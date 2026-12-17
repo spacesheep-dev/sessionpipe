@@ -576,10 +576,46 @@ describe("sink exclude CLI", () => {
   it("formatReplayLine formats delivered, thinned, and excluded counts", () => {
     expect(formatReplayLine("rx", 1)).toBe("  rx: 1 event delivered");
     expect(formatReplayLine("rx", 2, 1, 1)).toBe(
-      "  rx: 2 events delivered, 1 tool event thinned (--tools all sends every one), 1 session excluded",
+      "  rx: 2 events delivered, 1 tool event thinned (--tools all sends every one), 1 event in excluded folders skipped",
     );
     expect(formatReplayLine("rx", 0, 3, 2)).toBe(
-      "  rx: 0 events delivered, 3 tool events thinned (--tools all sends every one), 2 sessions excluded",
+      "  rx: 0 events delivered, 3 tool events thinned (--tools all sends every one), 2 events in excluded folders skipped",
     );
+  });
+
+  it("replay --from-start reports events skipped in excluded folders", async () => {
+    const priv = path.join(home, "priv");
+    const pub = path.join(home, "pub");
+    const outFile = path.join(home, "out.jsonl");
+    mkdirSync(priv, { recursive: true });
+    mkdirSync(pub, { recursive: true });
+    writeConfig(
+      {
+        sinks: [{ name: "file", url: `file:${outFile}`, tier: 2, pii: false, exclude_folders: ["~/priv"] }],
+        harnesses: {},
+      },
+      cfgFile,
+    );
+    const outbox = new Outbox(state);
+    outbox.append({ harness: "claude-code", session: "s-priv" }, [
+      makeEvent(
+        { type: "session.started", harnessEvent: "SessionStart", data: { source: "startup" } },
+        { harness: { name: "claude-code" }, session: { id: "s-priv", seq: 0, machine: "m", cwd: "~/priv" } },
+      ),
+      makeEvent(
+        { type: "turn.started", harnessEvent: "UserPromptSubmit", data: {} },
+        { harness: { name: "claude-code" }, session: { id: "s-priv", seq: 1, machine: "m", cwd: "~/priv" } },
+      ),
+    ]);
+    outbox.append({ harness: "claude-code", session: "s-pub" }, [
+      makeEvent(
+        { type: "session.started", harnessEvent: "SessionStart", data: { source: "startup" } },
+        { harness: { name: "claude-code" }, session: { id: "s-pub", seq: 0, machine: "m", cwd: "~/pub" } },
+      ),
+    ]);
+
+    const r = await run(["replay", "--sink", "file", "--from-start"]);
+    expect(r.code).toBe(0);
+    expect(r.text).toContain("file: 1 event delivered, 2 events in excluded folders skipped");
   });
 });

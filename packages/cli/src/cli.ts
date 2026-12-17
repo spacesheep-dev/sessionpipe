@@ -1523,7 +1523,7 @@ async function forget(): Promise<void> {
 export function formatReplayLine(name: string, delivered: number, thinned = 0, excluded = 0): string {
   const parts = [`${delivered} event${delivered === 1 ? "" : "s"} delivered`];
   if (thinned) parts.push(`${thinned} tool event${thinned === 1 ? "" : "s"} thinned (--tools all sends every one)`);
-  if (excluded) parts.push(`${excluded} session${excluded === 1 ? "" : "s"} excluded`);
+  if (excluded) parts.push(`${excluded} event${excluded === 1 ? "" : "s"} in excluded folders skipped`);
   return `  ${name}: ${parts.join(", ")}`;
 }
 
@@ -1553,8 +1553,9 @@ async function replay(): Promise<void> {
       }
     }
     const thinned: Record<string, number> = {};
-    const d = await flush(state, sinks, outbox, undefined, { force: true, thinned });
-    for (const [k, v] of Object.entries(d)) out(formatReplayLine(k, v, thinned[k] ?? 0));
+    const excluded: Record<string, number> = {};
+    const d = await flush(state, sinks, outbox, undefined, { force: true, thinned, excluded });
+    for (const [k, v] of Object.entries(d)) out(formatReplayLine(k, v, thinned[k] ?? 0, excluded[k] ?? 0));
   } finally {
     release();
   }
