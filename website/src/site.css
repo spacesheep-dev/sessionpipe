@@ -955,7 +955,8 @@ button.copy:active {
   scrollbar-width: none;
 }
 .installer .cmd button.copy {
-  min-width: 56px;
+  /* Reserve the checkmark and “Copied” before copy.js adds them. */
+  min-width: 80px;
 }
 .installer .cmd code::-webkit-scrollbar {
   display: none;
@@ -2637,8 +2638,24 @@ details > p {
 .home .dl-meta a:hover {
   color: var(--fg);
 }
+.home .devices {
+  margin: 40px 0 0;
+}
+.home .devices img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--r-stage);
+}
+.home .devices figcaption {
+  margin: 16px auto 0;
+  max-width: 72ch;
+  color: var(--fg2);
+  text-align: center;
+  font-size: 14px;
+}
 /* the window: a title bar with three graphite lights and the caption as its title, the
-   board under it, cut by the stage's edge */
+   whole board underneath so the reply controls stay visible */
 .home .gui-shots {
   margin: clamp(40px, 5vw, 64px) 0 0;
 }
@@ -2651,9 +2668,6 @@ details > p {
   box-shadow:
     0 0 0 1px var(--line-strong),
     var(--shadow-window);
-}
-.home .gui-shots figure:not(.phone) {
-  max-height: clamp(240px, 34vw, 470px);
 }
 .home :is(.gui-shots, .shot-hero, .band) figure:not(.phone) figcaption {
   position: relative;

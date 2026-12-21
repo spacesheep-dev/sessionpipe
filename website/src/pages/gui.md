@@ -7,7 +7,7 @@ A separate open-source project ([repository](https://github.com/spacesheep-dev/s
 ## What it does
 
 - **One live board.** Every session, grouped in the order you would look: needs you, working, stale, idle, done.
-- **Connect, group & folder.** Nest related sessions and subagents under one parent across harnesses, group by project, and organize active work into synced custom folders with color dots.
+- **Project shelves.** Star a project to see four sessions. Show more reveals the rest. Fold a shelf and the decisions strip still shows what needs you. Start a session with the shelf's + and choose whether to quote excerpts. Drag to move a session, with Undo. Choose Focus under Session list in Settings to see one project at a time.
 - **Track usage across agents.** Watch live 5-hour and weekly quota windows and reset countdowns for Claude Code, Codex, and Antigravity in one view, in the sidebar footer, and inside New session.
 - **Answer in place.** A session reads as a chat: allow or deny the open prompt, send the next message, attach images, stop a turn.
 - **Read beside the board.** Open any session in a resizable split panel beside the board with independent scrolling and tabs.
@@ -29,9 +29,9 @@ The same UI in a Tauri 2 app on the system's own web view. It connects to the re
 | Linux, x86-64 | [.deb]({{gui:deb}}) · [AppImage]({{gui:appimage}}) |
 | Anything with Node 22.12 or 20.19, Windows included | npm, below |
 
-## On your phone
+## On your phone or tablet
 
-The same app at phone size, served by your computer. Scan the QR code sessionpipe-gui prints and the board is there. Sending needs https and a passkey: the same Wi-Fi with the GUI's own certificate (`--tls`), or Tailscale from anywhere. Add it to your home screen and it opens like an app. A native iPhone build runs in the simulator; it isn't released yet.
+On iPhone and Android, tap a session to read it. On a wider screen, such as an iPad or an unfolded iPhone Duo, the list sits beside the chat. Your computer serves the page. Scan the QR code sessionpipe-gui prints and the board is there. Sending needs https and a passkey: the same Wi-Fi with the GUI's own certificate (`--tls`), or Tailscale from anywhere. Add it to your home screen and it opens like an app. A native iPhone build runs in the simulator; it isn't released yet.
 
 ## Install with npm
 

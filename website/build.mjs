@@ -325,7 +325,7 @@ function page({ title, description, body: html, pathname, edit, license, jsonld 
     if (p === "/gui/" || p.startsWith("/gui/"))
       return [
         "/og/gui.png",
-        "sessionpipe-gui: connect and folder sessions across coding agents, track Antigravity, Claude Code and Codex usage, and answer prompts from your laptop or phone.",
+        "sessionpipe-gui: group sessions by project, track Antigravity, Claude Code and Codex usage, and answer prompts from your laptop or phone.",
       ];
     if (p.startsWith("/protocol/") || p.startsWith("/schema/"))
       return [
@@ -849,7 +849,7 @@ const phones = {
   phone: [
     "phone-board",
     [390, 780],
-    "The sessionpipe-gui board on a phone, demo data: the session that needs you first, then the ones working.",
+    "The sessionpipe-gui board on a phone, demo data: three sessions that need you, then the ones working.",
     "Board · phone",
   ],
   "phone-session": [
@@ -865,6 +865,11 @@ const guiPhone = (key) => {
     ? `<figure class="phone"><figcaption>${caption} · ${gui.version}, demo data</figcaption>${guiPicture(name, widths, [390, 664], "280px", alt)}</figure>`
     : "";
 };
+const deviceSizes = "(max-width: 720px) calc(100vw - 40px), (max-width: 1120px) calc(100vw - 64px), 1056px";
+const guiDevices = () =>
+  hasPair("devices", 1200)
+    ? `<figure class="devices" data-reveal>${guiPicture("devices", [1200, 2400], [1200, 845], deviceSizes, "The same deploy request on eight screens. On wider screens the project shelves sit beside the chat.")}<figcaption>Top row · iPhone, Android and iPad in portrait and landscape.<br>Bottom row · iPhone Duo on the outer screen, on the inner screen, in landscape and in Split View.</figcaption></figure>`
+    : "";
 // The showcase: a short loop of the board in use, one recording per scheme. showcase.js plays the
 // shown one while it is on screen (the other never loads); each one's poster is its first frame,
 // so without the script, or with reduced motion, the window holds a still.
@@ -872,7 +877,7 @@ const guiShowcase = () => {
   if (!["light", "dark"].every((t) => hasGui(`showcase-${t}.mp4`) && hasGui(`showcase-${t}-2400.webp`))) return "";
   const video = (t) =>
     `<video class="on-${t}" muted loop playsinline preload="none" poster="/gui/showcase-${t}-2400.webp" width="1200" height="750"><source src="/gui/showcase-${t}.mp4" type="video/mp4"></video>`;
-  return `<figure class="board showcase"><figcaption>sessionpipe-gui ${gui.version} · demo data</figcaption><div class="screen" role="img" aria-label="sessionpipe-gui in use, demo data: the board updating live, a session that needs you opened with Allow and Deny, a search across transcripts, the inbox.">${video("light")}${video("dark")}</div></figure>`;
+  return `<figure class="board showcase"><figcaption>sessionpipe-gui ${gui.version} · demo data</figcaption><div class="screen" role="img" aria-label="sessionpipe-gui in use, demo data: a request arrives on the board. Open it from Decisions, see Allow and Deny, search transcripts and start a session from a project.">${video("light")}${video("dark")}</div></figure>`;
 };
 // The tour on /gui/: one band per view, its words beside its window, sides alternating. A view
 // whose stills aren't in public/gui/ is left out.
@@ -882,21 +887,21 @@ const tour = [
     [1200, 750],
     "Manage Agent Skills across harnesses and devices",
     "Keep one canonical library under ~/.agents/skills, organize local or Git-backed collections, link skills across Claude Code, Codex, Gemini CLI, Antigravity and Cursor, and push signed updates to every paired machine — with a fresh passkey confirm whenever a bundle carries scripts or executables.",
-    "The Skills page, demo data: collections strip, skill cards with harness badges, and the detail inspector showing local harness links and the paired-devices sync matrix.",
+    "The Skills page, demo data: the Code Review skill, its collections and the agents linked to it on this computer.",
   ],
   [
     "organize",
     [1200, 750],
-    "Connect, group and folder sessions",
-    "Drag any session onto another — or press M — to connect related work across agents and machines into one tree. Group automatically by project, pin priority runs, and organize active work into custom folders with color dots synced to your phone and iPad.",
-    "The sidebar and board, demo data: nested multi-agent sessions inside custom folders, project groups, and the Move to folder and Move under menu.",
+    "Give each project a shelf",
+    "Star a project to see up to four sessions. Choose Show more for the rest, or fold the shelf. The decisions strip takes you straight to each open question. Use + to start a session in the project folder and choose which excerpts to quote. Drag sessions between projects or under a parent. Undo reverses the move. For one project at a time, choose Focus in Settings under Session list.",
+    "Three open decisions above the search-api, billing and mobile shelves. Each question names its project and session.",
   ],
   [
     "usage",
     [1200, 750],
     "Track usage across every agent",
     "Watch live 5-hour and weekly quota windows and reset countdowns for Claude Code, Codex and Antigravity in one view — plus a live glance line in the sidebar footer and pool-aware quota hints inside New session.",
-    "The Usage page, demo data: live subscription quota bars and reset timers for Antigravity, Codex and Claude Code.",
+    "The Usage page, demo data: remaining Claude quotas and reset times for accounts on two computers.",
   ],
   [
     "session",
@@ -914,7 +919,7 @@ const tour = [
   ],
   [
     "inbox",
-    [1200, 353],
+    [1200, 354],
     "Everything that needs you",
     "Every open permission, question and error from every machine, newest first. A toast tells you about each new one while you're elsewhere in the app.",
     "The inbox, demo data: open prompts from every machine.",
@@ -945,7 +950,8 @@ const guiTour = () => {
   const body = withMarks(withGui(pagePartials(read("website/src/pages/gui.html")), "gui.html"), "gui.html")
     .replace("{{showcase}}", () => (guiShowcase() || guiBoard()) + guiPhone("phone"))
     .replace("{{tour}}", guiTour)
-    .replace("{{phones}}", () => guiPhone("phone") + guiPhone("phone-session"));
+    .replace("{{phones}}", () => guiPhone("phone") + guiPhone("phone-session"))
+    .replace("{{devices}}", guiDevices);
   write(
     "/gui/",
     page({
