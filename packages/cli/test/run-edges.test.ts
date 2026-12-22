@@ -161,6 +161,7 @@ describe("runJob with a harness that says little", () => {
         expect(logged()).toMatch(/fake Stop: nothing/);
         expect(factsState(tmp).get("fake", "s1")).toEqual({
           harness_version: "1.2.3",
+          origin: { status: "unknown", raw_id: "s1", confirmed_root: true },
           session: { branch: "dev", title: "t" },
         });
         // The next event carries what was learned: the version on the harness block, no cwd at all.

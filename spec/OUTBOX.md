@@ -18,6 +18,7 @@ Under the state directory (`$SESSIONPIPE_STATE`, else `$XDG_STATE_HOME/sessionpi
 |---|---|
 | `outbox/<harness>/<session>.jsonl` | the session's events, one JSON object per line, append-only |
 | `outbox/<harness>/<session>.seq` | the next `session.seq`, as decimal text |
+| `facts/<harness>/<session>.json` | per-session machine facts, including the frozen `origin` record for folder exclusions |
 | `cursors/<sink>.json` | one sink's byte offsets into session files: `{"<harness>/<session>": <offset>}` |
 | `locks/<name>.lock` | a lock: `"<pid> <16 hex>"` |
 | `jobs/<id>.json` | a hook's job for the worker (hook and worker only; not read by anything else); a payload over 1 MiB follows the job's JSON line, after its `\n`, as it came |
@@ -50,7 +51,25 @@ cursor key uses the raw values, not the safe ids.
   on from where it was, so a receiver's `(harness, session id, seq)` dedup never takes new
   events for old ones.
 - **A session lock** (`locks/<safe harness>-<safe session>.lock`) is held while a worker
-  appends and drains that session, so two workers never interleave.
+  writes facts and appends to that session (draining runs without holding the session lock,
+  under `flush`), so two workers never interleave.
+- **Frozen origin (`facts.origin`).** Before redacting and appending a session's first
+  event (live or backfilled), the sender captures an immutable `origin` record under the
+  session lock in `facts/<harness>/<session>.json`:
+  - `status`: `"resolved"` (carries raw `cwd` and resolved `real_cwd`), `"failed"` (carries
+    `reason` and optional `cwd`, when the initial path was invalid, redacted, unresolvable,
+    or collided on `safeId`), or `"unknown"` (initial event had no `cwd`).
+  - `raw_id`: the raw `session.id` that owns the file; a later event with a different raw
+    `session.id` mapping to the same safe id transitions `origin` to `status: "failed"`
+    with `reason: "session_id_collision"`, failing closed for restricted sinks.
+  - `parent_id`: the subagent's parent session id when known.
+  - `confirmed_root`: `false` when a harness whose subagent `parent_id` may arrive on a
+    delayed opener (OpenCode, Antigravity) has not yet delivered an opener or `parent_id`;
+    restricted sinks hold delivery without advancing cursors until an opener confirms a
+    root (`confirmed_root: true`) or supplies `parent_id`.
+  - Once written, `cwd` and `real_cwd` are immutable: delivery uses `real_cwd` directly
+    without re-resolving symlinks, and a later hook cannot replace a `"failed"` or
+    `"unknown"` origin with an allowed directory.
 
 ## 3. Reading
 
@@ -73,11 +92,27 @@ stray file that is not `.jsonl` is skipped.
 
 ## 4. Cursors
 
-One file per sink. The map moves **only when the sink acknowledged** a batch (a 2xx). It
-is written whole to `<file>.<pid>.tmp` and renamed into place. A missing file, one cut off
-mid-write, or one holding anything but an object reads as an empty map, never as "past
-anything". A failed delivery re-reads the same bytes; a crash between the append and the
-cursor move loses nothing, because the next drain re-reads.
+One file per sink. The map moves **only when the sink acknowledged** a batch (a 2xx),
+except for tool events thinned for that sink (`--tools main|beat`) and sessions excluded by
+that sink's local `exclude_folders` list ([PROTOCOL.md §4](PROTOCOL.md#4-event-vocabulary)). It is written whole to
+`<file>.<pid>.tmp` and renamed into place. A missing file, one cut off mid-write, or one
+holding anything but an object reads as an empty map, never as "past anything". A failed
+delivery re-reads the same bytes; a crash between the append and the cursor move loses
+nothing, because the next drain re-reads.
+
+For a session excluded on a sink, the drain advances that sink's cursor past the session's
+bytes without a transport 2xx, subject to three rules:
+
+- The cursor advances only to a complete `\n`-terminated line boundary (`completeOffset`),
+  never past a partial trailing write in progress.
+- Excluded cursor advances are tracked independently of in-flight delivery batches and are
+  committed even when an unrelated allowed batch fails and retries.
+- Before weakening or removing an exclusion on a sink, the client sweeps any unread
+  excluded backlog under the `flush` lock so previously excluded history is not delivered
+  unless the person explicitly replays from the start.
+
+Cursors do not advance when `exclude_folders` is invalid (delivery is held) or when a
+subagent's `parent_id` is transiently unresolved (held until the parent arrives).
 
 ## 5. Locks
 
@@ -89,7 +124,9 @@ down. The release deletes the file only while it still holds this taker's conten
 lock taken over cannot be wiped by its old holder. `processAlive(pid)`: a pid that cannot
 be read counts as running, and the age rule decides.
 
-Named locks today: `flush` (the drain, and `prune`), and one per session (§2).
+Named locks today: `flush` (the drain, `prune`, `replay`, `forget`, and exclusion updates),
+`config` (serialized `config.json` read-modify-write mutations), `relax` (append barrier
+held while relaxing exclusions and sweeping excluded cursors), and one per session (§2).
 
 ## 6. Pruning
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ~/.config/sessionpipe/config.json, mode 0600: the machine's name, the sinks with
 // their tier and token, per-harness switches, the update check, remote titles.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type {
   Config,
@@ -80,11 +80,20 @@ export function assertConfigWritable(file: string = configFile()): void {
 export function writeConfig(c: Config, file: string = configFile()): void {
   assertConfigWritable(file);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o600 });
-  if (process.platform !== "win32" && existsSync(file)) {
+  const beside = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(beside, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o600 });
+    if (process.platform !== "win32") {
+      try {
+        chmodSync(beside, 0o600);
+      } catch {}
+    }
+    renameSync(beside, file);
+  } catch (e) {
     try {
-      chmodSync(file, 0o600);
+      unlinkSync(beside);
     } catch {}
+    throw e;
   }
 }
 

@@ -108,7 +108,12 @@ describe("the worker", () => {
     await workerMain(argv(DRAIN_ARG));
     expect(runJob).not.toHaveBeenCalled();
     const life = { deadline: expect.any(Number), handoff: expect.any(Function) };
-    expect(drain).toHaveBeenCalledWith(tmp, [], expect.anything(), undefined, life);
+    expect(drain).toHaveBeenCalledWith(tmp, [], expect.anything(), undefined, {
+      ...life,
+      reloadSinks: expect.any(Function),
+    });
+    const drainOpts = vi.mocked(drain).mock.calls[0]?.[4] as { reloadSinks?: () => unknown } | undefined;
+    expect(drainOpts?.reloadSinks?.()).toEqual([]);
     expect(sweepJobs).toHaveBeenCalledWith(tmp, undefined, undefined, undefined, life);
     vi.mocked(drain).mockRejectedValue(new Error("boom"));
     await expect(workerMain(argv(DRAIN_ARG))).resolves.toBeUndefined();
