@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { homeDir } from "../paths.js";
 import { ends, parseLines, recentFiles, scanLines } from "../readers/files.js";
+import { stripCredentials } from "../readers/git.js";
 import { codexInjected, codexWords, readCodex } from "../readers/transcripts.js";
 import type { DataOf, HarnessAccount } from "../types.js";
 import { installClaudeShaped, installedClaudeShaped, uninstallClaudeShaped, writeBack } from "./claude-shaped.js";
@@ -641,7 +642,7 @@ export function codexFacts(file: string): SessionFacts {
     if (p.cwd) out.cwd = p.cwd;
     if (p.cli_version) out.harness_version = String(p.cli_version);
     if (p.git?.branch) out.branch = p.git.branch;
-    if (p.git?.repository_url) out.repo = String(p.git.repository_url).replace(/\/\/[^/@]*@/, "//");
+    if (p.git?.repository_url) out.repo = stripCredentials(String(p.git.repository_url));
   }
   if (boundary) {
     const h = H.findIndex(boundary);
