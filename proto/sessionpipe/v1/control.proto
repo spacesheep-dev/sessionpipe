@@ -440,8 +440,9 @@ message ControlCommand {
     min_items: 1
     max_items: 10
   }];
-  // start only: the level the new session runs at, at most the machine's mode. Send
-  // it only to a machine whose hello advertises it for the harness (`start`).
+  // start, prompt: the level the session or turn runs at, at most the machine's mode (and,
+  // on a prompt, never wider than the session's recorded level). Send it only to a machine
+  // whose hello advertises it for the harness (`start`).
   StartPermission permission = 14;
   // start only: the model the harness runs, passed as one argument: never a leading dash. As
   // `permission`: only when advertised.
@@ -505,6 +506,10 @@ message ControlCommand {
   bool skill_overwrite = 28;
   // skill remove: also delete the canonical skill folder in ~/.agents/skills.
   bool skill_remove_canonical = 29;
+  // start, cancel: the owning agent's id. On `start`, marks the new session as owned by
+  // this agent and injects `SESSIONPIPE_AGENT_ID` into every run of that session. On
+  // `cancel` (session `sessionpipe:agent`), stops every active run owned by this agent.
+  string agent_id = 30 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
 }
 
 // A day grant's signed string: a passkey vouches for a device key for ≤ 24 h.

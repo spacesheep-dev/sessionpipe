@@ -518,7 +518,7 @@ message LocalRefusedReply {
     (google.api.field_behavior) = REQUIRED,
     (buf.validate.field).string.const = "refused"
   ];
-  // Refusal code (`ask_off`, `harness`, `folder`, `depth`, `loop`, `start_limit`, `bad_fields`).
+  // Refusal code (`ask_off`, `harness`, `folder`, `scope`, `depth`, `loop`, `start_limit`, `bad_fields`).
   string code = 2 [(google.api.field_behavior) = REQUIRED];
   // Plain-language explanation of the refusal.
   string detail = 3 [(google.api.field_behavior) = REQUIRED];

@@ -418,6 +418,7 @@ function eventAttributes(e: Event, p: ReturnType<typeof eventParts>): OtlpKeyVal
   pushAttr(attrs, "sessionpipe.session.parent_id", s.parent_id);
   pushAttr(attrs, "sessionpipe.session.launched_by", s.launched_by);
   pushAttr(attrs, "sessionpipe.session.delegated_by", s.delegated_by);
+  pushAttr(attrs, "sessionpipe.session.agent_id", s.agent_id);
   pushAttr(attrs, "sessionpipe.privacy.pii", p.privacy.pii);
   if (Array.isArray(p.privacy.rulesets) && p.privacy.rulesets.length)
     pushAttr(attrs, "sessionpipe.privacy.rulesets", p.privacy.rulesets);

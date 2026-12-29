@@ -693,10 +693,14 @@ describe.runIf(WRITE)("write control vectors", () => {
       start(undefined, { permission: "bypassPermissions" }),
     );
     await optionShape("permission-not-string", "A permission of null.", start(undefined, { permission: null }));
-    await optionShape("permission-on-prompt", "Only a start carries a permission.", commandStr({ permission: "safe" }));
+    await optionShape(
+      "permission-on-permission-answer",
+      "Only a start or a prompt carries a permission.",
+      commandStr({ kind: "permission.answer", text: undefined, for: "perm-1", decision: "deny", permission: "safe" }),
+    );
     await optionShape(
       "permission-on-cancel",
-      "Only a start carries a permission.",
+      "Only a start or a prompt carries a permission.",
       commandStr({ kind: "cancel", text: undefined, permission: "read" }),
     );
     await optionShape(
@@ -1197,6 +1201,59 @@ describe.runIf(WRITE)("write control vectors", () => {
       },
     ];
 
+    // --- agent ownership and dynamic per-turn permission narrowing: 172–178 ---
+    const agentOwnership: Vector[] = [];
+    {
+      const av = (name: string, description: string, s: SignedCommand, expect: Vector["expect"]) =>
+        agentOwnership.push({ name, description, input: { signed: s, ...base() }, expect });
+      av(
+        "valid-prompt-with-permission",
+        "A prompt carrying a narrower per-turn permission level.",
+        await signed(pk, day, commandStr({ permission: "read" })),
+        { ok: true, via: "grant", kind: "prompt" },
+      );
+      av(
+        "valid-start-with-agent-id",
+        "A new session owned by an agent id.",
+        await signed(pk, day, start(undefined, { agent_id: "chief-of-staff" })),
+        { ok: true, via: "grant", kind: "start" },
+      );
+      av(
+        "valid-cancel-agent",
+        "An agent-wide cancel naming sessionpipe:agent and an agent_id.",
+        await signed(
+          pk,
+          day,
+          commandStr({ kind: "cancel", session: "sessionpipe:agent", text: undefined, agent_id: "agt_01j9abc123" }),
+        ),
+        { ok: true, via: "grant", kind: "cancel" },
+      );
+      av(
+        "cancel-agent-missing-id",
+        "Cancelling sessionpipe:agent requires an agent_id.",
+        await signed(pk, day, commandStr({ kind: "cancel", session: "sessionpipe:agent", text: undefined })),
+        { ok: false, code: "bad_fields" },
+      );
+      av(
+        "cancel-agent-wrong-session",
+        "A cancel with agent_id must name sessionpipe:agent.",
+        await signed(pk, day, commandStr({ kind: "cancel", text: undefined, agent_id: "chief-of-staff" })),
+        { ok: false, code: "bad_session" },
+      );
+      av(
+        "agent-id-on-prompt",
+        "Only a start or a cancel carries an agent_id.",
+        await signed(pk, day, commandStr({ agent_id: "chief-of-staff" })),
+        { ok: false, code: "bad_fields" },
+      );
+      av(
+        "agent-id-malformed",
+        "An agent_id with uppercase letters or spaces fails shape validation.",
+        await signed(pk, day, start(undefined, { agent_id: "Bad Agent" })),
+        { ok: false, code: "bad_fields" },
+      );
+    }
+
     mkdirSync(dir, { recursive: true });
     const names = new Set<string>();
     let n = 0;
@@ -1210,6 +1267,7 @@ describe.runIf(WRITE)("write control vectors", () => {
       ...pool,
       ...handoff,
       ...triggers,
+      ...agentOwnership,
     ];
     for (const v of all) {
       do n++;

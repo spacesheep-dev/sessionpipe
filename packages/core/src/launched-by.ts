@@ -19,15 +19,21 @@ export const ASK_CHAIN_ENV = "SESSIONPIPE_ASK_CHAIN";
  *  one of the person's rules (CONTROL.md §14) names the rule here, and the run's hooks
  *  stamp it on every event. */
 export const TRIGGERED_BY_ENV = "SESSIONPIPE_TRIGGERED_BY";
+/** PROTOCOL.md §3 `agent_id`: the owning agent that the control daemon started or resumed
+ *  this session for (and every ask-delegated child in its tree). */
+export const AGENT_ID_ENV = "SESSIONPIPE_AGENT_ID";
 /** The lineage variables. They are inherited like any environment, so anything that
  *  starts a further session resets them (PROTOCOL.md §3, CONTROL.md §13, §14); the
  *  daemon most of all, which starts sessions for receivers, askers and rules alike and
  *  must not stamp its own shell's lineage on them. */
-export const LINEAGE_ENV = [LAUNCHED_BY_ENV, DELEGATED_BY_ENV, ASK_CHAIN_ENV, TRIGGERED_BY_ENV] as const;
+export const LINEAGE_ENV = [LAUNCHED_BY_ENV, DELEGATED_BY_ENV, ASK_CHAIN_ENV, TRIGGERED_BY_ENV, AGENT_ID_ENV] as const;
 const SESSION_REF = /^[a-z][a-z0-9-]{0,39}:[A-Za-z0-9._:-]{1,128}$/;
 /** A rule's name (CONTROL.md §14), the one pattern every place that names a rule uses:
  *  the rules file, `triggered_by`, the variable. Never a session ref: it has no colon. */
 export const RULE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+/** An owning agent's id: supports bare slugs (`chief-of-staff`) and lowercase ULID ids
+ *  (`agt_01j...`). Never a session ref: it has no colon. */
+export const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 /** `env` without the lineage variables: what a child that is nobody's gets. */
 export function withoutLineage(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -60,9 +66,15 @@ export function triggeredBy(env: Record<string, string | undefined>): string | u
   return readIn(env, TRIGGERED_BY_ENV, RULE_NAME_RE);
 }
 
+/** The owning agent this run was started or resumed for, or nothing when the environment
+ *  doesn't say or says it badly. */
+export function agentId(env: Record<string, string | undefined>): string | undefined {
+  return readIn(env, AGENT_ID_ENV, AGENT_ID_RE);
+}
+
 /** An adapter's reading of a hook, plus what every harness shares: the launcher, the
- *  asker and the rule, unless the harness gave the session a parent of its own (a
- *  subagent's lineage is its parent, which carries all three) or the value names the
+ *  asker, the rule, and the owning agent, unless the harness gave the session a parent of
+ *  its own (a subagent's lineage is its parent, which carries them) or the value names the
  *  session itself (a launcher that forgot to reset it). */
 export function readHook(adapter: Adapter, input: HookInput): HookResult | null {
   const r = adapter.fromHook(input);
@@ -74,6 +86,8 @@ export function readHook(adapter: Adapter, input: HookInput): HookResult | null 
     if (asker && asker !== self) r.session.delegated_by = asker;
     const rule = triggeredBy(input.env);
     if (rule) r.session.triggered_by = rule;
+    const agent = agentId(input.env);
+    if (agent) r.session.agent_id = agent;
   }
   return r;
 }

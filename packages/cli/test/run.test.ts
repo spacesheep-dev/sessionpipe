@@ -95,6 +95,7 @@ describe("runJob", () => {
     );
     const env = {
       GEMINI_CLI_HOME: gemini,
+      SESSIONPIPE_AGENT_ID: "chief-of-staff",
       SESSIONPIPE_ASKED_BY: "claude-code:9a1b2c3d-0000-4000-8000-00000000a5c1",
       SESSIONPIPE_LAUNCHED_BY: "codex:0199a8c0-2222-7000-8000-000000000002",
       SESSIONPIPE_TRIGGERED_BY: "card-todo",
@@ -123,6 +124,7 @@ describe("runJob", () => {
       expect(e.session.delegated_by, e.type).toBeUndefined();
       expect(e.session.launched_by, e.type).toBeUndefined();
       expect(e.session.triggered_by, e.type).toBeUndefined();
+      expect(e.session.agent_id, e.type).toBeUndefined();
     }
   });
   it("a job whose environment names a rule writes triggered_by; the worker's own environment never does", async () => {
@@ -131,6 +133,13 @@ describe("runJob", () => {
     vi.stubEnv("SESSIONPIPE_TRIGGERED_BY", "card-todo");
     const own = await runJob(job("SessionStart", { source: "startup" }), { state: tmp });
     expect(own.events[0]?.session.triggered_by).toBeUndefined();
+  });
+  it("a job whose environment names an owning agent writes agent_id; the worker's own environment never does", async () => {
+    const ran = { ...job("SessionStart", { source: "startup" }), env: { SESSIONPIPE_AGENT_ID: "agt_01j9abc123" } };
+    expect((await runJob(ran, { state: tmp })).events[0]?.session.agent_id).toBe("agt_01j9abc123");
+    vi.stubEnv("SESSIONPIPE_AGENT_ID", "agt_01j9abc123");
+    const own = await runJob(job("SessionStart", { source: "startup" }), { state: tmp });
+    expect(own.events[0]?.session.agent_id).toBeUndefined();
   });
   it("the effort a Claude Code hook reports goes out with the session (#210)", async () => {
     const id = "4e960f0a-fc94-4b51-a223-9c810563a481";

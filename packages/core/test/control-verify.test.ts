@@ -4,6 +4,8 @@
 // command, none of which may verify.
 import { describe, expect, it } from "vitest";
 import {
+  AGENT_ID_RE,
+  AGENT_SESSION,
   type Assertion,
   b64url,
   DEVICE_CONTEXT,
@@ -473,6 +475,7 @@ describe("parseCommand", () => {
       own: {
         text: "hi",
         files: [{ name: "a.png", type: "image/png", size: 1, sha256: "A".repeat(43) }],
+        permission: "read",
         reply_to: "codex:0199a",
       },
     },
@@ -490,6 +493,7 @@ describe("parseCommand", () => {
         permission: "read",
         model: "sonnet",
         reply_to: "claude-code:8c132906-8c3f-4814-870a-afc3d05e1d2e",
+        agent_id: "chief-of-staff",
       },
     },
     "key.add": {
@@ -519,6 +523,7 @@ describe("parseCommand", () => {
     pool_order: ["a"],
     pool_code: "c",
     reply_to: "codex:0199a",
+    agent_id: "chief-of-staff",
   };
   it("each kind carries its own fields, the common ones and nothing else", () => {
     for (const [kind, { base, own }] of Object.entries(KINDS)) {
@@ -530,7 +535,8 @@ describe("parseCommand", () => {
         );
       // Another kind's field.
       for (const [f, v] of Object.entries(OPTIONAL_ELSEWHERE))
-        if (!(f in own) && !(f in base)) expect(code({ kind, ...base, [f]: v }), `${kind} ${f}`).toMatch(/^bad_fields/);
+        if (!(f in own) && !(f in base))
+          expect(code({ kind, ...base, [f]: v }), `${kind} ${f}`).toMatch(/^(?:bad_fields|bad_session)/);
     }
     expect(code({ ...START, sandbox: "off" })).toBe(
       "bad_fields: the command carries a field its kind doesn't have: sandbox",
@@ -538,9 +544,35 @@ describe("parseCommand", () => {
     expect(code({ ...START, ["y".repeat(60)]: 1 })).toBe(
       `bad_fields: the command carries a field its kind doesn't have: ${"y".repeat(40)}`,
     );
-    expect(code({ permission: "safe" })).toBe("bad_fields: only a start carries a model or a permission");
-    expect(code({ kind: "cancel", text: undefined, model: "sonnet" })).toBe(
-      "bad_fields: only a start carries a model or a permission",
+    expect(code({ permission: "safe" })).toBe("ok");
+    expect(code({ permission: "full" })).toBe("bad_fields: a permission is one of read, safe, edits, auto");
+    expect(code({ kind: "cancel", text: undefined, permission: "read" })).toBe(
+      "bad_fields: only a start or a prompt carries a permission",
+    );
+    expect(code({ kind: "cancel", text: undefined, model: "sonnet" })).toBe("bad_fields: only a start carries a model");
+    expect(code({ agent_id: "chief-of-staff" })).toBe("bad_fields: only a start or a cancel carries an agent_id");
+  });
+
+  it("agent_id: valid on start and cancel(sessionpipe:agent), refused elsewhere or when malformed", () => {
+    for (const id of ["chief-of-staff", "agt_01j9abc123def456", "a", "0", "a".repeat(64)]) {
+      expect(AGENT_ID_RE.test(id), id).toBe(true);
+      expect(code({ ...START, agent_id: id }), `start ${id}`).toBe("ok");
+      expect(code({ kind: "cancel", session: AGENT_SESSION, text: undefined, agent_id: id }), `cancel ${id}`).toBe(
+        "ok",
+      );
+    }
+    for (const bad of ["", "-lead", "_lead", "Upper", "a.b", "a:b", "a b", "a".repeat(65), 123, null]) {
+      expect(code({ ...START, agent_id: bad }), `start ${String(bad)}`).toMatch(/^bad_fields: an agent_id is/);
+      expect(
+        code({ kind: "cancel", session: AGENT_SESSION, text: undefined, agent_id: bad }),
+        `cancel ${String(bad)}`,
+      ).toMatch(/^bad_fields: an agent_id is/);
+    }
+    expect(code({ kind: "cancel", session: AGENT_SESSION, text: undefined })).toBe(
+      `bad_fields: cancelling ${AGENT_SESSION} requires an agent_id`,
+    );
+    expect(code({ kind: "cancel", text: undefined, agent_id: "chief-of-staff" })).toBe(
+      `bad_session: a cancel with agent_id names ${AGENT_SESSION}`,
     );
   });
 

@@ -1,0 +1,32 @@
+{
+  "name": "valid-prompt-with-permission",
+  "description": "A prompt carrying a narrower per-turn permission level.",
+  "input": {
+    "signed": {
+      "cmd": "{\"v\":1,\"t\":\"sessionpipe.control\",\"machine\":\"m_testmachine0000000001\",\"kind\":\"prompt\",\"session\":\"claude-code:8c132906-8c3f-4814-870a-afc3d05e1d2e\",\"text\":\"Add the Oct 8 row\",\"nonce\":\"Y1EswWSvfQP0bsLH2rYM4g\",\"iat\":1790800000000,\"permission\":\"read\"}",
+      "csig": "Iqg4tXlYKrwkq7wKDQB1PstyXIOiHyoU8Ucx6YG2FZ3E2RxmKa_UY2ZcTAIIpmepM_ND87hHkfOQdBu3wWRlxg",
+      "grant": {
+        "cred": "Ixha_3--5-5meVJ8hs6EZ5mAkhW9mpM2",
+        "ad": "tq21o0mX3Y6Rfy9222k5JGexApF1SebHaw_vL_v20iMFAAAABw",
+        "cd": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZ1J1NUNJdUpRRHlzQmEwOE1YZURFVF9wZ3pONWVpdnJzR0s5NllkWHg3cyIsIm9yaWdpbiI6Imh0dHBzOi8vcmVjZWl2ZXIuZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+        "sig": "MEUCIQDdIkBe_jSYsFo3fhREgavaYqCFDsb5LrtmFRF4CxKFhQIgM0lF9G0xUmymIIXXnzwcrbs-UmTWGZlnVrUNQa2ZgkI",
+        "str": "{\"v\":1,\"t\":\"sessionpipe.grant\",\"pub\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECVzSKTcIhS04ENgCwM5bH3q9HmPqxj6AIGXRs-T2mE4QhyUTkgRoP3pln951YMLAtKg4eAJOtIJYIJGa85fD9Q\",\"iat\":1790799940000,\"exp\":1790843140000,\"rp\":\"receiver.example\"}"
+      }
+    },
+    "machine": "m_testmachine0000000001",
+    "rp_id": "receiver.example",
+    "trusted": [
+      {
+        "id": "Ixha_3--5-5meVJ8hs6EZ5mAkhW9mpM2",
+        "alg": -7,
+        "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtixWp1QFUl8o5Kp0bBjNB0bJDmTj3NjGtKQdyglt3oBx0D1jxdsi6z-ifOfjpQ8HUVQ1zIhisb5U74uBF2eTCA"
+      }
+    ],
+    "now": 1790800060000
+  },
+  "expect": {
+    "ok": true,
+    "via": "grant",
+    "kind": "prompt"
+  }
+}

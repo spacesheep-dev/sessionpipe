@@ -21,7 +21,10 @@ export {
 } from "./config.js";
 export { type EventContext, makeEvent } from "./events.js";
 export {
+  AGENT_ID_ENV,
+  AGENT_ID_RE,
   ASK_CHAIN_ENV,
+  agentId,
   DELEGATED_BY_ENV,
   delegatedBy,
   LAUNCHED_BY_ENV,
