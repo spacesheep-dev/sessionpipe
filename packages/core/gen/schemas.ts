@@ -139,6 +139,10 @@ export const SCHEMAS = {
           "triggered_by": {
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+          },
+          "agent_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
           }
         },
         "required": [
@@ -882,6 +886,10 @@ export const SCHEMAS = {
                 "triggered_by": {
                   "type": "string",
                   "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+                },
+                "agent_id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
                 }
               },
               "required": [
@@ -1631,6 +1639,10 @@ export const SCHEMAS = {
       },
       "skill_remove_canonical": {
         "type": "boolean"
+      },
+      "agent_id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
       }
     },
     "required": [

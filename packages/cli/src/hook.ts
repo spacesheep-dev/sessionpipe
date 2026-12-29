@@ -167,6 +167,8 @@ export async function hookMain(argv: string[], env: NodeJS.ProcessEnv, io: HookI
         "LOCALAPPDATA",
         "OPENCODE_CONFIG_DIR",
         "OPENCODE_DATA",
+        // The owning agent that started or resumed this session (PROTOCOL.md §3 agent_id).
+        "SESSIONPIPE_AGENT_ID",
         // The session the control daemon ran this one for (PROTOCOL.md §3 delegated_by).
         "SESSIONPIPE_ASKED_BY",
         "SESSIONPIPE_CONTROL_JOB",

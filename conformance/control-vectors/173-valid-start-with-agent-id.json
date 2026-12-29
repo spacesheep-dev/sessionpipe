@@ -1,0 +1,32 @@
+{
+  "name": "valid-start-with-agent-id",
+  "description": "A new session owned by an agent id.",
+  "input": {
+    "signed": {
+      "cmd": "{\"v\":1,\"t\":\"sessionpipe.control\",\"machine\":\"m_testmachine0000000001\",\"kind\":\"start\",\"session\":\"claude-code:0b6f2c7e-3d4a-4f1b-9c8e-2a1d5e6f7a8b\",\"text\":\"What's wrong here?\",\"nonce\":\"HWGvi-1hLoO3EyVTQduVmw\",\"iat\":1790800000000,\"cwd\":\"/Users/misha/spacesheep\",\"agent_id\":\"chief-of-staff\"}",
+      "csig": "NR2mxUWgGf5EKjtLsDTgR3SGksQzNnoNU4oyt0d8mSmWGWd1-r2iaePKavZ6-lY_C3ousyAYFGHfEuc1f_k6Sg",
+      "grant": {
+        "cred": "Ixha_3--5-5meVJ8hs6EZ5mAkhW9mpM2",
+        "ad": "tq21o0mX3Y6Rfy9222k5JGexApF1SebHaw_vL_v20iMFAAAABw",
+        "cd": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZ1J1NUNJdUpRRHlzQmEwOE1YZURFVF9wZ3pONWVpdnJzR0s5NllkWHg3cyIsIm9yaWdpbiI6Imh0dHBzOi8vcmVjZWl2ZXIuZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+        "sig": "MEUCIBayn1lFW9ZeAoaf0Guz4bsGL7zy96bOlIiGoIjp7jffAiEAlDc0hVtR_MOUe3P6q1M_UCc8B0C4l3Wx32B7fsZpcAs",
+        "str": "{\"v\":1,\"t\":\"sessionpipe.grant\",\"pub\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECVzSKTcIhS04ENgCwM5bH3q9HmPqxj6AIGXRs-T2mE4QhyUTkgRoP3pln951YMLAtKg4eAJOtIJYIJGa85fD9Q\",\"iat\":1790799940000,\"exp\":1790843140000,\"rp\":\"receiver.example\"}"
+      }
+    },
+    "machine": "m_testmachine0000000001",
+    "rp_id": "receiver.example",
+    "trusted": [
+      {
+        "id": "Ixha_3--5-5meVJ8hs6EZ5mAkhW9mpM2",
+        "alg": -7,
+        "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtixWp1QFUl8o5Kp0bBjNB0bJDmTj3NjGtKQdyglt3oBx0D1jxdsi6z-ifOfjpQ8HUVQ1zIhisb5U74uBF2eTCA"
+      }
+    ],
+    "now": 1790800060000
+  },
+  "expect": {
+    "ok": true,
+    "via": "grant",
+    "kind": "start"
+  }
+}

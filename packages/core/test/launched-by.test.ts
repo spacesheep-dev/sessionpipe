@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { jobEnv } from "../src/adapters/headless.js";
 import type { Adapter, HookInput } from "../src/adapters/types.js";
 import {
+  AGENT_ID_ENV,
   ASK_CHAIN_ENV,
   DELEGATED_BY_ENV,
   LAUNCHED_BY_ENV,
@@ -23,19 +24,21 @@ const adapter = (session: Record<string, unknown> | null): Adapter =>
   }) as unknown as Adapter;
 
 describe("the lineage is reset by whatever starts a further session (PROTOCOL.md §3, CONTROL.md §13)", () => {
-  it("withoutLineage drops the four variables and nothing else; jobEnv is that plus the control mark", () => {
+  it("withoutLineage drops the five variables and nothing else; jobEnv is that plus the control mark", () => {
     const env = {
       PATH: "/bin",
       [LAUNCHED_BY_ENV]: "codex:a",
       [DELEGATED_BY_ENV]: "codex:b",
       [ASK_CHAIN_ENV]: "codex:a,codex:b",
       [TRIGGERED_BY_ENV]: "card-todo",
+      [AGENT_ID_ENV]: "chief-of-staff",
     };
     expect(LINEAGE_ENV).toEqual([
       "SESSIONPIPE_LAUNCHED_BY",
       "SESSIONPIPE_ASKED_BY",
       "SESSIONPIPE_ASK_CHAIN",
       "SESSIONPIPE_TRIGGERED_BY",
+      "SESSIONPIPE_AGENT_ID",
     ]);
     expect(withoutLineage(env)).toEqual({ PATH: "/bin" });
     expect(env[DELEGATED_BY_ENV]).toBe("codex:b");

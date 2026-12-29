@@ -28,7 +28,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { configFile, stateDir, untilde } from "@sessionpipe/core";
+import { AGENT_ID_RE, configFile, stateDir, untilde } from "@sessionpipe/core";
 import {
   COPY_WHYS,
   type CopyWhy,
@@ -436,6 +436,10 @@ export interface DaemonState {
    *  hooks reported meanwhile (§6). Carried with `ended`, which without it would account
    *  for that run's writes and let the session be resumed. Absent: none. */
   strays?: Record<string, string>;
+  /** Session ref (`<harness>:<id>`) → owning agent id (`SESSIONPIPE_AGENT_ID`).
+   *  Single-owner (1:N): once a session is owned by an agent, a different agent id cannot
+   *  overwrite it. Persisted across restarts. Absent: none. */
+  agents?: Record<string, string>;
 }
 
 /** A session mid-turn when the daemon stopped. */
@@ -463,6 +467,7 @@ export function readState(file: string, now: number = Date.now()): DaemonState {
   let strays: Record<string, string> | undefined;
   let copy_notes: Record<string, CopyNote[]> | undefined;
   let forks: string[] | undefined;
+  let agents: Record<string, string> | undefined;
   try {
     const j = JSON.parse(readFileSync(file, "utf8")) as {
       copies?: unknown;
@@ -475,6 +480,7 @@ export function readState(file: string, now: number = Date.now()): DaemonState {
       strays?: unknown;
       copy_notes?: unknown;
       forks?: unknown;
+      agents?: unknown;
     };
     if (j.started && typeof j.started === "object")
       for (const [k, v] of Object.entries(j.started)) {
@@ -516,6 +522,12 @@ export function readState(file: string, now: number = Date.now()): DaemonState {
       const day = j.forks.filter((t): t is string => typeof t === "string" && now - Date.parse(t) < 24 * 3600_000);
       if (day.length) forks = day;
     }
+    if (j.agents && typeof j.agents === "object")
+      for (const [k, v] of Object.entries(j.agents as Record<string, unknown>))
+        if (typeof v === "string" && AGENT_ID_RE.test(v)) {
+          agents = agents ?? {};
+          agents[k] = v;
+        }
     ended = timesKept(j.ended, now, endStillCounts);
     strays = timesKept(j.strays, now, stillRecent);
     // The richer shape when it is there, the plain id map when it isn't.
@@ -536,6 +548,7 @@ export function readState(file: string, now: number = Date.now()): DaemonState {
     ...(strays ? { strays } : {}),
     ...(copy_notes ? { copy_notes } : {}),
     ...(forks ? { forks } : {}),
+    ...(agents ? { agents } : {}),
   };
 }
 

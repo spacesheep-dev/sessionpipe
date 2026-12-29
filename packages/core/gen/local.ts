@@ -320,7 +320,7 @@ export interface LocalAnswerReply {
 export interface LocalRefusedReply {
   /** Discriminator (`refused`). */
   op: "refused";
-  /** Refusal code (`ask_off`, `harness`, `folder`, `depth`, `loop`, `start_limit`, `bad_fields`). */
+  /** Refusal code (`ask_off`, `harness`, `folder`, `scope`, `depth`, `loop`, `start_limit`, `bad_fields`). */
   code: string;
   /** Plain-language explanation of the refusal. */
   detail: string;

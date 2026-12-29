@@ -186,6 +186,12 @@ message Session {
   // anything. A rule is no session, so this is never `launched_by`. A bare word (lowercase
   // letters, digits, `_`, `-`; at most 40): tier 0 is not redacted, so the shape is the only guard.
   string triggered_by = 17 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,39}$"];
+  // The owning agent's id for this session, from the run's environment
+  // (`SESSIONPIPE_AGENT_ID`). On every event of that session and its ask-delegated
+  // sub-session tree. Supports bare slugs (`chief-of-staff`) and lowercase ULID ids
+  // (`agt_01j...`; lowercase letters, digits, `_`, `-`; at most 64): tier 0 is not
+  // redacted, so the shape is the only guard.
+  string agent_id = 18 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
 }
 
 // What ran on the event before it left the machine.

@@ -522,10 +522,11 @@ export const sinkAt = (sinks: readonly SinkConfig[], tier: number): boolean =>
   sinks.some((s) => !s.paused && Math.min(s.tier, s.max_tier ?? 3) >= tier);
 
 /** What session.attended is read from, the desktop app's link included, and session.launched_by,
- *  delegated_by and triggered_by (hook.ts picks all six): the job's own, never the worker's. */
+ *  delegated_by, triggered_by and agent_id (hook.ts picks all seven): the job's own, never the worker's. */
 const JOB_OWN_ENV = [
   "CLAUDE_CODE_SESSION_ATTENDED",
   "CLAUDE_CODE_HOST_SESSION_ID",
+  "SESSIONPIPE_AGENT_ID",
   "SESSIONPIPE_ASKED_BY",
   "SESSIONPIPE_CONTROL_JOB",
   "SESSIONPIPE_LAUNCHED_BY",
@@ -735,6 +736,7 @@ export async function runJob(
       if (r.session.launched_by) session.launched_by = r.session.launched_by;
       if (r.session.delegated_by) session.delegated_by = r.session.delegated_by;
       if (r.session.triggered_by) session.triggered_by = r.session.triggered_by;
+      if (r.session.agent_id) session.agent_id = r.session.agent_id;
     }
     const version = (facts.get(job.harness, id).harness_version as string | undefined) ?? undefined;
     const at = opts.now ?? job.at;

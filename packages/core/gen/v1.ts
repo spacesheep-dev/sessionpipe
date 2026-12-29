@@ -110,6 +110,14 @@ export interface Session {
    * letters, digits, `_`, `-`; at most 40): tier 0 is not redacted, so the shape is the only guard.
    */
   triggered_by?: string | undefined;
+  /**
+   * The owning agent's id for this session, from the run's environment
+   * (`SESSIONPIPE_AGENT_ID`). On every event of that session and its ask-delegated
+   * sub-session tree. Supports bare slugs (`chief-of-staff`) and lowercase ULID ids
+   * (`agt_01j...`; lowercase letters, digits, `_`, `-`; at most 64): tier 0 is not
+   * redacted, so the shape is the only guard.
+   */
+  agent_id?: string | undefined;
 }
 
 /** What ran on the event before it left the machine. */
@@ -789,8 +797,9 @@ export interface ControlCommand {
    */
   files?: ControlFile[] | undefined;
   /**
-   * start only: the level the new session runs at, at most the machine's mode. Send
-   * it only to a machine whose hello advertises it for the harness (`start`).
+   * start, prompt: the level the session or turn runs at, at most the machine's mode (and,
+   * on a prompt, never wider than the session's recorded level). Send it only to a machine
+   * whose hello advertises it for the harness (`start`).
    */
   permission?: StartPermission | undefined;
   /**
@@ -833,6 +842,12 @@ export interface ControlCommand {
   skill_overwrite?: boolean | undefined;
   /** skill remove: also delete the canonical skill folder in ~/.agents/skills. */
   skill_remove_canonical?: boolean | undefined;
+  /**
+   * start, cancel: the owning agent's id. On `start`, marks the new session as owned by
+   * this agent and injects `SESSIONPIPE_AGENT_ID` into every run of that session. On
+   * `cancel` (session `sessionpipe:agent`), stops every active run owned by this agent.
+   */
+  agent_id?: string | undefined;
 }
 
 /** A day grant's signed string: a passkey vouches for a device key for ≤ 24 h. */

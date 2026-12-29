@@ -69,6 +69,10 @@ export const KEY_STORE_SESSION = "sessionpipe:keys";
 export const POOL_SESSION = "sessionpipe:pool";
 /** The session a `skill` names: the machine's skills library (CONTROL.md §6 `skill`). */
 export const SKILLS_SESSION = "sessionpipe:skills";
+/** The session an agent-wide `cancel` names: stop every active run owned by `agent_id`. */
+export const AGENT_SESSION = "sessionpipe:agent";
+/** An owning agent's id on `start` and `cancel`: bare slug or lowercase ULID id. */
+export const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export type ControlKind = (typeof CONTROL_KINDS)[number];
 /** What a `skill` command may ask (CONTROL.md §6 `skill`). Closed: an action added later
  *  is refused by every machine that predates it. */
@@ -187,7 +191,8 @@ export interface ControlCommand {
   name?: string;
   /** start, prompt: files to download, verify and write into the session's folder. */
   files?: ControlFile[];
-  /** start only: the level the new session runs at (never above the machine's mode). */
+  /** start, prompt: the level the session or turn runs at (never above the machine's mode
+   *  or, on a prompt, wider than the session's recorded baseline). */
   permission?: StartPermission;
   /** start only: the model the harness runs, as the harness names it. */
   model?: string;
@@ -217,6 +222,8 @@ export interface ControlCommand {
   skill_overwrite?: boolean;
   /** skill remove: also delete the canonical skill folder. */
   skill_remove_canonical?: boolean;
+  /** start, cancel: the owning agent's id. */
+  agent_id?: string;
   nonce: string;
   iat: number;
 }
@@ -281,10 +288,10 @@ const UV = 0x04;
  *  on a machine that predates it instead of being ignored. */
 const COMMON_FIELDS: readonly string[] = ["v", "t", "machine", "kind", "session", "nonce", "iat", "note"];
 const FIELDS: Record<ControlKind, readonly string[]> = {
-  prompt: ["text", "files", "reply_to"],
+  prompt: ["text", "files", "permission", "reply_to"],
   "permission.answer": ["for", "decision"],
-  cancel: [],
-  start: ["text", "cwd", "files", "permission", "model", "reply_to"],
+  cancel: ["agent_id"],
+  start: ["text", "cwd", "files", "permission", "model", "reply_to", "agent_id"],
   "key.add": ["key", "name"],
   pool: ["pool_action", "pool_account", "pool_order", "pool_code"],
   skill: [
@@ -642,15 +649,23 @@ export function parseCommand(str: unknown): Parsed {
     if (c.reply_to === c.session) return "a reply_to can't name the command's own session";
     return null;
   };
+  const agentIdProblem = (): string | null => {
+    if (!has("agent_id")) return null;
+    if (typeof c.agent_id !== "string" || !AGENT_ID_RE.test(c.agent_id))
+      return "an agent_id is 1 to 64 lowercase letters, digits, _ or -, starting with a letter or digit";
+    return null;
+  };
   switch (c.kind as ControlKind) {
     case "prompt": {
       if (!text()) return bad("bad_fields", `a prompt needs text, at most ${TEXT_MAX} characters`);
       if (has("for") || has("decision") || has("cwd"))
-        return bad("bad_fields", "a prompt carries text, files and a reply_to");
+        return bad("bad_fields", "a prompt carries text, files, a permission and a reply_to");
       if (has("files")) {
         const why = filesProblem(c.files);
         if (why) return bad("bad_fields", why);
       }
+      if (has("permission") && levelRank(c.permission) < 0)
+        return bad("bad_fields", `a permission is one of ${START_PERMISSIONS.join(", ")}`);
       const why = replyToProblem();
       if (why) return bad("bad_fields", why);
       break;
@@ -671,6 +686,8 @@ export function parseCommand(str: unknown): Parsed {
         return bad("bad_fields", `a permission is one of ${START_PERMISSIONS.join(", ")}`);
       if (has("model") && (typeof c.model !== "string" || c.model.length > MODEL_MAX || !MODEL_RE.test(c.model)))
         return bad("bad_fields", `a model is 1 to ${MODEL_MAX} letters, digits and ._:/@[]-, not starting with a dash`);
+      const agentWhy = agentIdProblem();
+      if (agentWhy) return bad("bad_fields", agentWhy);
       break;
     }
     case "permission.answer":
@@ -678,10 +695,18 @@ export function parseCommand(str: unknown): Parsed {
       if (c.decision !== "allow" && c.decision !== "deny") return bad("bad_fields", "allow or deny?");
       if (has("text") || has("cwd")) return bad("bad_fields", "a permission answer carries for, decision and note");
       break;
-    case "cancel":
+    case "cancel": {
       if (has("text") || has("for") || has("decision") || has("cwd"))
         return bad("bad_fields", "a cancel carries nothing");
+      if (c.session === AGENT_SESSION && !has("agent_id"))
+        return bad("bad_fields", `cancelling ${AGENT_SESSION} requires an agent_id`);
+      if (has("agent_id")) {
+        if (c.session !== AGENT_SESSION) return bad("bad_session", `a cancel with agent_id names ${AGENT_SESSION}`);
+        const agentWhy = agentIdProblem();
+        if (agentWhy) return bad("bad_fields", agentWhy);
+      }
       break;
+    }
     case "key.add": {
       // A device the machine already trusts vouches for a new one (CONTROL.md §2): the
       // new key's id, algorithm and public key (and, for a device key, its type, store
@@ -734,8 +759,11 @@ export function parseCommand(str: unknown): Parsed {
     return bad("bad_fields", "only a start, prompt, or skill install carries files");
   if (c.kind !== "start" && c.kind !== "prompt" && has("reply_to"))
     return bad("bad_fields", "only a start or a prompt carries a reply_to");
-  if (c.kind !== "start" && (has("permission") || has("model")))
-    return bad("bad_fields", "only a start carries a model or a permission");
+  if (c.kind !== "start" && c.kind !== "prompt" && has("permission"))
+    return bad("bad_fields", "only a start or a prompt carries a permission");
+  if (c.kind !== "start" && has("model")) return bad("bad_fields", "only a start carries a model");
+  if (c.kind !== "start" && c.kind !== "cancel" && has("agent_id"))
+    return bad("bad_fields", "only a start or a cancel carries an agent_id");
   const allowed = FIELDS[c.kind as ControlKind];
   for (const k of Object.keys(c))
     if (!COMMON_FIELDS.includes(k) && !allowed.includes(k))
