@@ -108,6 +108,90 @@ describe("parseFrontmatter", () => {
     );
     expect(badKeys.problems).toHaveLength(3);
   });
+
+  it("folds plain and quoted scalars continued on indented lines, as YAML does", () => {
+    const parsed = parseFrontmatter(
+      [
+        "---",
+        "name: a plain",
+        "  name over",
+        "",
+        "",
+        "  three lines",
+        "description: \"Quoted: it's",
+        "    # not a comment",
+        "",
+        '  over lines \\"x\\"" # trailing comment',
+        "license: 'single",
+        "  it''s'",
+        "compatibility:",
+        "  starts on the next line",
+        "  and goes on",
+        "  # a comment ends it",
+        "---",
+      ].join("\n"),
+    );
+    expect(parsed.fields).toEqual({
+      name: "a plain name over\n\nthree lines",
+      description: 'Quoted: it\'s # not a comment\nover lines "x"',
+      license: "single it's",
+      compatibility: "starts on the next line and goes on",
+    });
+    expect(parsed.problems).toEqual([]);
+  });
+
+  it("reads block lists, indented or at the key's column, as items joined with commas", () => {
+    const parsed = parseFrontmatter(
+      [
+        "---",
+        "name: x",
+        "allowed-tools:",
+        "  - Read",
+        "  -",
+        "",
+        '  - "Bash(git:*)"',
+        "compatibility:",
+        "- 'Node 20'",
+        "# comment",
+        "- macOS",
+        "license:",
+        "description: d",
+        "---",
+      ].join("\n"),
+    );
+    expect(parsed.fields["allowed-tools"]).toBe("Read, Bash(git:*)");
+    expect(parsed.fields.compatibility).toBe("Node 20, macOS");
+    expect(parsed.fields.license).toBe("");
+    expect(parsed.fields.description).toBe("d");
+    expect(parsed.problems).toEqual([]);
+  });
+
+  it("still reports lines YAML cannot read as part of a value", () => {
+    const parsed = parseFrontmatter(
+      [
+        "---",
+        'name: "never closed',
+        "  still open",
+        "description:",
+        "  nested: mapping",
+        "license: 'closed",
+        "  later'",
+        "  stray",
+        "compatibility:",
+        "",
+        "---",
+      ].join("\n"),
+    );
+    expect(parsed.fields.name).toBe('"never closed');
+    expect(parsed.fields.description).toBe("");
+    expect(parsed.fields.license).toBe("closed later");
+    expect(parsed.fields.compatibility).toBe("");
+    expect(parsed.problems).toEqual([
+      "frontmatter line 3 is not a key: value mapping",
+      "frontmatter line 5 is not a key: value mapping",
+      "frontmatter line 8 is not a key: value mapping",
+    ]);
+  });
 });
 
 describe("hashSkillFiles and readSkillDir", () => {

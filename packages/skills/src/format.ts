@@ -78,6 +78,54 @@ function unquoteScalar(raw: string): string {
   return s;
 }
 
+/** Index of the quote that closes `s`, which opens with `"` or `'`; -1 when it stays open. */
+function closingQuote(s: string): number {
+  const q = s[0];
+  for (let j = 1; j < s.length; j++) {
+    if (q === '"' && s[j] === "\\") j++;
+    else if (s[j] === q) {
+      if (q === "'" && s[j + 1] === "'") j++;
+      else return j;
+    }
+  }
+  return -1;
+}
+
+/** A line YAML would read as a mapping entry, never as the rest of a plain scalar. */
+const MAPPING_LIKE_RE = /:(?:\s|$)/;
+const LIST_ITEM_RE = /^-(?:\s|$)/;
+
+/**
+ * Fold the indented lines after `from - 1` into `first` as YAML folds a flow scalar: a
+ * single line break becomes a space, each blank line a line break. `more` says whether a
+ * trimmed line still belongs to the value. Returns the folded text and its last line.
+ */
+function foldLines(
+  lines: readonly string[],
+  from: number,
+  end: number,
+  first: string,
+  more: (trimmed: string) => boolean,
+): { text: string; last: number } {
+  let text = first;
+  let last = from - 1;
+  let blanks = 0;
+  for (let j = from; j < end; j++) {
+    const line = lines[j]!;
+    const t = line.trim();
+    if (!t) {
+      blanks++;
+      continue;
+    }
+    if (line === line.trimStart() || !more(t)) break;
+    text += blanks > 0 ? "\n".repeat(blanks) : " ";
+    text += t;
+    blanks = 0;
+    last = j;
+  }
+  return { text, last };
+}
+
 /** Parse YAML frontmatter between the first two `---` delimiters in SKILL.md. */
 export function parseFrontmatter(markdown: string): ParsedFrontmatter {
   const text = markdown.replace(/\r\n/g, "\n");
@@ -148,7 +196,60 @@ export function parseFrontmatter(markdown: string): ParsedFrontmatter {
       continue;
     }
 
-    fields[key] = unquoteScalar(rawVal);
+    // A value may start on the next line: a block list, or an indented scalar.
+    let raw = rawVal;
+    let start = i;
+    if (raw === "") {
+      let j = i + 1;
+      while (j < end && !lines[j]!.trim()) j++;
+      const next = lines[j]!;
+      const t = next.trim();
+      const indent = next.length - next.trimStart().length;
+      if (LIST_ITEM_RE.test(t)) {
+        const items: string[] = [];
+        for (; j < end; j++) {
+          const item = lines[j]!;
+          const it = item.trim();
+          if (!it || it.startsWith("#")) continue;
+          if (item.length - item.trimStart().length !== indent || !LIST_ITEM_RE.test(it)) break;
+          const value = unquoteScalar(it.slice(1));
+          if (value) items.push(value);
+        }
+        fields[key] = items.join(", ");
+        i = j - 1;
+        continue;
+      }
+      if (j < end && indent > 0 && !t.startsWith("#") && !MAPPING_LIKE_RE.test(t)) {
+        raw = t;
+        start = j;
+      }
+    }
+
+    const quote = raw[0];
+    if ((quote === '"' || quote === "'") && closingQuote(raw) < 0) {
+      let open = true;
+      const folded = foldLines(lines, start + 1, end, raw, (t) => {
+        if (!open) return false;
+        open = closingQuote(quote + t) < 0;
+        return true;
+      });
+      if (!open) {
+        fields[key] = unquoteScalar(folded.text.slice(0, closingQuote(folded.text) + 1));
+        i = folded.last;
+        continue;
+      }
+      raw = rawVal;
+      start = i;
+    }
+
+    if (quote === '"' || quote === "'") {
+      fields[key] = unquoteScalar(raw);
+      i = start;
+      continue;
+    }
+    const folded = foldLines(lines, start + 1, end, raw, (t) => !t.startsWith("#") && !MAPPING_LIKE_RE.test(t));
+    fields[key] = folded.text;
+    i = folded.last;
   }
 
   const body = lines
