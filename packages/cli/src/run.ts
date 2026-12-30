@@ -335,7 +335,7 @@ export function log(state: string, line: string): void {
     try {
       if (statSync(f).size > 1024 * 1024) renameSync(f, `${f}.1`);
     } catch {}
-    appendFileSync(f, `${new Date().toISOString()} ${line}\n`);
+    appendFileSync(f, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
   } catch {}
 }
 

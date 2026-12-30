@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -118,6 +119,20 @@ async function daemon(sock: string, reply: (req: Record<string, unknown>) => unk
 }
 
 describe("the hook writes one job and spawns the worker", () => {
+  it.runIf(process.platform !== "win32")(
+    "the timing file and a state folder the hook made are the user's alone",
+    async () => {
+      const fresh = path.join(state, "fresh");
+      await run(["claude-code", "UserPromptSubmit"], claude({ prompt: "hi" }), { SESSIONPIPE_STATE: fresh });
+      expect(statSync(path.join(fresh, "timing.jsonl")).mode & 0o777).toBe(0o600);
+      // No event: no job is written, so the timing line's own mkdir makes the state folder.
+      const bare = path.join(state, "bare");
+      await run(["claude-code"], "{}", { SESSIONPIPE_STATE: bare });
+      expect(existsSync(path.join(bare, "jobs"))).toBe(false);
+      expect(statSync(bare).mode & 0o777).toBe(0o700);
+      expect(statSync(path.join(bare, "timing.jsonl")).mode & 0o777).toBe(0o600);
+    },
+  );
   it("the job carries argv, stdin, the eight env keys and nothing else; the worker is detached", async () => {
     const env = {
       CLAUDE_CODE_HOST_SESSION_ID: "host-1",
