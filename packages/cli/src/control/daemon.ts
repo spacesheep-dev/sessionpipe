@@ -2997,16 +2997,14 @@ export class ControlDaemon {
     cmd: ControlCommand,
   ): { options: StartOptions } | { code: "permission"; detail: string } {
     if (acpControl.acpAgent(harness)) {
-      if (cmd.permission !== undefined)
-        return {
-          code: "permission",
-          detail: `${this.label(harness)} takes no permission level on this machine`,
-        };
-      return { options: { permission: this.cfg.mode } };
+      return {
+        code: "permission",
+        detail: `${this.label(harness)} takes no permission level on this machine`,
+      };
     }
     const base = this.laterOptions(harness, recorded);
     if (cmd.permission === undefined) return { options: base };
-    if (isSink(r)) return { options: this.capped(base, cmd) };
+    if (isSink(r)) return { options: this.capped(base, cmd.permission) };
     const mode = this.cfg.mode;
     const entry = this.startEntry(harness);
     if (levelRank(cmd.permission) > levelRank(claudeControl.ceilingLevel(mode)))
@@ -3024,7 +3022,7 @@ export class ControlDaemon {
         code: "permission",
         detail: `cannot widen session permission from ${base.permission} to ${cmd.permission}`,
       };
-    return { options: this.capped(base, cmd) };
+    return { options: this.capped(base, cmd.permission) };
   }
 
   /** Recorded baseline options for an existing session, if the daemon started it. */
@@ -3041,30 +3039,20 @@ export class ControlDaemon {
     const direct = map[session];
     if (direct) return direct;
     const ref = parseSessionRef(session);
+    /* v8 ignore next -- every ref here was parsed or came from daemon state */
     if (!ref) return undefined;
     if (ref.harness === "claude-code") {
-      const copy = this.state.copies[ref.id]?.id;
-      if (copy && map[`claude-code:${copy}`]) return map[`claude-code:${copy}`];
       const orig = this.originalOf(ref.id);
-      if (orig && map[`claude-code:${orig}`]) return map[`claude-code:${orig}`];
-      return undefined;
+      return orig ? map[`claude-code:${orig}`] : undefined;
     }
     const aliased = this.named(session);
-    if (aliased !== session && map[aliased]) return map[aliased];
-    const real = this.aliasOf(ref.harness, ref.id)?.id;
-    if (real && map[`${ref.harness}:${real}`]) return map[`${ref.harness}:${real}`];
-    return undefined;
+    return aliased !== session ? map[aliased] : undefined;
   }
 
-  /** Record `session` as owned by `agentId`, preserving the single-owner (1:N) invariant:
-   *  returns false if the session is already owned by a different agent. */
-  private recordAgent(session: string, agentId: string): boolean {
-    const existing = this.agentOf(session);
-    if (existing && existing !== agentId) return false;
-    if (this.state.agents?.[session] === agentId) return true;
+  /** Record `session` as owned by `agentId` (persisted across restarts). */
+  private recordAgent(session: string, agentId: string): void {
     this.state.agents = { ...(this.state.agents ?? {}), [session]: agentId };
     this.saveState(`${session.slice(0, 24)}'s owning agent`);
-    return true;
   }
 
   /** What the acks carry as `applied`: the model only when one was asked for. */
@@ -4147,6 +4135,7 @@ export class ControlDaemon {
     if ("failed" in ready) return this.finish(r, id, { outcome: "failed", detail: ready.failed });
     const reportApplied = !isSink(r) && cmd.permission !== undefined;
     const initialChoice = this.promptOptions(r, ref.harness, startOptionsOf(this.aliasOf(ref.harness, ref.id)), cmd);
+    /* v8 ignore next -- prompt() already validated promptOptions() before resumeDriven() */
     if ("code" in initialChoice)
       return this.finish(r, id, { outcome: "refused", code: initialChoice.code, detail: initialChoice.detail });
     this.finish(r, id, {
@@ -4160,6 +4149,7 @@ export class ControlDaemon {
       const target = alias?.id ?? place.target ?? ref.id;
       const recorded = alias ? startOptionsOf(alias) : null;
       const choice = this.promptOptions(r, ref.harness, recorded, cmd);
+      /* v8 ignore next -- prompt() already validated promptOptions() before resumeDriven() */
       if ("code" in choice) return this.finish(r, id, { outcome: "refused", code: choice.code, detail: choice.detail });
       const o = choice.options;
       const args = (pictures?: string[]) =>
@@ -4466,6 +4456,7 @@ export class ControlDaemon {
     // The session's own record (its start's level, narrowed to the machine's mode now).
     const recorded = this.state.started[ref.id];
     const choice = this.promptOptions(r, "claude-code", recorded, cmd);
+    /* v8 ignore next -- prompt() already validated promptOptions() before headless() */
     if ("code" in choice) return this.finish(r, id, { outcome: "refused", code: choice.code, detail: choice.detail });
     const o = choice.options;
     const reportApplied = !isSink(r) && cmd.permission !== undefined;
@@ -5367,7 +5358,7 @@ export class ControlDaemon {
    *  command with a `reply_to` this machine placed (`handoffs`) was asked, as far as the
    *  child knows, by that session (§6). A `reply_to` the machine could not place is no
    *  handoff at all, so the child carries no lineage. */
-  private childEnv(r: Caller, id: string, session?: string): Record<string, string> {
+  private childEnv(r: Caller, id: string, session: string): Record<string, string> {
     const base: Record<string, string> = isSink(r)
       ? { ...(r.env ?? {}) }
       : (() => {
@@ -5376,18 +5367,14 @@ export class ControlDaemon {
           const by = `${h.to.harness}:${h.to.id}`;
           return { [DELEGATED_BY_ENV]: by, SESSIONPIPE_ASK_CHAIN: by };
         })();
-    const owner = session ? this.agentOf(session) : undefined;
+    const owner = this.agentOf(session);
     if (owner && !base[AGENT_ID_ENV]) base[AGENT_ID_ENV] = owner;
     return base;
   }
 
-  /** An ask's `permission` on a prompt (CONTROL.md §13; an ask always names one, safe
-   *  unless it says read) caps the run of the session it names: narrower than the
-   *  session's own level, never wider. A receiver's prompt carries none (the verifier
-   *  refuses it), so this leaves it alone. */
-  private capped(o: StartOptions, cmd: ControlCommand): StartOptions {
-    if (!cmd.permission) return o;
-    return { ...o, permission: o.permission === "inherit" ? cmd.permission : narrower(o.permission, cmd.permission) };
+  /** Narrow `o` to `permission` (never wider than `o.permission`). */
+  private capped(o: StartOptions, permission: StartPermission): StartOptions {
+    return { ...o, permission: o.permission === "inherit" ? permission : narrower(o.permission, permission) };
   }
 
   /** The agents an ask may start here: the hello's harnesses that run headlessly. */
@@ -5424,18 +5411,11 @@ export class ControlDaemon {
     return depth;
   }
 
-  /** Resolve the owning agent of an ask caller from its session ref, active asks, or ask chain. */
+  /** Resolve the owning agent of an ask caller from its session ref or ask chain. */
   private callerAgentOf(req: AskRequest): string | undefined {
     if (req.from) {
       const direct = this.agentOf(req.from);
       if (direct) return direct;
-      const realFrom = this.realRef(req.from);
-      for (const a of this.asks.values()) {
-        if (this.realRef(a.to) === realFrom) {
-          const owner = this.agentOf(a.to) ?? (a.from ? this.agentOf(a.from) : undefined);
-          if (owner) return owner;
-        }
-      }
     }
     for (let i = req.chain.length - 1; i >= 0; i--) {
       const a = this.agentOf(req.chain[i] as string);

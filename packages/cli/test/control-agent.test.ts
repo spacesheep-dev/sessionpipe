@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import type { RunOptions, RunResult } from "@sessionpipe/core";
 import { AGENT_SESSION } from "@sessionpipe/core/control";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { ControlDaemon, type DaemonDeps, type SdkHost, type SdkSession } from "../src/control/daemon.js";
-import { type AskRequest, askMany, type LocalReply } from "../src/control/local.js";
-import type { ControlConfig, ControlMode } from "../src/control/store.js";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Carried, ControlDaemon, type DaemonDeps, type SdkHost, type SdkSession } from "../src/control/daemon.js";
+import { type AskRequest, ask, askMany, type LocalReply } from "../src/control/local.js";
+import { type ControlConfig, type ControlMode, type PairedReceiver, readState } from "../src/control/store.js";
 import { FakeReceiver } from "./helpers/receiver.js";
 
 const ALL_MODES = ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"];
@@ -255,6 +255,132 @@ describe("agent_id ownership persistence & env propagation", () => {
     };
     expect(state.agents?.[`claude-code:${HUMAN_SID}`]).toBeUndefined();
   });
+
+  it("ignores malformed agent entries in persisted state.json and keeps valid ones", () => {
+    const file = path.join(tmp, "state.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        agents: {
+          [`claude-code:${AGENT_A_SID}`]: "valid-agent",
+          [`claude-code:${AGENT_B_SID}`]: "INVALID_UPPER",
+          [`claude-code:${HUMAN_SID}`]: 123,
+        },
+      }),
+    );
+    const loaded = readState(file);
+    expect(loaded.agents).toEqual({ [`claude-code:${AGENT_A_SID}`]: "valid-agent" });
+  });
+
+  it("propagates agent_id to forked Claude Code copies and resolves copies back to their original owner", async () => {
+    const COPY_SID = "44444444-4444-4444-8444-444444444444";
+    const forkRun = (bin: string, args: string[], o: RunOptions): Promise<RunResult> => {
+      runs.push({ bin, args, cwd: o.cwd, env: o.env });
+      if (args.includes("--fork-session")) {
+        makeTranscript(COPY_SID);
+        return Promise.resolve({
+          code: 0,
+          signal: null,
+          stdout: JSON.stringify({ type: "result", is_error: false, result: "forked ok", session_id: COPY_SID }),
+          stderr: "",
+          tooBig: false,
+          timedOut: false,
+        });
+      }
+      return fastRun(bin, args, o);
+    };
+    await startDaemon({ mode: "auto", run: forkRun });
+
+    const s1 = await rx.send({
+      kind: "start",
+      session: `claude-code:${AGENT_A_SID}`,
+      cwd: project,
+      text: "owned root",
+      agent_id: "fork-owner",
+    });
+    expect(await rx.waitAck(s1.id)).toMatchObject({ outcome: "delivered" });
+
+    // Hold original session in a live window so follow-up prompt forks a copy.
+    writeFileSync(
+      path.join(configDir, "sessions", `${process.pid}.json`),
+      JSON.stringify({ sessionId: AGENT_A_SID, pid: process.pid, kind: "interactive" }),
+    );
+    const pFork = await rx.send({
+      kind: "prompt",
+      session: `claude-code:${AGENT_A_SID}`,
+      text: "follow up in fork",
+    });
+    expect(await rx.waitAck(pFork.id)).toMatchObject({
+      outcome: "delivered",
+      mode: "fork",
+      session: `claude-code:${COPY_SID}`,
+      copy_of: `claude-code:${AGENT_A_SID}`,
+    });
+    const stateFile = path.join(tmp, "state", "control", "state.json");
+    const persisted = JSON.parse(readFileSync(stateFile, "utf8")) as { agents?: Record<string, string> };
+    expect(persisted.agents?.[`claude-code:${COPY_SID}`]).toBe("fork-owner");
+
+    // Even if state only records the original owner (not the copy key), agentOf resolves via originalOf.
+    await d!.stop();
+    d = null;
+    const saved = JSON.parse(readFileSync(stateFile, "utf8")) as { agents?: Record<string, string> };
+    delete saved.agents?.[`claude-code:${COPY_SID}`];
+    writeFileSync(stateFile, JSON.stringify(saved));
+    await startDaemon({ mode: "auto", run: forkRun });
+    makeTranscript(HUMAN_SID);
+    const copyAskHuman = await sendAsk(
+      askReq({ from: `claude-code:${COPY_SID}`, session: `claude-code:${HUMAN_SID}` }),
+    );
+    expect(copyAskHuman.end).toMatchObject({ op: "refused", code: "scope" });
+  });
+
+  it("records agent_id and injects SESSIONPIPE_AGENT_ID when starting an ACP session", async () => {
+    const fakeAcp = path.join(tmp, "fake-acp.cjs");
+    const seenFile = path.join(tmp, "acp-env.json");
+    writeFileSync(
+      fakeAcp,
+      `const fs = require("fs");
+let buf = "";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+process.stdin.on("data", (b) => {
+  buf += b.toString();
+  const lines = buf.split("\\n");
+  buf = lines.pop();
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const m = JSON.parse(line);
+    if (m.method === "initialize") {
+      fs.writeFileSync(${JSON.stringify(seenFile)}, JSON.stringify({ agentId: process.env.SESSIONPIPE_AGENT_ID || null }));
+      out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentInfo: { name: "fake", version: "1" }, agentCapabilities: { loadSession: true }, authMethods: [] } });
+    } else if (m.method === "session/new") {
+      out({ jsonrpc: "2.0", id: m.id, result: { sessionId: "acp-real-1" } });
+    } else if (m.method === "session/prompt") {
+      out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "acp-real-1", update: { sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text: "acp ok" } } } });
+      out({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
+    }
+  }
+});
+`,
+    );
+    await startDaemon({
+      mode: "auto",
+      extra: { acp: (h) => (h === "goose" ? { bin: process.execPath, args: [fakeAcp] } : null) },
+    });
+
+    const q = await rx.send({
+      kind: "start",
+      session: `goose:${ACP_RECV}`,
+      cwd: project,
+      text: "hello acp",
+      agent_id: "acp-owner",
+    });
+    expect(await rx.waitAck(q.id)).toMatchObject({ outcome: "delivered", mode: "api", reply: "acp ok" });
+    expect(JSON.parse(readFileSync(seenFile, "utf8"))).toEqual({ agentId: "acp-owner" });
+    const persisted = JSON.parse(readFileSync(path.join(tmp, "state", "control", "state.json"), "utf8")) as {
+      agents?: Record<string, string>;
+    };
+    expect(persisted.agents?.[`goose:${ACP_RECV}`]).toBe("acp-owner");
+  });
 });
 
 describe("tree-scoped ask", () => {
@@ -313,6 +439,80 @@ describe("tree-scoped ask", () => {
 
     const humanAsk = await sendAsk(askReq({ from: `claude-code:${HUMAN_SID}`, session: `claude-code:${AGENT_B_SID}` }));
     expect(humanAsk.end).toMatchObject({ op: "answer" });
+
+    // Chain-based ownership lookup when `from` is omitted or unowned.
+    const chainAskHuman = await sendAsk(
+      askReq({ chain: [`claude-code:${AGENT_A_SID}`], session: `claude-code:${HUMAN_SID}` }),
+    );
+    expect(chainAskHuman.end).toMatchObject({ op: "refused", code: "scope" });
+  });
+
+  it("handles nested asks through an active unowned ask and omits agent_id on subagent delegation events", async () => {
+    let releaseOuter!: () => void;
+    let enteredOuter!: () => void;
+    const outerReady = new Promise<void>((r) => {
+      enteredOuter = r;
+    });
+    const nestedRun = (bin: string, args: string[], o: RunOptions): Promise<RunResult> => {
+      runs.push({ bin, args, cwd: o.cwd, env: o.env });
+      if (args.includes(HUMAN_SID)) {
+        enteredOuter();
+        return new Promise((resolve) => {
+          releaseOuter = () =>
+            resolve({
+              code: 0,
+              signal: null,
+              stdout: JSON.stringify({ type: "result", is_error: false, result: "outer ok", session_id: HUMAN_SID }),
+              stderr: "",
+              tooBig: false,
+              timedOut: false,
+            });
+        });
+      }
+      return fastRun(bin, args, o);
+    };
+    await startDaemon({
+      mode: "auto",
+      run: nestedRun,
+    });
+
+    makeTranscript(HUMAN_SID);
+    makeTranscript(AGENT_B_SID);
+
+    // Start an outer ask targeting HUMAN_SID (unowned), then send a nested ask from HUMAN_SID to AGENT_B_SID.
+    const outerPromise = sendAsk(askReq({ from: `claude-code:${AGENT_B_SID}`, session: `claude-code:${HUMAN_SID}` }));
+    await outerReady;
+    const nested = await sendAsk(
+      askReq({
+        from: `claude-code:${HUMAN_SID}`,
+        chain: [`claude-code:${AGENT_B_SID}`],
+        session: `claude-code:${AGENT_B_SID}`,
+      }),
+    );
+    // Loop check fires after callerAgentOf returns undefined for unowned active ask target.
+    expect(nested.end).toMatchObject({ op: "refused", code: "loop" });
+    releaseOuter();
+    expect((await outerPromise).end).toMatchObject({ op: "answer" });
+
+    // Subagent facts carrying `parent_id` should not stamp `agent_id` on emitted delegation events.
+    const s = await rx.send({
+      kind: "start",
+      session: `claude-code:${AGENT_A_SID}`,
+      cwd: project,
+      text: "subagent owner",
+      agent_id: "agent-sub",
+    });
+    expect(await rx.waitAck(s.id)).toMatchObject({ outcome: "delivered" });
+    const factsDir = path.join(tmp, "state", "facts", "claude-code");
+    mkdirSync(factsDir, { recursive: true });
+    writeFileSync(
+      path.join(factsDir, `${AGENT_A_SID}.json`),
+      JSON.stringify({
+        session: { parent_id: HUMAN_SID, cwd: project },
+      }),
+    );
+    const subAsk = await sendAsk(askReq({ from: `claude-code:${AGENT_A_SID}`, harness: "claude-code" }));
+    expect(subAsk.end).toMatchObject({ op: "answer" });
   });
 });
 
@@ -477,6 +677,163 @@ describe("dynamic per-turn permission narrowing on prompt", () => {
     });
     expect(closed).toBe(1);
     expect(flag(runs[0]?.args, "--permission-mode")).toBe("plan");
+  });
+
+  it("keeps a held SDK session when prompt permission matches its opened level, and enforces safe/inherit machine ceilings", async () => {
+    let closed = 0;
+    const sdk: SdkHost = {
+      start(o) {
+        makeTranscript(o.session);
+        return {
+          busy: false,
+          lastUsed: Date.now(),
+          send: async () => ({ reply: "sdk same" }),
+          interrupt: async () => {},
+          close: () => {
+            closed++;
+          },
+        };
+      },
+    };
+    await startDaemon({ mode: "auto", sdk });
+
+    const s = await rx.send({
+      kind: "start",
+      session: `claude-code:${AGENT_A_SID}`,
+      cwd: project,
+      text: "open sdk",
+      permission: "edits",
+    });
+    expect(await rx.waitAck(s.id)).toMatchObject({ outcome: "delivered", mode: "sdk" });
+
+    const pSame = await rx.send({
+      kind: "prompt",
+      session: `claude-code:${AGENT_A_SID}`,
+      text: "same level",
+      permission: "edits",
+    });
+    expect(await rx.waitAck(pSame.id)).toMatchObject({
+      outcome: "delivered",
+      mode: "sdk",
+      applied: { permission: "edits" },
+    });
+    expect(closed).toBe(0);
+
+    // Ceiling enforcement on `safe` and `inherit` machine modes.
+    await d!.stop();
+    d = null;
+    await startDaemon({ mode: "safe" });
+    const pSafeCeil = await rx.send({
+      kind: "prompt",
+      session: `claude-code:${AGENT_A_SID}`,
+      text: "too wide for safe",
+      permission: "edits",
+    });
+    expect(await rx.waitAck(pSafeCeil.id)).toMatchObject({
+      outcome: "refused",
+      code: "permission",
+      detail: expect.stringContaining("safe mode"),
+    });
+
+    await d!.stop();
+    d = null;
+    await startDaemon({ mode: "inherit" });
+    const pInheritCeil = await rx.send({
+      kind: "prompt",
+      session: `claude-code:${AGENT_A_SID}`,
+      text: "too wide for inherit",
+      permission: "edits",
+    });
+    expect(await rx.waitAck(pInheritCeil.id)).toMatchObject({
+      outcome: "refused",
+      code: "permission",
+      detail: expect.stringContaining("inherit mode"),
+    });
+  });
+
+  it("refuses explicit prompt.permission as unsupported when session is live via waiter or mid-turn, and re-checks Codex baseline after concurrent start", async () => {
+    await startDaemon({ mode: "auto" });
+    makeTranscript(AGENT_A_SID);
+    makeTranscript(AGENT_B_SID);
+
+    // Live waiter on AGENT_A_SID.
+    const waiterPromise = ask(sock, { op: "wait", session: `claude-code:${AGENT_A_SID}` }, 5000);
+    await new Promise((r) => setTimeout(r, 50));
+    const pWaiter = await rx.send({
+      kind: "prompt",
+      session: `claude-code:${AGENT_A_SID}`,
+      text: "narrow on waiter",
+      permission: "read",
+    });
+    expect(await rx.waitAck(pWaiter.id)).toMatchObject({
+      outcome: "unsupported",
+      detail: expect.stringContaining("waiter"),
+    });
+
+    // Mid-turn on AGENT_B_SID.
+    await ask(
+      sock,
+      { op: "event", session: `claude-code:${AGENT_B_SID}`, cwd: project, event: "UserPromptSubmit" },
+      2000,
+    );
+    const pTurn = await rx.send({
+      kind: "prompt",
+      session: `claude-code:${AGENT_B_SID}`,
+      text: "narrow mid-turn",
+      permission: "read",
+    });
+    expect(await rx.waitAck(pTurn.id)).toMatchObject({
+      outcome: "unsupported",
+      detail: expect.stringContaining("mid-turn"),
+    });
+
+    // Concurrent Codex start (at `safe`) + queued prompt (requesting `auto`) exercises re-check inside serial().
+    let releaseStart!: () => void;
+    let startEntered!: () => void;
+    const startReady = new Promise<void>((r) => {
+      startEntered = r;
+    });
+    const slowCodexStart = (bin: string, args: string[], o: RunOptions): Promise<RunResult> => {
+      if (bin === "codex" && args[1] !== "resume") {
+        startEntered();
+        return new Promise((resolve) => {
+          releaseStart = () => resolve(fastRun(bin, args, o));
+        });
+      }
+      return fastRun(bin, args, o);
+    };
+    await d!.stop();
+    await waiterPromise.catch(() => {});
+    d = null;
+    await startDaemon({ mode: "auto", run: slowCodexStart });
+
+    const receiver = makeCfg("auto").receivers[0] as PairedReceiver;
+    const qStart = await rx.send(
+      {
+        kind: "start",
+        session: `codex:${CODEX_RECV}`,
+        cwd: project,
+        text: "start safe",
+        permission: "safe",
+      },
+      { hold: true },
+    );
+    void d!.handle(receiver, qStart as Carried);
+    await startReady;
+    const qPrompt = await rx.send(
+      {
+        kind: "prompt",
+        session: `codex:${CODEX_RECV}`,
+        text: "try auto while start in flight",
+        permission: "auto",
+      },
+      { hold: true },
+    );
+    void d!.handle(receiver, qPrompt as Carried);
+    await new Promise((r) => setTimeout(r, 80));
+    releaseStart();
+    expect(await rx.waitAck(qStart.id)).toMatchObject({ outcome: "delivered" });
+    expect(await rx.waitAck(qPrompt.id)).toMatchObject({ outcome: "refused", code: "permission" });
   });
 });
 
@@ -648,5 +1005,115 @@ describe("remote Stop Agent (cancel by agent_id)", () => {
     expect(interrupted).toBe(1);
     expect(closed).toBe(1);
     expect(await rx.waitAck(qStart.id)).toMatchObject({ outcome: "delivered" });
+  });
+
+  it("waits for arriving starts, closes idle held SDK sessions, leaves other agents' SDK sessions open, and denies parked permissions", async () => {
+    const closedSessions: string[] = [];
+    const sdk: SdkHost = {
+      start(o) {
+        makeTranscript(o.session);
+        return {
+          busy: false,
+          lastUsed: Date.now(),
+          send: async () => ({ reply: "sdk idle ok" }),
+          interrupt: async () => {},
+          close: () => {
+            closedSessions.push(o.session);
+          },
+        };
+      },
+    };
+    await startDaemon({ mode: "auto", sdk });
+
+    // Open idle held SDK sessions for target agent AND another agent.
+    const sA = await rx.send({
+      kind: "start",
+      session: `claude-code:${AGENT_A_SID}`,
+      cwd: project,
+      text: "idle a",
+      agent_id: "agent-a",
+    });
+    const sB = await rx.send({
+      kind: "start",
+      session: `claude-code:${AGENT_B_SID}`,
+      cwd: project,
+      text: "idle b",
+      agent_id: "agent-b",
+    });
+    expect(await rx.waitAck(sA.id)).toMatchObject({ outcome: "delivered" });
+    expect(await rx.waitAck(sB.id)).toMatchObject({ outcome: "delivered" });
+
+    // Park permission prompts on both agents' sessions.
+    const permA = ask(sock, { op: "permission", session: `claude-code:${AGENT_A_SID}`, attention: "att-a" }, 5000);
+    const permB = ask(sock, { op: "permission", session: `claude-code:${AGENT_B_SID}`, attention: "att-b" }, 5000);
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Delay verification of a new start AND a prompt for an existing owned session so
+    // cancelAgent waits on both arms of comingForAgent().
+    const realVerify = crypto.subtle.verify.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, "verify").mockImplementation(async (alg, key, sig, data) => {
+      const bytes =
+        data instanceof ArrayBuffer
+          ? new Uint8Array(data)
+          : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      const txt = Buffer.from(bytes).toString("utf8");
+      if (txt.includes("arriving-slow-start") || txt.includes("arriving-slow-prompt")) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return realVerify(alg, key, sig, data);
+    });
+    try {
+      const receiver = makeCfg("auto").receivers[0] as PairedReceiver;
+      const qLate = await rx.send(
+        {
+          kind: "start",
+          session: `claude-code:${AGENT_A_SID2}`,
+          cwd: project,
+          text: "arriving-slow-start",
+          agent_id: "agent-a",
+        },
+        { hold: true },
+      );
+      const qLatePrompt = await rx.send(
+        {
+          kind: "prompt",
+          session: `claude-code:${AGENT_A_SID}`,
+          text: "arriving-slow-prompt",
+        },
+        { hold: true },
+      );
+      const qCancel = await rx.send(
+        {
+          kind: "cancel",
+          session: AGENT_SESSION,
+          text: undefined,
+          agent_id: "agent-a",
+        },
+        { hold: true },
+      );
+      void d!.handle(receiver, qLate as Carried);
+      void d!.handle(receiver, qLatePrompt as Carried);
+      await new Promise((r) => setTimeout(r, 10));
+      void d!.handle(receiver, qCancel as Carried);
+
+      expect(await rx.waitAck(qCancel.id)).toMatchObject({ outcome: "delivered" });
+      expect(["delivered", "failed"]).toContain((await rx.waitAck(qLate.id)).outcome);
+      expect(await rx.waitAck(qLatePrompt.id)).toMatchObject({ outcome: "delivered" });
+    } finally {
+      spy.mockRestore();
+    }
+
+    // Parked permission on agent-a was denied; agent-b's stayed open; only agent-a's idle SDK sessions closed.
+    expect(await permA).toMatchObject({
+      op: "decision",
+      behavior: "deny",
+      message: "Stopped by remote cancel for agent agent-a.",
+    });
+    expect(closedSessions).toContain(AGENT_A_SID);
+    expect(closedSessions).not.toContain(AGENT_B_SID);
+
+    await d!.stop();
+    d = null;
+    await permB.catch(() => {});
   });
 });
