@@ -166,6 +166,76 @@ describe("parseFrontmatter", () => {
     expect(parsed.problems).toEqual([]);
   });
 
+  it("reads a value on the lines after a comment that follows its key", () => {
+    const parsed = parseFrontmatter(
+      [
+        "---",
+        "name: # the name",
+        "  x",
+        "allowed-tools: # what it needs",
+        "  - Read",
+        "  - Bash",
+        "compatibility:",
+        "  # comment before the first item",
+        "  - Node 20",
+        "license: # none yet",
+        "description: d",
+        "metadata: # extra",
+        "  owner: docs",
+        "---",
+      ].join("\n"),
+    );
+    expect(parsed.fields).toEqual({
+      name: "x",
+      "allowed-tools": "Read, Bash",
+      compatibility: "Node 20",
+      license: "",
+      description: "d",
+    });
+    expect(parsed.metadata).toEqual({ owner: "docs" });
+    expect(parsed.problems).toEqual([]);
+  });
+
+  it("reads block scalars whatever their header carries, and folds nothing into an invalid one", () => {
+    for (const header of ["|", "|-", "|+", "|2", "|2+", "|+2", "| # note", "|2- # note"]) {
+      const parsed = parseFrontmatter(`---\nname: x\ndescription: ${header}\n  First line\n    second\n---\n`);
+      expect(parsed.fields.description, header).toBe("First line\n  second");
+      expect(parsed.problems, header).toEqual([]);
+    }
+    for (const header of [">", ">+", ">2", "> # note"]) {
+      const parsed = parseFrontmatter(`---\nname: x\ndescription: ${header}\n  First line\n  second\n---\n`);
+      expect(parsed.fields.description, header).toBe("First line second");
+      expect(parsed.problems, header).toEqual([]);
+    }
+    expect(parseFrontmatter("---\ndescription: |2\n    indented\n---\n").fields.description).toBe("  indented");
+    for (const header of ["|x", ">0", "|2 3"]) {
+      const parsed = parseFrontmatter(`---\nname: x\ndescription: ${header}\n  First line\n---\n`);
+      expect(parsed.fields.description, header).toBe(header);
+      expect(parsed.problems, header).toEqual(["frontmatter line 4 is not a key: value mapping"]);
+    }
+  });
+
+  it("reads a quoted value on the next line even when it contains a colon", () => {
+    const read = (...value: string[]) => {
+      const parsed = parseFrontmatter(["---", "description:", ...value, "---"].join("\n"));
+      return [parsed.fields.description, parsed.problems.length];
+    };
+    expect(read('  "Use when: the user asks for a review"')).toEqual(["Use when: the user asks for a review", 0]);
+    expect(read("  'Use when: it''s", "  late'")).toEqual(["Use when: it's late", 0]);
+    expect(read('  "quoted key": value')).toEqual(["", 1]);
+    expect(read("  'quoted key' :")).toEqual(["", 1]);
+    expect(read("  |", "  text")).toEqual(["", 2]);
+  });
+
+  it("does not fold lines into a plain value that a comment has ended", () => {
+    const parsed = parseFrontmatter("---\nname: x # note\n  more\ndescription: a\n  b # note\n  c\n---\n");
+    expect(parsed.fields).toEqual({ name: "x # note", description: "a b # note" });
+    expect(parsed.problems).toEqual([
+      "frontmatter line 3 is not a key: value mapping",
+      "frontmatter line 6 is not a key: value mapping",
+    ]);
+  });
+
   it("still reports lines YAML cannot read as part of a value", () => {
     const parsed = parseFrontmatter(
       [

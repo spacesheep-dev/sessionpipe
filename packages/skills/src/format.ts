@@ -93,7 +93,17 @@ function closingQuote(s: string): number {
 
 /** A line YAML would read as a mapping entry, never as the rest of a plain scalar. */
 const MAPPING_LIKE_RE = /:(?:\s|$)/;
+const COMMENT_RE = /\s#/;
 const LIST_ITEM_RE = /^-(?:\s|$)/;
+/** Block scalar header: `|` or `>`, an indent digit and a chomping sign in either order, a comment. */
+const BLOCK_HEADER_RE = /^[|>](?:([1-9])[+-]?|[+-]([1-9])?)?(?:\s+#.*)?$/;
+
+/** Whether a line that could start a scalar is a mapping entry: a quoted one only if `:` follows its closing quote. */
+function isMappingEntry(t: string): boolean {
+  if (t[0] !== '"' && t[0] !== "'") return MAPPING_LIKE_RE.test(t);
+  const close = closingQuote(t);
+  return close > 0 && /^\s*:(?:\s|$)/.test(t.slice(close + 1));
+}
 
 /**
  * Fold the indented lines after `from - 1` into `first` as YAML folds a flow scalar: a
@@ -166,16 +176,18 @@ export function parseFrontmatter(markdown: string): ParsedFrontmatter {
       continue;
     }
     const key = match.key;
-    const rawVal = match.value;
+    // Only a comment after the key: the value is empty, or starts on a later line.
+    const rawVal = match.value.startsWith("#") ? "" : match.value;
 
     if (key === "metadata" && rawVal === "") {
       inMetadata = true;
       continue;
     }
 
-    if (rawVal === "|" || rawVal === ">" || rawVal === "|-" || rawVal === ">-") {
+    const block = BLOCK_HEADER_RE.exec(rawVal);
+    if (block) {
       const blockLines: string[] = [];
-      let baseIndent = -1;
+      let baseIndent = Number(block[1] ?? block[2] ?? -1);
       while (i + 1 < end) {
         const next = lines[i + 1]!;
         if (!next.trim()) {
@@ -201,7 +213,7 @@ export function parseFrontmatter(markdown: string): ParsedFrontmatter {
     let start = i;
     if (raw === "") {
       let j = i + 1;
-      while (j < end && !lines[j]!.trim()) j++;
+      while (j < end && (!lines[j]!.trim() || lines[j]!.trimStart().startsWith("#"))) j++;
       const next = lines[j]!;
       const t = next.trim();
       const indent = next.length - next.trimStart().length;
@@ -219,7 +231,7 @@ export function parseFrontmatter(markdown: string): ParsedFrontmatter {
         i = j - 1;
         continue;
       }
-      if (j < end && indent > 0 && !t.startsWith("#") && !MAPPING_LIKE_RE.test(t)) {
+      if (j < end && indent > 0 && !/^[|>]/.test(t) && !isMappingEntry(t)) {
         raw = t;
         start = j;
       }
@@ -242,12 +254,19 @@ export function parseFrontmatter(markdown: string): ParsedFrontmatter {
       start = i;
     }
 
-    if (quote === '"' || quote === "'") {
+    // Nothing folds into an empty or closed value, nor into `|` or `>`, which cannot open a plain scalar.
+    if (/^(?:$|["'|>])/.test(raw)) {
       fields[key] = unquoteScalar(raw);
       i = start;
       continue;
     }
-    const folded = foldLines(lines, start + 1, end, raw, (t) => !t.startsWith("#") && !MAPPING_LIKE_RE.test(t));
+    // A comment ends a plain scalar, so a line after `text # note` is not part of it.
+    let open = !COMMENT_RE.test(raw);
+    const folded = foldLines(lines, start + 1, end, raw, (t) => {
+      if (!open || t.startsWith("#") || MAPPING_LIKE_RE.test(t)) return false;
+      open = !COMMENT_RE.test(t);
+      return true;
+    });
     fields[key] = folded.text;
     i = folded.last;
   }
