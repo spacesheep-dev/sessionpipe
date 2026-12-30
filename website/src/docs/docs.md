@@ -366,6 +366,32 @@ effect, refuses inside a harness session, and waits for a typed `yes`. Narrowing
 `trigger pause`, `trigger remove`) runs without confirmation. Every event emitted by a triggered
 run carries `session.triggered_by` set to the rule's name.
 
+### Agent-owned sessions
+
+A signed `start` command can pass `agent_id` (1 to 64 lowercase letters, digits, `_` or `-`,
+starting with a letter or digit) to mark the new session as owned by a specific agent
+([Control spec](/protocol/control/)). The daemon persists that single-owner (`1:N`) mapping
+across restarts and sets `SESSIONPIPE_AGENT_ID` in the environment of every run of the session,
+including resumes and copies, so hooks emit `session.agent_id` at tier 0 (unredacted). Another
+`agent_id` cannot claim a session that already has an owner (`scope`). `agent_id` tracks
+ownership and lineage only; cryptographic agent identification is a separate layer.
+
+- **Tree-scoped `ask`.** When an agent-owned session runs `sessionpipe ask` against an existing
+  session, the daemon verifies that the target session belongs to the same `agent_id`. Asking a
+  session owned by another agent, or an unowned human session, is refused with `scope`. Spawning
+  a new child session via `ask` inherits the caller's `agent_id`, keeping the delegation tree
+  under one owner.
+- **Per-turn permission narrowing.** A signed `prompt` command can include `permission` (`read`,
+  `safe`, `edits`, or `auto`) to run that single turn at
+  `narrower(sessionBaseline, promptPermission, machineMode)`. Any attempt to widen above the
+  session's recorded baseline or the machine's mode is refused with `permission`. The session's
+  recorded baseline never changes: later prompts without `permission` return to it. Both `taken`
+  and `delivered` acks carry `applied` with the effective permission.
+- **Remote stop agent.** A signed `cancel` targeting `sessionpipe:agent` with `agent_id` stops
+  every active or in-hand run, interrupts and closes held SDK or ACP sessions, and denies parked
+  permission prompts owned by that agent across the machine, leaving other agents' runs and
+  human sessions untouched.
+
 ### Self-update
 
 {{usage update}}

@@ -296,8 +296,9 @@ The device writes the command as a JSON string, `cmd`, and signs those exact byt
 | `note` | Optional, ≤ 2 000 characters: shown to the model beside a decision or a cancel. |
 | `cwd` | `start` only: the folder the new session runs in: absolute, or `~` or `~/…` (`~\…`), which the machine reads under the home of the user its daemon runs as. That is how events write a session's folder ([PROTOCOL.md](PROTOCOL.md)), so a receiver can start a session in another one's folder without ever knowing the machine's home; `~user` and relative folders are `bad_fields`. |
 | `files` | `start`, `prompt`, and `skill` (`install`), optional on `start`/`prompt` and required (exactly 1 `.tar.gz` bundle) on `skill` `install`: 1 – **10** files (`{"name","type","size","sha256"}`, below). |
-| `permission` | `start` only, optional: `read`, `safe`, `edits` or `auto` (below). Any other value is `bad_fields`. |
+| `permission` | `start` and `prompt`, optional: `read`, `safe`, `edits` or `auto` (below). On `prompt`, it narrows that single turn monotonically against the session's recorded baseline and the machine's `mode` (§6 `prompt`). Any other value is `bad_fields`. |
 | `model` | `start` only, optional: the model the harness should run, 1 – **100** characters matching `^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]*$` (never a leading `-`). The harness's own name for it; the machine passes it as one argument, never through a shell. |
+| `agent_id` | `start` (optional) and `cancel` (required when `session` is `sessionpipe:agent`, forbidden on any other `cancel`): `^[a-z0-9][a-z0-9_-]{0,63}$`. On `start`, marks the new session as owned by this agent (§6 `start`). On `cancel` for `sessionpipe:agent`, stops every active run owned by this agent (§6 `cancel`). Malformed or missing when required is `bad_fields`; a `cancel` with `agent_id` whose `session` is not `sessionpipe:agent` is `bad_session`. |
 | `pool_action` | `pool` only, required: `on` · `off` · `enable` · `disable` · `remove` · `order` · `refresh` · `login.begin` · `login.complete` (§6 `pool`). Any other value is `bad_fields`: the list is closed, so an action added later is refused by every machine that predates it. |
 | `pool_account` | `pool`: an account's id as the hello lists it, or a pending sign-in's id, `[A-Za-z0-9._:-]{1,128}`. Required by `enable`, `disable`, `remove` and `login.complete`; optional on `refresh`; `bad_fields` on any other action. |
 | `pool_order` | `pool`, `order` only, required there: 1 – **20** account ids, no repeats. |
@@ -317,13 +318,14 @@ Each kind carries the fields of this table that name it, and `v`, `t`, `machine`
 `session`, `nonce`, `iat` and `note`; any other field (one this table doesn't list
 included) makes the command malformed (`bad_fields`): `files` on any kind but `start`,
 `prompt` and `skill` (`install`), `reply_to` on any kind but `start` and `prompt`,
-`permission` or `model` on any kind but `start`, a `pool_*` field on any kind but `pool`
+`permission` on any kind but `start` and `prompt`, `model` on any kind but `start`,
+`agent_id` on any kind but `start` and `cancel`, a `pool_*` field on any kind but `pool`
 (or on a `pool` whose action doesn't take it), and a `skill_*` field on any kind but
 `skill` (or on a `skill` whose action doesn't take it), included. The whole string is at
 most **48 000** characters (the text, JSON-escaped, and the rest).
 
 **Permission levels.** A `start` MAY say how much the new session may do without anyone
-approving it:
+approving it, and a `prompt` MAY name a narrower level for that single turn (§6 `prompt`):
 
 | Level | The session may, without asking |
 |-------|------------------------------------|
@@ -444,18 +446,21 @@ the other only UUIDs). The caps were raised to 20 000 / 48 000 on 2026-10-01: a 
    start ran in).
 7. `permission.answer` with `allow` needs `for` to name an attention that is open
    **right now** on that session (§7).
-8. For a `start` with `permission`: the level is one the machine advertises for that
-   harness, which is never above its `mode`, or the command is refused `permission`. With
-   `model`: the harness takes a model on this machine, and the id is on its list when the
-   machine keeps a closed one, or the command is refused `model`. A machine never runs a
-   start at another level or with another model than the one asked for.
+8. For a `start` or `prompt` with `permission`: the level is one the machine advertises
+   for that harness, which is never above its `mode`, and on a `prompt` never wider than
+   the session's recorded baseline (§6 `prompt`), or the command is refused `permission`.
+   With `model` on `start`: the harness takes a model on this machine, and the id is on
+   its list when the machine keeps a closed one, or the command is refused `model`. With
+   `agent_id` on `start`: if the session is already owned by a different agent, the
+   command is refused `scope`. A machine never runs a start or turn at another level or
+   with another model than the one asked for.
 
 A refusal is acked `refused` with a `code`: the verifier's (`malformed`,
 `not_a_command`, `wrong_machine`, `unknown_kind`, `bad_session`, `bad_fields`,
 `bad_nonce`, `too_old`, `future`, `unsigned`, `untrusted_key`, `bad_assertion`,
 `bad_grant`, `outside_grant`, `bad_csig`, `replay`, `nonce_store`) or the machine's
 (`folder`, `no_attention`, `no_session`, `ambiguous_home`, `start_limit`, `copy_limit`,
-`permission`, `model`, and for a `pool` command `confirm_required`, `pool_account`,
+`permission`, `model`, `scope`, and for a `pool` command `confirm_required`, `pool_account`,
 `pool_order`, `pool_off`, §6). A daemon up to 0.9.0 sends `mode` where this document says `permission`.
 No kind makes or changes a trigger rule (§14.1): `trigger.add`, and every other `trigger.*`
 kind, is `unknown_kind` however good its signature.
@@ -931,6 +936,20 @@ turn still runs and the ack SHOULD say what it ran in instead and what would fix
 ack's `detail` MAY name the mode the new turn's own record shows — which is what it ran
 in, rather than what was asked for.
 
+**Per-turn permission narrowing.** A `prompt` MAY carry `permission` (`read`, `safe`,
+`edits`, or `auto`) to narrow a single turn without changing the session's recorded
+baseline. The machine computes the effective level as
+`narrower(sessionBaseline, promptPermission, machineMode)`. Any explicit request wider
+than the session's recorded baseline, wider than the machine's `mode`, or unsupported by
+the harness (including ACP agents, which take no permission level) is refused with code
+`permission`. Narrowing applies to that turn only and never mutates the session's recorded
+baseline: a later `prompt` without `permission` runs at the baseline again. Because
+in-place modes run under a live process's own settings, a `prompt` carrying an explicit
+`permission` skips `inbox` and refuses `waiter` and `turn` with `unsupported`. If the
+daemon holds an idle Agent SDK session opened at a different level, it releases that held
+session so cold `resume` runs the turn at the narrowed level. The `taken` and `delivered`
+acks carry `applied` with the effective permission used for the turn.
+
 A `fork` answers from a **copy**, not from the session the command named, and the person
 is owed that fact: the ack names the copy in `session` and the original in `copy_of`, and
 the message itself SHOULD tell the copy that it is one, so it does not carry on the
@@ -1057,6 +1076,16 @@ harness's session registry, no turn its hooks reported — is acked `expired`: t
 ended before the Stop arrived. Any other harness's session the daemon is not itself
 running is `unsupported`.
 
+**Stopping an agent (`sessionpipe:agent`).** A signed `cancel` whose `session` is
+`sessionpipe:agent` and whose `agent_id` names an agent stops every active or in-hand run
+owned by that agent across the machine, resolving across copies and aliases. The daemon
+waits for any arriving `start` or `prompt` for that agent signed no later than the cancel
+(`iat`), interrupts and closes held SDK and ACP sessions owned by it, aborts in-hand runs
+belonging to it, and denies any parked permission prompts for its sessions. Sessions owned
+by other agents and human sessions are untouched. If any run or held turn is active, the
+daemon acks `taken` while stopping them, then acks `delivered` with the count of stopped
+runs in `detail`.
+
 ### `start`
 
 A new session of the command's harness, in `cwd`, for any harness the machine can drive
@@ -1136,6 +1165,17 @@ carry `applied`: what it ran with, `{"permission":"edits","model":"sonnet"}`, wh
 `permission` is `"inherit"` for a start that inherited and `model` is there only when one
 was asked for. A receiver shows `applied`, never what was asked: a start that
 asked for options and came back without `applied` reached a machine that ignored them.
+
+**Agent ownership (`agent_id`).** A `start` MAY carry `agent_id`
+(`^[a-z0-9][a-z0-9_-]{0,63}$`) to mark the new session as owned by that agent. The daemon
+persists the session-to-agent mapping in its state across restarts and injects
+`SESSIONPIPE_AGENT_ID` into the environment of every run of that session, including
+`resume`, `fork` copies, and aliases, so hooks stamp `session.agent_id` on every event
+([PROTOCOL.md §3](PROTOCOL.md#3-the-session-block)). Ownership is single-owner (`1:N`):
+one agent may own many sessions, and a `start` naming an `agent_id` for a session already
+owned by a different agent is refused with code `scope`. This field records ownership and
+lineage only; cryptographic agent identification remains a separate decision outside the
+command wire shape.
 
 A start is a whole agent run on the person's computer, so the machine caps them
 itself, whatever a receiver sends: at most a few running at once and a few an hour
@@ -1472,7 +1512,10 @@ send → delivered time.
   too long, pool fields on a prompt, and an order swapped after signing; and `165`–`169`
   a handoff's `reply_to` (§3.1, §6): valid on a `prompt` and a `start`, on a `cancel`,
   malformed, and naming the command's own session; `170` a start for an ACP agent the registry
-  doesn't list; and `171` a `trigger.add` whose signatures all hold, `unknown_kind` (§14.1). The
+  doesn't list; `171` a `trigger.add` whose signatures all hold, `unknown_kind` (§14.1);
+  and `172`–`178` per-turn `permission` on `prompt`, `agent_id` on `start`, agent-wide
+  `cancel` on `sessionpipe:agent`, and refusals for missing, wrong-session, misplaced, or
+  malformed `agent_id` (`98` checks `permission` refused on `permission.answer`). The
   reference verifier and every receiver that pre-checks MUST agree with all of them.
 - `conformance/triggers/` — trigger rules, notices, their acks, the hello's topics and the clock
   (§14.12 lists each).
@@ -1596,6 +1639,7 @@ first, from the caller's own environment (below). It MAY name `permission` (`rea
 | `ask_off` | Asking is off on this machine. It is on by default; `sessionpipe ask off` turns it off and `on` back on. |
 | `harness` | The harness is not one this machine can run headlessly, or the session is not one it can deliver a prompt to. |
 | `folder` | The folder is not on the machine's allowlist (§5 step 6). |
+| `scope` | The asking session is owned by an agent (`agent_id`) and the target existing session is not owned by the same agent (belongs to another agent, or is an unowned human session). |
 | `depth` | The chain already has two sessions: A may ask B, B may ask C, C MUST NOT ask. The daemon counts for itself as well, from the asks it has in hand (the one waiting on the asker, the one waiting on that one's asker), so a session that cleared its environment is no shallower. |
 | `loop` | The target session is the asker, one of the sessions in its chain, or a session that is itself waiting on an ask the daemon has in hand (its turn ends only when that answer is back). Counted under the names the daemon knows the sessions by: a Codex session asked under its start's name and asking under its own id is one session. |
 | `start_limit` | The machine's caps on starts (§6 `start`) are reached — they count an ask's start as a receiver's, and the headless slot is the same slot — or the asker, or the session asked, already has three asks in hand. |
@@ -1625,11 +1669,14 @@ message as well, `… with sessionpipe ask, message <mark>. Answer here in full:
 receiver's message does in its header: the answer is found by it (§6 `prompt`).
 
 The child's environment carries `SESSIONPIPE_ASKED_BY=<harness>:<id>` (the asker) and
-`SESSIONPIPE_ASK_CHAIN=<chain…,asker>` (comma-joined). Its hooks read the first and
-stamp `delegated_by` on every event of the child (PROTOCOL.md §3); a nested ask reads
-the second and carries the chain, which is how `depth` and `loop` are counted. Both
-are inherited like any environment, so a session that is not the child itself MUST
-reset them, as it resets `SESSIONPIPE_LAUNCHED_BY`.
+`SESSIONPIPE_ASK_CHAIN=<chain…,asker>` (comma-joined). When the asking session is owned by
+an agent (`agent_id`), a newly spawned child session inherits the caller's `agent_id`
+(persisted in daemon state and passed in `SESSIONPIPE_AGENT_ID`), keeping the delegation
+tree under one owner. Its hooks read these variables and stamp `delegated_by` and
+`agent_id` on every event of the child (PROTOCOL.md §3); a nested ask reads
+`SESSIONPIPE_ASK_CHAIN` and carries the chain, which is how `depth` and `loop` are
+counted. All three are inherited like any environment, so a session that is not the child
+itself MUST reset them, as it resets `SESSIONPIPE_LAUNCHED_BY`.
 
 **The answer** is the child's reply, as a `delivered` ack would carry it (§10), written
 to the caller when the turn ends; the daemon MAY hand over progress before that, as

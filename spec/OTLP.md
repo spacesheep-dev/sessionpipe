@@ -93,7 +93,7 @@ InstrumentationScope is `{ "name": "sessionpipe", "version": "<sender version>" 
 | `sessionpipe.session.short_id` | 8-hex short id ([PROTOCOL.md §3](PROTOCOL.md#3-the-session-block)) |
 | `sessionpipe.session.seq` | `session.seq` (int) |
 | `sessionpipe.session.cwd` | `session.cwd` |
-| `sessionpipe.session.title`, `title_source`, `url`, `account_id`, `attended`, `effort`, `parent_id`, `launched_by`, `delegated_by` | matching `session.*` fields when present |
+| `sessionpipe.session.title`, `title_source`, `url`, `account_id`, `attended`, `effort`, `parent_id`, `launched_by`, `delegated_by`, `agent_id` | matching `session.*` fields when present |
 | `sessionpipe.privacy.pii` | `privacy.pii` (bool) |
 | `sessionpipe.privacy.rulesets` | `privacy.rulesets` (string array, when non-empty) |
 
