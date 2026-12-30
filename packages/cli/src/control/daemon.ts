@@ -138,6 +138,7 @@ import {
   kindPath,
   messageMark,
   onItsWord,
+  ownTurnView,
   routeCancel,
   routePrompt,
   stillRecent,
@@ -153,6 +154,7 @@ import {
   type ControlConfig,
   type ControlMode,
   type DaemonState,
+  deliverOf,
   HOLD_TTL_MS,
   NonceStore,
   type PairedReceiver,
@@ -3628,9 +3630,19 @@ export class ControlDaemon {
     // What a session writes for a message handed to it in place is found by the message's
     // mark, which is made of its id and only of a whole ULID (core's `messageMark`).
     const marked = messageMark(id) !== null;
-    const bare = this.view(cmd.session, place, null, marked, o.held);
+    // A machine set to `deliver own` (§6): a receiver's message is only ever a prompt of
+    // its own, so the rungs that hand it to a live session beside its turn are left out.
+    // Where that leaves the message nowhere to go (a copy that is itself held), it takes
+    // the ladder as it stands: delivered beside a turn is better than not delivered.
+    const seenBare = this.view(cmd.session, place, null, marked, o.held);
+    const ownBare =
+      !isSink(r) && deliverOf(this.cfg) === "own"
+        ? ownTurnView(seenBare, this.live.get(cmd.session)?.channel != null)
+        : null;
+    const own = !!ownBare && "mode" in routePrompt(ownBare);
+    const bare = own && ownBare ? ownBare : seenBare;
     const first = routePrompt(bare);
-    const over = o.noInbox || isSink(r) || ("mode" in first && earlier(first.mode, "inbox"));
+    const over = own || o.noInbox || isSink(r) || ("mode" in first && earlier(first.mode, "inbox"));
     const look = over ? null : this.inboxLook(cmd.session, place, { iat: cmd.iat, body: framed, id });
     const seen = over ? bare : this.view(cmd.session, place, look, marked, o.held);
     const route = over ? first : routePrompt(seen);
