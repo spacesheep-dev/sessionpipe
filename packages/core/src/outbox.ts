@@ -31,6 +31,7 @@ export interface OutboxRef {
 }
 
 const READ_CHUNK = 1024 * 1024;
+const HEAD_CHUNK = 8 * 1024;
 /** How much of an outbox's end is read at a time to find its last event. */
 const TAIL_CHUNK = 64 * 1024;
 const READ_MAX = 8 * 1024 * 1024;
@@ -207,24 +208,65 @@ export class Outbox {
     return out.sort((a, b) => b.mtime - a.mtime).map((x) => x.ref);
   }
 
-  /** Read events after byte offset `from`; returns them and the new offset. Lines
-   *  are read whole; a partial trailing line (a write in progress) is left. A read
-   *  takes READ_CHUNK bytes at a time, not the rest of the file: a session file grows
-   *  to tens of MB and a drain takes it in batches of 50. It reads on until the batch
-   *  is full or the file ends, so lines that parse to nothing never stop a drain; one
-   *  line longer than the chunk gets a larger one, up to READ_MAX. */
-  read(ref: OutboxRef, from: number, maxEvents = 500): { events: Event[]; offset: number } {
-    const f = this.file(ref);
-    if (!existsSync(f)) return { events: [], offset: from };
-    const size = statSync(f).size;
-    if (from >= size) return { events: [], offset: from };
-    const fd = openSync(f, "r");
+  /** Every session file, newest first. Throws on non-ENOENT directory or stat errors so
+   *  security-sensitive sweeps abort instead of omitting unreadable history. */
+  sessionsStrict(): OutboxRef[] {
+    const out: { ref: OutboxRef; mtime: number }[] = [];
+    const base = path.join(this.root, "outbox");
+    let harnesses: string[];
     try {
+      harnesses = readdirSync(base);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
+    }
+    for (const h of harnesses) {
+      const d = path.join(base, h);
+      let st: ReturnType<typeof statSync>;
+      try {
+        st = statSync(d);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw e;
+      }
+      if (!st.isDirectory()) continue;
+      const names = readdirSync(d).filter((n) => n.endsWith(".jsonl"));
+      for (const n of names) {
+        const f = path.join(d, n);
+        try {
+          out.push({ ref: { harness: h, session: n.slice(0, -6) }, mtime: statSync(f).mtimeMs });
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+          throw e;
+        }
+      }
+    }
+    return out.sort((a, b) => b.mtime - a.mtime).map((x) => x.ref);
+  }
+
+  private readFrom(
+    ref: OutboxRef,
+    from: number,
+    maxEvents: number,
+    initialChunk: number,
+    maxOffset?: number,
+  ): { events: Event[]; offset: number } {
+    let fd: number;
+    try {
+      fd = openSync(this.file(ref), "r");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return { events: [], offset: from };
+      throw e;
+    }
+    try {
+      const fileSize = fstatSync(fd).size;
+      const limit = maxOffset !== undefined ? Math.min(fileSize, maxOffset) : fileSize;
+      if (from >= limit) return { events: [], offset: from };
       const events: Event[] = [];
       let offset = from;
-      let chunk = READ_CHUNK;
-      while (events.length < maxEvents && offset < size) {
-        const buf = Buffer.alloc(Math.min(size - offset, chunk));
+      let chunk = initialChunk;
+      while (events.length < maxEvents && offset < limit) {
+        const buf = Buffer.alloc(Math.min(limit - offset, chunk));
         const data = buf.subarray(0, readSync(fd, buf, 0, buf.length, offset));
         // Lines are found and counted in the bytes as read, not in decoded text: a
         // byte that is not UTF-8 (a torn append cut inside a character) decodes to
@@ -244,10 +286,57 @@ export class Outbox {
         offset += used;
         if (used) continue;
         // No whole line in this chunk: a line longer than it, or a write in progress.
-        if (offset + data.length >= size || chunk >= READ_MAX) break;
+        if (offset + data.length >= limit || chunk >= READ_MAX) break;
         chunk *= 2;
       }
       return { events, offset };
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** Read events after byte offset `from`; returns them and the new offset. Lines
+   *  are read whole; a partial trailing line (a write in progress) is left. A read
+   *  takes READ_CHUNK bytes at a time, not the rest of the file: a session file grows
+   *  to tens of MB and a drain takes it in batches of 50. It reads on until the batch
+   *  is full or the file ends, so lines that parse to nothing never stop a drain; one
+   *  line longer than the chunk gets a larger one, up to READ_MAX. When `maxOffset`
+   *  is given, bytes at or beyond `maxOffset` are not read. */
+  read(ref: OutboxRef, from: number, maxEvents = 500, maxOffset?: number): { events: Event[]; offset: number } {
+    return this.readFrom(ref, from, maxEvents, READ_CHUNK, maxOffset);
+  }
+
+  /** Read up to `maxEvents` events from byte 0 using an 8 KiB initial chunk, doubling up to
+   *  READ_MAX only if line 0 exceeds 8 KiB. Returns [] on ENOENT; rethrows other I/O errors. */
+  readHead(ref: OutboxRef, maxEvents = 1): Event[] {
+    return this.readFrom(ref, 0, maxEvents, HEAD_CHUNK).events;
+  }
+
+  /** Byte offset past the last complete newline at or after `from`, or `from` if missing,
+   *  not past `from`, or no newline exists at/after `from`. Rethrows non-ENOENT I/O errors. */
+  completeOffset(ref: OutboxRef, from: number): number {
+    let fd: number;
+    try {
+      fd = openSync(this.file(ref), "r");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return from;
+      throw e;
+    }
+    try {
+      const size = fstatSync(fd).size;
+      if (size <= from) return from;
+      const last = Buffer.alloc(1);
+      readSync(fd, last, 0, 1, size - 1);
+      if (last[0] === 0x0a) return size;
+      const chunk = Buffer.alloc(TAIL_CHUNK);
+      for (let pos = size - 1; pos > from; ) {
+        const n = Math.min(chunk.length, pos - from);
+        pos -= n;
+        const got = chunk.subarray(0, readSync(fd, chunk, 0, n, pos));
+        const nl = got.lastIndexOf(0x0a);
+        if (nl >= 0) return pos + nl + 1;
+      }
+      return from;
     } finally {
       closeSync(fd);
     }

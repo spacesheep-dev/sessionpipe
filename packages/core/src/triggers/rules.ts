@@ -24,11 +24,20 @@ import type {
   TriggerRefusal as Refusal,
   StartPermission,
 } from "../../gen/v1.js";
-import { HOME_RELATIVE_RE, levelRank, narrower, parseSessionRef, START_PERMISSIONS } from "../control/verify.js";
+import { levelRank, narrower, parseSessionRef, START_PERMISSIONS } from "../control/verify.js";
+import {
+  expandFolder,
+  isFolderPathShape,
+  isFolderWithin,
+  normalizeFolderPath,
+  canonicalFolder as ruleFolder,
+} from "../folders.js";
 import { problems } from "../schema/validate.js";
 import { subjectPattern } from "./pattern.js";
 import { columnsOf, graphemes, hiddenIn, hiddenProblem, visible, wrapColumns } from "./text.js";
 import { composeWords, placeholdersIn } from "./words.js";
+
+export { expandFolder, ruleFolder };
 
 /** What a rule's folder is checked against (CONTROL.md §14.1, *The folder's floor*): the places a
  *  run there could widen later runs from. Absolute paths; places.ts reads them for this machine. */
@@ -97,37 +106,6 @@ export function parseEvery(every: string): Every | { error: string } {
   return { kind: "interval", minutes };
 }
 
-/** A rule's folder with `~` expanded against `home`, in the platform's own path syntax. */
-export function expandFolder(folder: string, home: string, platform: NodeJS.Platform): string {
-  const P = platform === "win32" ? path.win32 : path.posix;
-  return folder === "~" ? home : /^~[\\/]/.test(folder) ? P.join(home, folder.slice(2)) : folder;
-}
-
-/** A folder as a rule writes it (§14.1): `~`, or `~/…` with `/` between its segments, when it is
- *  `home` or under it; the absolute path as it is otherwise. One spelling on every system, so the
- *  rules file, what `trigger add` shows and the line `trigger line` prints read the same on
- *  Windows as on macOS and Linux, and the line makes the same rule on another computer. */
-export function ruleFolder(abs: string, home: string, platform: NodeJS.Platform): string {
-  const P = platform === "win32" ? path.win32 : path.posix;
-  // Resolved (`C:/x` is `C:\x`, a trailing separator dropped but a root's kept), and compared in
-  // one case where the disk ignores case, as the folder's floor compares them.
-  const a = P.resolve(abs);
-  const h = P.resolve(home);
-  const fold = (p: string) => (platform === "win32" || platform === "darwin" ? p.toLowerCase() : p);
-  if (fold(a) === fold(h)) return "~";
-  const under = h.endsWith(P.sep) ? h : h + P.sep;
-  if (!fold(a).startsWith(fold(under))) return a;
-  return `~/${a.slice(under.length).split(P.sep).join("/")}`;
-}
-
-/** A path segment without the trailing dots and spaces Windows ignores. A loop, not a pattern:
- *  `/[. ]+$/` tries again from every dot and space of a long run that does not reach the end. */
-function untailed(seg: string): string {
-  let end = seg.length;
-  while (end > 0 && (seg[end - 1] === "." || seg[end - 1] === " ")) end--;
-  return seg.slice(0, end);
-}
-
 /** Why a rule's folder is under the floor (CONTROL.md §14.1, *The folder's floor*), or null. The
  *  floor: not the home folder, nor a folder that holds it; not sessionpipe's config or state
  *  folders, nor inside them, nor holding them; not a harness's own folder, nor inside or holding
@@ -139,18 +117,8 @@ function untailed(seg: string): string {
 export function folderProblem(folder: string, places: TriggerPlaces): string | null {
   const P = places.platform === "win32" ? path.win32 : path.posix;
   const win = places.platform === "win32";
-  const fold = places.platform === "darwin" || win;
-  // Resolved, in one Unicode form (a name typed decomposed is the same name), without the trailing
-  // dots and spaces Windows ignores in every segment, and in one case where the disk ignores case.
-  const norm = (p: string) => {
-    let n = P.resolve(p).normalize("NFC");
-    if (win) n = n.split(P.sep).map(untailed).join(P.sep);
-    return fold ? n.toLowerCase() : n;
-  };
-  const within = (a: string, b: string) => {
-    const r = P.relative(b, a);
-    return r === "" || (r !== ".." && !r.startsWith(`..${P.sep}`) && !P.isAbsolute(r));
-  };
+  const norm = (p: string) => normalizeFolderPath(p, places.platform);
+  const within = (a: string, b: string) => isFolderWithin(a, b, places.platform);
   const home = norm(places.home);
   const abs = norm(expandFolder(folder, places.home, places.platform));
   if (abs === home) return "the folder is the home folder: name a project folder under it";
@@ -177,8 +145,7 @@ export function folderProblem(folder: string, places: TriggerPlaces): string | n
 /** Why one rule breaks what its schema can't say, or null. */
 function ruleProblem(r: TriggerRule, places: TriggerPlaces): string | null {
   const notice = isNoticeSource(r.source);
-  if (!(r.folder.startsWith("/") || /^[A-Za-z]:[\\/]/.test(r.folder) || HOME_RELATIVE_RE.test(r.folder)))
-    return "the folder is absolute, or under ~";
+  if (!isFolderPathShape(r.folder)) return "the folder is absolute, or under ~";
   const hiddenFolder = hiddenIn(r.folder);
   if (hiddenFolder) return hiddenProblem("the folder holds", hiddenFolder);
   const hiddenWords = hiddenIn(r.words, "\t\n");

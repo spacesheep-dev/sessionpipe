@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   existsSync,
   ftruncateSync,
@@ -12,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -461,6 +463,7 @@ describe("outbox: never lose, never duplicate (PROTOCOL.md §6)", () => {
   it("sessions(): none without an outbox, a stray file in it is skipped, newest first", () => {
     const o = new Outbox(tmp);
     expect(o.sessions()).toEqual([]);
+    expect(o.sessionsStrict()).toEqual([]);
     const older = { harness: "codex", session: "older" };
     const newer = { harness: "claude-code", session: "newer" };
     o.append(older, [ev(0)]);
@@ -470,7 +473,63 @@ describe("outbox: never lose, never duplicate (PROTOCOL.md §6)", () => {
     utimesSync(o.file(older), t - 100, t - 100);
     utimesSync(o.file(newer), t, t);
     expect(o.sessions()).toEqual([newer, older]);
+    expect(o.sessionsStrict()).toEqual([newer, older]);
   });
+
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
+    "sessionsStrict() throws on unreadable directories and read() propagates non-ENOENT errors",
+    () => {
+      const o = new Outbox(tmp);
+      const s = { harness: "codex", session: "locked" };
+      o.append(s, [ev(0)]);
+      const harnessDir = o.dir("codex");
+      const outboxFile = o.file(s);
+
+      chmodSync(outboxFile, 0o000);
+      try {
+        expect(() => o.read(s, 0)).toThrow(/EACCES/);
+      } finally {
+        chmodSync(outboxFile, 0o600);
+      }
+
+      chmodSync(harnessDir, 0o000);
+      try {
+        expect(() => o.sessionsStrict()).toThrow(/EACCES/);
+      } finally {
+        chmodSync(harnessDir, 0o700);
+      }
+
+      const outboxRoot = path.join(tmp, "outbox");
+      chmodSync(outboxRoot, 0o000);
+      try {
+        expect(() => o.sessionsStrict()).toThrow(/EACCES/);
+      } finally {
+        chmodSync(outboxRoot, 0o700);
+      }
+
+      const danglingHarness = path.join(outboxRoot, "dangling-dir");
+      const danglingSession = path.join(harnessDir, "dangling.jsonl");
+      symlinkSync(path.join(tmp, "does-not-exist"), danglingHarness);
+      symlinkSync(path.join(tmp, "does-not-exist-file"), danglingSession);
+      expect(o.sessionsStrict()).toEqual([s]);
+      rmSync(danglingHarness);
+      rmSync(danglingSession);
+
+      const loopA = path.join(outboxRoot, "loop-a");
+      const loopB = path.join(outboxRoot, "loop-b");
+      symlinkSync(loopB, loopA);
+      symlinkSync(loopA, loopB);
+      expect(() => o.sessionsStrict()).toThrow(/ELOOP/);
+      rmSync(loopA);
+      rmSync(loopB);
+
+      const fileLoopA = path.join(harnessDir, "loop-a.jsonl");
+      const fileLoopB = path.join(harnessDir, "loop-b.jsonl");
+      symlinkSync(fileLoopB, fileLoopA);
+      symlinkSync(fileLoopA, fileLoopB);
+      expect(() => o.sessionsStrict()).toThrow(/ELOOP/);
+    },
+  );
 
   it("prune: files older than the window go, their counters stay, the rest stay", () => {
     const o = new Outbox(tmp);

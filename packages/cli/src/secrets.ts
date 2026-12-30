@@ -12,7 +12,15 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { configFile, readConfig, type SinkConfig, writeConfig } from "@sessionpipe/core";
+import {
+  assertConfigWritable,
+  configFile,
+  readConfig,
+  type SinkConfig,
+  stateDir,
+  takeNamedLock,
+  writeConfig,
+} from "@sessionpipe/core";
 
 export type SecretStore = "keychain" | "secret-service";
 export type StoreName = SecretStore | "file";
@@ -188,13 +196,28 @@ export function sinkWithSecrets(s: SinkConfig, run: Runner = defaultRunner): Sin
 /** Store a sink's secrets in `to` (or back in the file) and save the config. */
 export function moveSinkSecrets(
   to: StoreName,
-  o: { run?: Runner; file?: string } = {},
+  o: { run?: Runner; file?: string; state?: string } = {},
 ): { moved: string[]; kept: string[] } {
   const run = o.run ?? defaultRunner;
-  const cfg = o.file ? readConfig(o.file) : readConfig();
+  assertConfigWritable(o.file);
+  const snapshot = readConfig(o.file);
   const moved: string[] = [];
   const kept: string[] = [];
-  for (const s of cfg.sinks) {
+  const lockRoot = o.state ?? (o.file ? undefined : stateDir());
+  const commit = (name: string, url: string, apply: (target: SinkConfig) => void): void => {
+    const release = lockRoot ? takeNamedLock(lockRoot, "config") : null;
+    if (lockRoot && !release) throw new Error("config lock is held; try again in a moment");
+    try {
+      const latest = readConfig(o.file);
+      const target = latest.sinks.find((x) => x.name === name && x.url === url);
+      if (!target) return;
+      apply(target);
+      writeConfig(latest, o.file);
+    } finally {
+      release?.();
+    }
+  };
+  for (const s of snapshot.sinks) {
     const from = s.token_in;
     if ((from ?? "file") === to) continue;
     const full = sinkWithSecrets(s, run);
@@ -205,13 +228,13 @@ export function moveSinkSecrets(
     const hasHeaders = Boolean(full.headers && Object.keys(full.headers).length);
     if (!full.token && !full.secret && !hasHeaders) continue;
     if (to === "file") {
-      // From a store, so with a token, a secret, headers, or any combination; a sink
-      // already in the file never gets here.
-      if (full.token) s.token = full.token;
-      if (full.secret) s.secret = full.secret;
-      if (hasHeaders) s.headers = full.headers as Record<string, string>;
-      delete s.header_names;
-      delete s.token_in;
+      commit(s.name, s.url, (target) => {
+        if (full.token) target.token = full.token;
+        if (full.secret) target.secret = full.secret;
+        if (hasHeaders) target.headers = full.headers as Record<string, string>;
+        delete target.header_names;
+        delete target.token_in;
+      });
     } else {
       const headerKeys = hasHeaders ? Object.keys(full.headers as Record<string, string>) : [];
       const encHeaders = hasHeaders ? encodeHeaders(full.headers as Record<string, string>) : null;
@@ -226,24 +249,21 @@ export function moveSinkSecrets(
         kept.push(s.name);
         continue;
       }
-      delete s.token;
-      delete s.secret;
-      delete s.headers;
-      if (headerKeys.length) s.header_names = headerKeys;
-      s.token_in = to;
+      commit(s.name, s.url, (target) => {
+        delete target.token;
+        delete target.secret;
+        delete target.headers;
+        if (headerKeys.length) target.header_names = headerKeys;
+        target.token_in = to;
+      });
     }
     moved.push(s.name);
     if (from) {
-      // Written first, then the file says where; only then is the old copy dropped.
-      if (o.file) writeConfig(cfg, o.file);
-      else writeConfig(cfg);
       secretDel(from, sinkAccount(s.name), run);
       secretDel(from, sinkAccount(s.name, "secret"), run);
       secretDel(from, sinkAccount(s.name, "headers"), run);
     }
   }
-  if (o.file) writeConfig(cfg, o.file);
-  else writeConfig(cfg);
   return { moved, kept };
 }
 

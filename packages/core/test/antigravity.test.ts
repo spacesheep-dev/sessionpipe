@@ -16,6 +16,7 @@ import {
   agWorkspaces,
   antigravity,
   antigravityFacts,
+  antigravityHasUserInput,
   antigravityRemoteUrl,
 } from "../src/adapters/antigravity.js";
 import type { FactsState, HookCommand } from "../src/adapters/types.js";
@@ -241,6 +242,7 @@ describe("antigravity fromHook", () => {
 describe("antigravity paths", () => {
   it("agPath: file URIs and absolute paths only", () => {
     expect(agPath("file:///Users/dev/a%20b")).toBe(path.resolve("/Users/dev/a b"));
+    expect(agPath("file:/Users/dev/single")).toBe(path.resolve("/Users/dev/single"));
     expect(agPath("/x/../y")).toBe(path.resolve("/y"));
     expect(agPath("file:///%E0%A4%A")).toBeNull();
     expect(agPath("https://example.test/repo")).toBeNull();
@@ -248,6 +250,37 @@ describe("antigravity paths", () => {
     expect(agPath("")).toBeNull();
     expect(agPath(42)).toBeNull();
     expect(agWorkspaces("not a list")).toEqual([]);
+  });
+  it.runIf(process.platform !== "win32")(
+    "agPath resolves .. across workspace symlinks natively and preserves unresolvable .. paths",
+    () => {
+      const repo = path.join(home, "repo");
+      const coreDir = path.join(repo, "packages", "core");
+      const cliDir = path.join(repo, "packages", "cli");
+      const nmDir = path.join(repo, "node_modules");
+      mkdirSync(coreDir, { recursive: true });
+      mkdirSync(cliDir, { recursive: true });
+      mkdirSync(nmDir, { recursive: true });
+      symlinkSync(coreDir, path.join(nmDir, "core"));
+
+      const rawPath = `${nmDir}${path.sep}core${path.sep}..${path.sep}cli`;
+      expect(agPath(rawPath)?.endsWith(path.join("packages", "cli"))).toBe(true);
+      expect(agPath(`file://${rawPath}`)?.endsWith(path.join("packages", "cli"))).toBe(true);
+
+      const loopA = path.join(home, "loop-a");
+      const loopB = path.join(home, "loop-b");
+      symlinkSync(loopB, loopA);
+      symlinkSync(loopA, loopB);
+      const rawLoop = `${loopA}${path.sep}..${path.sep}open`;
+      expect(agPath(rawLoop)).toBe(rawLoop);
+    },
+  );
+  it("antigravityHasUserInput detects USER_INPUT lines and returns false for missing or system-only transcripts", () => {
+    const withUser = dataDir("antigravity", TRANSCRIPT, CONV);
+    const sysOnly = dataDir("antigravity", [JSON.stringify({ type: "SYSTEM_MESSAGE", content: "delegated" })], CHILD);
+    expect(antigravityHasUserInput(withUser)).toBe(true);
+    expect(antigravityHasUserInput(sysOnly)).toBe(false);
+    expect(antigravityHasUserInput(path.join(home, "missing.jsonl"))).toBe(false);
   });
   it("agMatchProject: the deepest folder that holds the workspace wins", () => {
     const projects = [

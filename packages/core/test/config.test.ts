@@ -2,7 +2,7 @@
 // config.json: every documented field reads back, an unknown one is not fatal, a
 // broken file is the defaults and is never written over. Where the files live per platform and env. The
 // home-as-~ rule, file-safe ids, the event envelope, and the ULID's ordering.
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -172,6 +172,28 @@ describe("writeConfig", () => {
     const file = path.join(fresh(), "config.json");
     onPlatform("win32", () => writeConfig(FULL, file));
     expect(readConfig(file)).toEqual(FULL);
+  });
+  it("writes atomically beside the config file without leaving temp files or clobbering on temp failure", () => {
+    const dir = fresh();
+    const file = path.join(dir, "config.json");
+    writeConfig(FULL, file);
+    expect(readdirSync(dir)).toEqual(["config.json"]);
+    mkdirSync(`${file}.${process.pid}.tmp`);
+    expect(() => writeConfig({ sinks: [], harnesses: {} }, file)).toThrow();
+    expect(readConfig(file)).toEqual(FULL);
+
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const roDir = fresh();
+      const roFile = path.join(roDir, "config.json");
+      writeConfig(FULL, roFile);
+      chmodSync(roDir, 0o500);
+      try {
+        expect(() => writeConfig({ sinks: [], harnesses: {} }, roFile)).toThrow(/EACCES|EPERM/);
+      } finally {
+        chmodSync(roDir, 0o700);
+      }
+      expect(readConfig(roFile)).toEqual(FULL);
+    }
   });
 });
 

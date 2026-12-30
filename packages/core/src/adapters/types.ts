@@ -197,8 +197,13 @@ export interface Adapter {
   limits?(transcript: string, about?: { state: FactsState; session: string }): DataOf<"limits.observed"> | null;
 }
 
+export type FactsReadResult =
+  | { readonly ok: true; readonly data: Record<string, unknown> }
+  | { readonly ok: false; readonly file: string; readonly code: string };
+
 /** Small per-session memory the facts pass keeps under <state>/facts/. */
 export interface FactsState {
   get(harness: string, session: string): Record<string, unknown>;
+  readChecked?(harness: string, session: string): FactsReadResult;
   save(harness: string, session: string, patch: Record<string, unknown>): void;
 }

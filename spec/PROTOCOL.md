@@ -73,7 +73,7 @@ blanks an earlier full value.
 | Field | Rule |
 |-------|------|
 | `id` | The harness's own session id; ≤ 128 chars of `[A-Za-z0-9._:-]`. |
-| `seq` | Integer ≥ 0, monotonic per (harness, session) per sender. With `harness.name` and `session.id` it is the deduplication key. Order of arrival is not guaranteed; `seq` is the order. A receiver sees gaps: the events a sink's tier leaves out, and the tool events a sender thins (§4); a gap is never a lost event. |
+| `seq` | Integer ≥ 0, monotonic per (harness, session) per sender. With `harness.name` and `session.id` it is the deduplication key. Order of arrival is not guaranteed; `seq` is the order. A receiver sees gaps: the events a sink's tier leaves out, the tool events a sender thins (§4), and sessions held back by a sink's folder exclusion list (§4); a gap is never a lost event. |
 | `machine` | A name for the sending machine: the hostname unless the person configured one. A sender MUST NOT guess it; an empty field beats a wrong one. |
 | `cwd` | The folder the session started in. The home directory is written `~`. |
 | `repo` | The `origin` remote as a URL with any credentials stripped. |
@@ -170,6 +170,36 @@ Rules for all types:
   calls keeps them across a sender's upgrade. The reference client's setting is the
   sink's `tools`: `all` (every tool event), `main` (a subagent's thinned), `beat` (all of
   them thinned); unset, it is what the receiver's file says, else `all`.
+- **Per-sink folder exclusions.** A sender MAY exclude local folders per sink
+  (`exclude_folders` on the sink's local configuration). Exclusion is a local delivery
+  choice and introduces no wire field or header; the outbox still records every session so
+  unrestricted sinks on the same machine receive it.
+  - A session's folder is fixed at the `cwd` captured when the session started (before
+    redaction, with symlinks resolved to a real path at capture time), so a later hook
+    reporting a different `cwd` or retargeting a symlink cannot move an excluded session
+    into delivery. A subagent (`session.parent_id`) inherits its root ancestor's folder and
+    moves with the root.
+  - Matching follows [CONTROL.md §14.1](CONTROL.md#141-rules-and-the-machine) path rules:
+    `~` expanded locally, symlinks resolved to real paths, Unicode NFC normalization,
+    case-insensitive comparison on macOS and Windows, and Windows trailing dots and spaces
+    stripped per segment. A folder matches itself and every descendant directory, never a
+    sibling sharing a name prefix.
+  - Exclusion means complete silence for that sink: no event of an excluded session is
+    sent, not even a tier-0 stub. The sole intentional exception is an explicit delete
+    override (`sessionpipe forget --all`), which sends a `session.forgotten` tombstone to
+    every active sink even when its current `exclude_folders` hide that session (for
+    example, to purge a session that was delivered before the exclusion was added); doing
+    so reveals `session.id` to that sink and MUST require an explicit user opt-in.
+  - Matching fails closed: when a sink has a non-empty `exclude_folders` list, a session
+    with an unknown or unresolvable `cwd`, or with broken or cyclic `parent_id` ancestry,
+    MUST NOT be sent to that sink. When `exclude_folders` itself is invalid, the sender
+    MUST hold all delivery to that sink and leave its cursors unchanged. When a subagent's
+    parent is transiently absent from the outbox and facts, the sender holds the subagent
+    back without advancing its cursor until the parent arrives.
+  - An exclusion list is not an allow-list for new folders; sessions started in newly
+    created folders outside the list are delivered as usual. Unrelated allowed sessions
+    may still quote an excluded session or reference its id in `delegation.*` or
+    `delegated_by` metadata.
 - **Who started a turn.** `turn.started.submitted_by` is the harness's **own** word for
   who submitted the prompt (Claude Code: `user` · `sdk` · `system` · `loop_wakeup` ·
   `schedule_wakeup` · `poll_event`). It is a different vocabulary from
@@ -228,10 +258,12 @@ receiver's well-known file declares `max_tier`; the sender uses the lower.
 ## 6. Invariants a sender keeps
 
 1. **Never lose, never duplicate.** The outbox is append-only; a sink's cursor
-   advances only on a 2xx; every event carries `seq`; a receiver deduplicates on
+   advances only on a 2xx, except for locally excluded sessions and thinned tool events
+   (§4); every event carries `seq`; a receiver deduplicates on
    (harness.name, session.id, session.seq). An outage costs delay, never an event.
-   A tool event a sink is configured not to be sent (§4, thinned tool events) is
-   skipped by that choice, and stays in the outbox.
+   A tool event or a session a sink is configured not to receive (§4, thinned tool
+   events and per-sink folder exclusions) is skipped by that choice, and stays in
+   the outbox.
 2. **Secrets never leave.** `secrets@1` runs on every string above tier 0 before an
    event reaches the outbox, and cannot be turned off per sink.
 3. **The hook path is invisible.** The process a harness spawns reads stdin, writes

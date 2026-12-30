@@ -433,6 +433,8 @@ describe("control run", () => {
       await run();
       await vi.advanceTimersByTimeAsync(60_000);
       expect(drain).toHaveBeenCalledTimes(1);
+      const drainOpts = vi.mocked(drain).mock.calls[0]?.[4] as { reloadSinks?: () => unknown[] } | undefined;
+      expect(drainOpts?.reloadSinks?.()).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(drain).toHaveBeenCalledTimes(2);
     } finally {

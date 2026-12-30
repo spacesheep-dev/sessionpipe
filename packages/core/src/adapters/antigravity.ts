@@ -13,7 +13,7 @@
 // and `error`): it is a "still working" beat.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { homeDir } from "../paths.js";
+import { homeDir, resolveRealPath } from "../paths.js";
 import { ends, parseLines } from "../readers/files.js";
 import { querySqlite } from "../readers/sqlite.js";
 import { readAntigravity } from "../readers/transcripts.js";
@@ -232,19 +232,28 @@ function prune<T extends Record<string, unknown>>(o: T): T {
   return o;
 }
 
+const HAS_DOTDOT_RE = /(?:^|[\\/])\.\.(?:$|[\\/])/;
+
 /** A folder as Antigravity writes it (a file:// URI or a path) → an absolute path, or null. */
 export function agPath(p: unknown): string | null {
   if (typeof p !== "string" || !p) return null;
   let s = p;
   if (/^file:/i.test(s)) {
     try {
-      s = decodeURIComponent(new URL(s).pathname);
+      const u = new URL(s);
+      if (u.hostname && u.hostname.toLowerCase() !== "localhost") return null;
+      const rawMatch = /^file:(?:\/\/(?:localhost)?)?(\/[^?#]*)/i.exec(s);
+      s = decodeURIComponent(rawMatch ? (rawMatch[1] as string) : u.pathname);
     } catch {
       return null;
     }
     if (process.platform === "win32" && /^\/[A-Za-z]:/.test(s)) s = s.slice(1);
   } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return null;
   if (!path.isAbsolute(s)) return null;
+  if (HAS_DOTDOT_RE.test(s)) {
+    const r = resolveRealPath(s);
+    return r.ok ? r.path : s;
+  }
   return path.resolve(s);
 }
 export const agWorkspaces = (paths: unknown): string[] =>
@@ -442,6 +451,11 @@ function readSummaryDb(
   }
   if (!parentId && !agentName && !title) return null;
   return { parentId, agentName, title };
+}
+
+export function antigravityHasUserInput(file: string): boolean {
+  const { head } = ends(file, 128 * 1024, 0);
+  return parseLines(head).some((j) => j.type === "USER_INPUT");
 }
 
 export function antigravityFacts(
