@@ -2,14 +2,14 @@
 // The drain packs events from many sessions into one batch and moves every
 // cursor only after the batch was acknowledged; a sink that refused waits as
 // HTTP.md §2 says, for every worker; one worker drains at a time.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Cursors, type Event, Outbox, takeNamedLock, ulid } from "@sessionpipe/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { drain, flush, readBackoff } from "../src/run.js";
+import { drain, flush, log, readBackoff } from "../src/run.js";
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "sp-flush-"));
 afterEach(() => {
@@ -96,6 +96,45 @@ async function receiver(answers: (n: number) => [number, Record<string, string>]
     close: () => new Promise<void>((r) => server.close(() => r())),
   };
 }
+
+describe.runIf(process.platform !== "win32")("what a file sink and the log create is the user's alone", () => {
+  const mode = (f: string) => statSync(f).mode & 0o777;
+  const one = (session: string) => {
+    const outbox = new Outbox(tmp);
+    outbox.append({ harness: "codex", session }, [ev(session, 0)]);
+    return outbox;
+  };
+
+  it("a file sink creates its file 0600 in a folder 0700, like the outbox it drains", async () => {
+    const file = path.join(tmp, "sink", "deep", "out.jsonl");
+    expect((await flush(tmp, [{ name: "m", url: `file:${file}`, tier: 0 }], one("m"))).m).toBe(1);
+    expect(mode(file)).toBe(0o600);
+    expect(mode(path.dirname(file))).toBe(0o700);
+    expect(mode(path.join(tmp, "sink"))).toBe(0o700);
+  });
+
+  it("a folder and a file that were already there keep the mode they have", async () => {
+    const dir = path.join(tmp, "shared");
+    mkdirSync(dir, { recursive: true });
+    chmodSync(dir, 0o755);
+    const [made, kept] = [path.join(dir, "made.jsonl"), path.join(dir, "kept.jsonl")];
+    writeFileSync(kept, "");
+    chmodSync(kept, 0o644);
+    const sinks = [
+      { name: "made", url: `file:${made}`, tier: 0 as const },
+      { name: "kept", url: `file:${kept}`, tier: 0 as const },
+    ];
+    expect(await flush(tmp, sinks, one("k"))).toEqual({ made: 1, kept: 1 });
+    expect(mode(dir)).toBe(0o755);
+    expect(mode(made)).toBe(0o600);
+    expect(mode(kept)).toBe(0o644);
+  });
+
+  it("the log is created 0600", () => {
+    log(tmp, "a line");
+    expect(mode(path.join(tmp, "log"))).toBe(0o600);
+  });
+});
 
 describe("a sink that refused waits (HTTP.md §2)", () => {
   it("a 429 stops the sink for retry-after, for every flush; the next 202 clears it", async () => {
