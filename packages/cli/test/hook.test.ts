@@ -125,7 +125,12 @@ describe("the hook writes one job and spawns the worker", () => {
       const fresh = path.join(state, "fresh");
       await run(["claude-code", "UserPromptSubmit"], claude({ prompt: "hi" }), { SESSIONPIPE_STATE: fresh });
       expect(statSync(path.join(fresh, "timing.jsonl")).mode & 0o777).toBe(0o600);
-      expect(statSync(fresh).mode & 0o777).toBe(0o700);
+      // No event: no job is written, so the timing line's own mkdir makes the state folder.
+      const bare = path.join(state, "bare");
+      await run(["claude-code"], "{}", { SESSIONPIPE_STATE: bare });
+      expect(existsSync(path.join(bare, "jobs"))).toBe(false);
+      expect(statSync(bare).mode & 0o777).toBe(0o700);
+      expect(statSync(path.join(bare, "timing.jsonl")).mode & 0o777).toBe(0o600);
     },
   );
   it("the job carries argv, stdin, the eight env keys and nothing else; the worker is detached", async () => {
