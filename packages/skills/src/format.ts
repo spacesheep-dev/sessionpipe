@@ -245,8 +245,9 @@ export function parseFrontmatter(markdown: string): ParsedFrontmatter {
         open = closingQuote(quote + t) < 0;
         return true;
       });
-      if (!open) {
-        fields[key] = unquoteScalar(folded.text.slice(0, closingQuote(folded.text) + 1));
+      const close = closingQuote(folded.text);
+      if (close > 0 && /^(?:\s+#.*|\s*)$/.test(folded.text.slice(close + 1))) {
+        fields[key] = unquoteScalar(folded.text.slice(0, close + 1));
         i = folded.last;
         continue;
       }

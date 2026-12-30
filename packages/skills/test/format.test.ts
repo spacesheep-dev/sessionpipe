@@ -249,6 +249,8 @@ describe("parseFrontmatter", () => {
         "  stray",
         "compatibility:",
         "",
+        'version: "ends early',
+        '  here" then more',
         "---",
       ].join("\n"),
     );
@@ -256,10 +258,12 @@ describe("parseFrontmatter", () => {
     expect(parsed.fields.description).toBe("");
     expect(parsed.fields.license).toBe("closed later");
     expect(parsed.fields.compatibility).toBe("");
+    expect(parsed.fields.version).toBe('"ends early');
     expect(parsed.problems).toEqual([
       "frontmatter line 3 is not a key: value mapping",
       "frontmatter line 5 is not a key: value mapping",
       "frontmatter line 8 is not a key: value mapping",
+      "frontmatter line 12 is not a key: value mapping",
     ]);
   });
 });
