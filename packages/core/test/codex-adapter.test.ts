@@ -431,17 +431,18 @@ describe("codex fromHook", () => {
     expect(typeof codex.detect()).toBe("boolean");
     expect(codex.configFiles()).toHaveLength(2);
   });
-  it.each(["https://github.com/a/b.git", "git@github.com:a/b.git", "ssh://git@github.com/a/b.git"])(
-    "the repo of a rollout whose origin is %s is spelled the way git's facts spell it",
-    (url) => {
-      const rollout = path.join(home, "rollout.jsonl");
-      writeFileSync(
-        rollout,
-        `${JSON.stringify({ type: "session_meta", payload: { git: { repository_url: url } } })}\n`,
-      );
-      expect(codex.facts({ id: SID }, rollout, {}, { get: () => ({}), save: () => {} }).repo).toBe("github.com/a/b");
-    },
-  );
+  it.each([
+    "https://github.com/a/b.git",
+    "git@github.com:a/b.git",
+    "ssh://git@github.com/a/b.git",
+    "https://x-access-token:SECRET@github.com/a/b.git",
+  ])("the repo of a rollout whose origin is %s is spelled the way git's facts spell it", (url) => {
+    const rollout = path.join(home, "rollout.jsonl");
+    writeFileSync(rollout, `${JSON.stringify({ type: "session_meta", payload: { git: { repository_url: url } } })}\n`);
+    const facts = codex.facts({ id: SID }, rollout, {}, { get: () => ({}), save: () => {} });
+    expect(facts.repo).toBe("github.com/a/b");
+    expect(JSON.stringify(facts)).not.toContain("SECRET");
+  });
   it("backfill skips rollouts without a thread id in their name or without times", () => {
     const day = path.join(home, ".codex", "sessions", "2026", "10", "01");
     mkdirSync(day, { recursive: true });
