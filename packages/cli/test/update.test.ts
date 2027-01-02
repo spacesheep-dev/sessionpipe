@@ -312,11 +312,30 @@ describe.runIf(posix)("the install's edges", () => {
     expect(unwritable(path.join(tmp, "nowhere"), "win32")).toMatch(/isn't writable/);
     const node = path.join(tmp, "nodejs", "node.exe");
     const cli = path.join(tmp, "nodejs", "node_modules", "npm", "bin", "npm-cli.js");
-    expect(npmArgv(node, "win32")).toEqual(["npm.cmd"]);
     mkdirSync(path.dirname(cli), { recursive: true });
     writeFileSync(cli, "");
-    expect(npmArgv(node, "win32")).toEqual([node, cli]);
+    expect(npmArgv(node, "win32", {})).toEqual([node, cli]);
     expect(prefixOf(dist)).toBeNull();
+  });
+
+  it("execCapture returns a clear error when argv is empty (missing npm-cli.js on win32)", async () => {
+    const r = await execCapture([], { env: process.env, timeoutMs: 30_000 });
+    expect(r.code).toBeNull();
+    expect(r.error).toMatch(/npm-cli\.js was not found/);
+  });
+
+  it("execCapture preserves spaces and shell metacharacters when running a JS CLI without shell: true", async () => {
+    const spacedDir = path.join(tmp, "First Last & (npm)^%");
+    mkdirSync(spacedDir, { recursive: true });
+    const script = path.join(spacedDir, "echo-argv.js");
+    writeFileSync(script, "process.stdout.write(JSON.stringify(process.argv.slice(2)));");
+    const args = ["--prefix", path.join(spacedDir, "AppData"), "sessionpipe@1.2.3", "&%VAR%^(test)"];
+    const r = await execCapture([process.execPath, script, ...args], {
+      env: process.env,
+      timeoutMs: 30_000,
+    });
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual(args);
   });
 
   it("runs a command to its end, keeping its output; a timeout, a missing command and a bad argument are results too", async () => {
@@ -419,6 +438,27 @@ describe("where a command this copy runs starts", () => {
   });
 });
 
+describe("Windows npmArgv resolution", () => {
+  it("resolves npm-cli.js beside node.exe first, then PATH/Path in order, and returns [] when missing", () => {
+    const node = path.join(tmp, "win-npm", "nodejs", "node.exe");
+    const cli = path.join(tmp, "win-npm", "nodejs", "node_modules", "npm", "bin", "npm-cli.js");
+    expect(npmArgv(node, "win32", {})).toEqual([]);
+    const first = path.join(tmp, "win-npm", "first npm");
+    const second = path.join(tmp, "win-npm", "second npm");
+    const firstCli = path.join(first, "node_modules", "npm", "bin", "npm-cli.js");
+    const secondCli = path.join(second, "node_modules", "npm", "bin", "npm-cli.js");
+    mkdirSync(path.dirname(firstCli), { recursive: true });
+    mkdirSync(path.dirname(secondCli), { recursive: true });
+    writeFileSync(firstCli, "");
+    writeFileSync(secondCli, "");
+    expect(npmArgv(node, "win32", { PATH: [first, second].join(";") })).toEqual([node, firstCli]);
+    expect(npmArgv(node, "win32", { Path: second })).toEqual([node, secondCli]);
+    mkdirSync(path.dirname(cli), { recursive: true });
+    writeFileSync(cli, "");
+    expect(npmArgv(node, "win32", { PATH: first })).toEqual([node, cli]);
+  });
+});
+
 describe("one npm command, and an install into a prefix by its name", () => {
   /** npm and the copy on disk stood in for: what each was run with, and what it answers. */
   function standIn(answer: (argv: string[]) => Partial<ExecResult> = () => ({})) {
@@ -462,7 +502,7 @@ describe("one npm command, and an install into a prefix by its name", () => {
       platform: "win32",
     });
     expect(calls[1]).toEqual({
-      argv: ["npm.cmd", "uninstall", "--global", "--prefix", spaced, "sessionpipe"],
+      argv: ["uninstall", "--global", "--prefix", spaced, "sessionpipe"],
       // With no PATH to add to, this node's folder is all of it.
       env: { PATH: path.dirname(node) },
       timeoutMs: 5 * 60_000,
@@ -477,9 +517,9 @@ describe("one npm command, and an install into a prefix by its name", () => {
     const { calls, exec } = standIn();
     await npmDo(["prefix", "-g"], { node, exec, env: {}, platform: "linux" });
     expect(calls[0]?.argv).toEqual([node, cli, "prefix", "-g"]);
-    // The same layout is not where a Windows node keeps its npm: there it is `npm.cmd`.
+    // The same layout is not where a Windows node keeps its npm: without npm-cli.js, no command is returned.
     await npmDo(["prefix", "-g"], { node, exec, env: {}, platform: "win32" });
-    expect(calls[1]?.argv).toEqual(["npm.cmd", "prefix", "-g"]);
+    expect(calls[1]?.argv).toEqual(["prefix", "-g"]);
     await npmDo(["prefix", "-g"], { node, exec });
     expect(calls[2]?.argv).toEqual([...npmArgv(node), "prefix", "-g"]);
     expect(calls[2]?.env).toEqual({
