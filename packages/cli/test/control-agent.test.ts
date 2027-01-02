@@ -360,6 +360,8 @@ process.stdin.on("data", (b) => {
     }
   }
 });
+process.stdin.on("end", () => process.exit(0));
+process.stdin.on("close", () => process.exit(0));
 `,
     );
     await startDaemon({
@@ -1282,6 +1284,8 @@ process.stdin.on("data", (b) => {
     }
   }
 });
+process.stdin.on("end", () => process.exit(0));
+process.stdin.on("close", () => process.exit(0));
 `,
     );
     await startDaemon({
