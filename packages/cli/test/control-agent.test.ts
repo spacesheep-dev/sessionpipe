@@ -176,7 +176,7 @@ afterEach(async () => {
     await d.stop();
     d = null;
   }
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 25, retryDelay: 150 });
 });
 
 describe("agent_id ownership persistence & env propagation", () => {
@@ -340,6 +340,8 @@ describe("agent_id ownership persistence & env propagation", () => {
     writeFileSync(
       fakeAcp,
       `const fs = require("fs");
+const os = require("os");
+process.chdir(os.tmpdir());
 let buf = "";
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 process.stdin.on("data", (b) => {
@@ -1258,6 +1260,8 @@ describe("remote Stop Agent (cancel by agent_id)", () => {
     writeFileSync(
       fakeAcp,
       `const fs = require("fs");
+const os = require("os");
+process.chdir(os.tmpdir());
 let buf = "";
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 process.stdin.on("data", (b) => {
