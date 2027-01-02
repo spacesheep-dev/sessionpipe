@@ -376,21 +376,26 @@ including resumes and copies, so hooks emit `session.agent_id` at tier 0 (unreda
 `agent_id` cannot claim a session that already has an owner (`scope`). `agent_id` tracks
 ownership and lineage only; cryptographic agent identification is a separate layer.
 
-- **Tree-scoped `ask`.** When an agent-owned session runs `sessionpipe ask` against an existing
-  session, the daemon verifies that the target session belongs to the same `agent_id`. Asking a
-  session owned by another agent, or an unowned human session, is refused with `scope`. Spawning
-  a new child session via `ask` inherits the caller's `agent_id`, keeping the delegation tree
-  under one owner.
-- **Per-turn permission narrowing.** A signed `prompt` command can include `permission` (`read`,
-  `safe`, `edits`, or `auto`) to run that single turn at
-  `narrower(sessionBaseline, promptPermission, machineMode)`. Any attempt to widen above the
-  session's recorded baseline or the machine's mode is refused with `permission`. The session's
-  recorded baseline never changes: later prompts without `permission` return to it. Both `taken`
-  and `delivered` acks carry `applied` with the effective permission.
-- **Remote stop agent.** A signed `cancel` targeting `sessionpipe:agent` with `agent_id` stops
-  every active or in-hand run, interrupts and closes held SDK or ACP sessions, and denies parked
-  permission prompts owned by that agent across the machine, leaving other agents' runs and
-  human sessions untouched.
+- **Tree-scoped `ask` guardrail.** When an agent-owned session runs `sessionpipe ask` against an
+  existing session, the daemon resolves the caller's `from` / `chain` and refuses targets owned by
+  another agent or unowned human sessions with `scope`. Because `from` and `chain` are
+  caller-supplied on the local socket's trust boundary, treat this as a guardrail rather than
+  isolation. Spawning a new child session via `ask` inherits the caller's `agent_id`, keeping the
+  delegation tree under one owner.
+- **Per-turn permission narrowing.** A signed `prompt` command (to a machine whose `/hello` says
+  `prompt_permission: true`) can include `permission` (`read`, `safe`, `edits`, or `auto`) to run
+  that single turn at `narrower(sessionBaseline, sessionMode, promptPermission, machineMode)`. Any
+  attempt to widen above the session's recorded baseline or the machine's mode is refused with
+  `permission`. In `inherit` mode, a session left in a narrower mode by the person (such as `plan`)
+  keeps the narrower of the two. The session's recorded baseline never changes: later prompts
+  without `permission` return to it. Both `taken` and `delivered` acks carry `applied` with the
+  effective permission.
+- **Remote stop agent.** A signed `cancel` targeting `sessionpipe:agent` with `agent_id` (to a
+  machine whose `/hello` says `agent_id: true`) stops every active or in-hand run (including
+  opening/reopening ACP sessions), interrupts and closes held SDK or ACP sessions, and denies
+  parked permission prompts owned by that agent across the machine, leaving other agents' runs and
+  human sessions untouched. Older machines without `agent_id` / `prompt_permission` fail closed
+  (`bad_fields`).
 
 ### Self-update
 

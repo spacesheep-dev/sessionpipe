@@ -695,6 +695,9 @@ interface OwnRun {
    *  is in hand, `namesOf`), and the copy it is making, once that has named itself. The
    *  ack and the board send a person to the copy, so that is where they press Stop. */
   sessions: string[];
+  /** Owning agent for a start in flight before `recordAgent` persists it, so `cancelAgent`
+   *  can stop the start during login, attachment fetch, slot wait, or ACP open. */
+  agentId?: string;
   /** How that message is acked, once it is known which way it goes: what a `cancel`
    *  that stops it says it stopped. */
   mode: "resume" | "fork" | null;
@@ -2136,6 +2139,10 @@ export class ControlDaemon {
         skills: helloSkills(this.deps.skillsEnv),
         // Whether triggers are on, and the topics this receiver may send notices on (§14.3).
         triggers: this.helloTriggersFor(r),
+        // Per-turn prompt narrowing and agent ownership / remote Stop Agent (§6): older
+        // daemons fail closed (`bad_fields`) on these fields.
+        prompt_permission: true,
+        agent_id: true,
       };
       const res = await this.post(r, "/hello", body).catch(() => null);
       const st = this.polling.get(r.control + r.machine);
@@ -2408,11 +2415,11 @@ export class ControlDaemon {
     }
   }
 
-  /** A start or a prompt has arrived (`Coming`). Not one for an ACP agent: that is never
-   *  a turn in hand, the daemon holds its session and a Stop is the session's own. */
+  /** A start or a prompt has arrived (`Coming`), including ACP starts/reopens whose
+   *  opening phase is tracked in hand until held in `sdkSessions`. */
   private arriving(id: string, said: ReturnType<typeof peek>): Coming | null {
     const ref = said ? parseSessionRef(said.session) : null;
-    if (!said || !ref || said.iat === null || acpControl.acpAgent(ref.harness)) return null;
+    if (!said || !ref || said.iat === null) return null;
     const coming: Coming = {
       ref,
       iat: said.iat,
@@ -2986,6 +2993,16 @@ export class ControlDaemon {
     return { permission: narrower(recorded.permission, cap), ...model };
   }
 
+  /** Effective narrowing implied by the mode a person left a Claude Code session in when
+   *  this machine runs in `inherit` mode and did not start the session itself. */
+  private sessionNarrowLevel(ref: { harness: string; id: string }, place?: Placed): StartPermission | null {
+    if (ref.harness !== "claude-code" || this.state.started[ref.id] || this.cfg.mode !== "inherit") return null;
+    const target = this.state.copies[ref.id]?.id ?? ref.id;
+    const mode = relaunchMode(this.modeOf(`claude-code:${target}`), homeSettings(place?.transcript?.configDir));
+    const map: Record<string, StartPermission> = { plan: "read", dontAsk: "safe", acceptEdits: "edits" };
+    return mode ? (map[mode] as StartPermission) : null;
+  }
+
   /** Effective options for a `prompt` turn: for internal sinks (asks, triggers), `cmd.permission`
    *  acts as a cap narrowed against the session's baseline; for a receiver's explicit per-turn
    *  override, ACP is refused, unsupported levels are refused, and widening above the session's
@@ -2995,6 +3012,7 @@ export class ControlDaemon {
     harness: string,
     recorded: StartOptions | null | undefined,
     cmd: ControlCommand,
+    sessionNarrow: StartPermission | null = null,
   ): { options: StartOptions } | { code: "permission"; detail: string } {
     if (acpControl.acpAgent(harness)) {
       return {
@@ -3004,7 +3022,8 @@ export class ControlDaemon {
     }
     const base = this.laterOptions(harness, recorded);
     if (cmd.permission === undefined) return { options: base };
-    if (isSink(r)) return { options: this.capped(base, cmd.permission) };
+    const effective = sessionNarrow ? narrower(sessionNarrow, cmd.permission) : cmd.permission;
+    if (isSink(r)) return { options: this.capped(base, effective) };
     const mode = this.cfg.mode;
     const entry = this.startEntry(harness);
     if (levelRank(cmd.permission) > levelRank(claudeControl.ceilingLevel(mode)))
@@ -3022,7 +3041,7 @@ export class ControlDaemon {
         code: "permission",
         detail: `cannot widen session permission from ${base.permission} to ${cmd.permission}`,
       };
-    return { options: this.capped(base, cmd.permission) };
+    return { options: this.capped(base, effective) };
   }
 
   /** Recorded baseline options for an existing session, if the daemon started it. */
@@ -3158,7 +3177,9 @@ export class ControlDaemon {
       );
     while (comingForAgent()) await new Promise<void>((wake) => this.stirred.push(wake));
 
-    const matchingRuns = this.runs.filter((run) => run.sessions.some((s) => this.agentOf(s) === targetAgent));
+    const matchingRuns = this.runs.filter(
+      (run) => run.agentId === targetAgent || run.sessions.some((s) => this.agentOf(s) === targetAgent),
+    );
     const matchingHeld: [string, SdkSession][] = [];
     for (const [session, s] of this.sdkSessions) {
       if (this.agentOf(session) === targetAgent) matchingHeld.push([session, s]);
@@ -3235,7 +3256,12 @@ export class ControlDaemon {
 
   /** Take a message's turn in hand for as long as `work` lasts: a Stop for its session,
    *  by any of `sessions` (`namesOf`), stops it from now on, whatever it is doing. */
-  private async inHand(id: string, sessions: string[], work: (run: OwnRun) => Promise<void>): Promise<void> {
+  private async inHand(
+    id: string,
+    sessions: string[],
+    work: (run: OwnRun) => Promise<void>,
+    agentId?: string,
+  ): Promise<void> {
     const ctl = new AbortController();
     let settle!: (stopped: boolean) => void;
     const done = new Promise<boolean>((res) => {
@@ -3248,6 +3274,7 @@ export class ControlDaemon {
       ctl,
       id,
       sessions: [...sessions],
+      ...(agentId ? { agentId } : {}),
       mode: null,
       began: false,
       stopped: false,
@@ -3766,7 +3793,13 @@ export class ControlDaemon {
     const explicitPermission = !isSink(r) && cmd.permission !== undefined;
     let promptApplied: StartOptions | undefined;
     if (explicitPermission) {
-      const choice = this.promptOptions(r, ref.harness, this.recordedOptions(ref), cmd);
+      const choice = this.promptOptions(
+        r,
+        ref.harness,
+        this.recordedOptions(ref),
+        cmd,
+        this.sessionNarrowLevel(ref, place),
+      );
       if ("code" in choice) {
         this.deps.log(`refused ${id.slice(-8)}: ${choice.code} — ${choice.detail}`);
         return this.finish(r, id, { outcome: "refused", code: choice.code, detail: choice.detail });
@@ -3921,6 +3954,12 @@ export class ControlDaemon {
       }
       case "sdk": {
         const s = this.sdkSessions.get(cmd.session)!;
+        if (explicitPermission && this.sdkPermission.get(cmd.session) !== promptApplied!.permission)
+          return this.finish(r, id, {
+            outcome: "unsupported",
+            detail:
+              "that session is busy in a held Agent SDK session under a different permission mode; send it again when that turn ends",
+          });
         // A session the daemon holds: a Stop is its own interrupt, not the end of a run.
         this.letGo(this.runOf(id));
         const applied = promptApplied ? { applied: this.applied(promptApplied) } : {};
@@ -4212,7 +4251,9 @@ export class ControlDaemon {
     if (cmd.permission !== undefined)
       return this.finish(r, id, {
         outcome: "unsupported",
-        detail: `${open}, and an ask is not put into a live ${drv.label} session's own queue (the turn would begin there under that session's settings, not the ask's): ask again once that session is closed`,
+        detail: isSink(r)
+          ? `${open}, and an ask is not put into a live ${drv.label} session's own queue (the turn would begin there under that session's settings, not the ask's): ask again once that session is closed`
+          : `${open}, and a prompt with an explicit permission is not put into a live ${drv.label} session's own queue (the turn would begin there under that session's settings, not the prompt's): send it again once that session is closed`,
       });
     // The session's file is where the holder is told apart, the hand-over seen and the
     // answer read: without it nothing of that can be known, so nothing is queued.
@@ -4442,11 +4483,7 @@ export class ControlDaemon {
     why?: { held: Holder; inPlace?: string },
   ): Promise<void> {
     const harness = parseSessionRef(cmd.session)?.harness;
-    if (acpControl.acpAgent(harness as string)) {
-      // An agent the daemon holds once it is open: a Stop is its `session/cancel`.
-      this.letGo(this.runOf(id));
-      return this.resumeAcp(r, id, cmd, place, sent);
-    }
+    if (acpControl.acpAgent(harness as string)) return this.resumeAcp(r, id, cmd, place, sent);
     if (harness !== "claude-code") return this.resumeDriven(r, id, cmd, place, sent);
     const claude = this.deps.claude();
     if (!claude) return this.finish(r, id, { outcome: "failed", detail: CLAUDE_NOT_FOUND });
@@ -4455,7 +4492,7 @@ export class ControlDaemon {
     const home = homeSettings(dir);
     // The session's own record (its start's level, narrowed to the machine's mode now).
     const recorded = this.state.started[ref.id];
-    const choice = this.promptOptions(r, "claude-code", recorded, cmd);
+    const choice = this.promptOptions(r, "claude-code", recorded, cmd, this.sessionNarrowLevel(ref, place));
     /* v8 ignore next -- prompt() already validated promptOptions() before headless() */
     if ("code" in choice) return this.finish(r, id, { outcome: "refused", code: choice.code, detail: choice.detail });
     const o = choice.options;
@@ -5016,102 +5053,108 @@ export class ControlDaemon {
       });
     const claude = this.deps.sdk ? null : this.deps.claude();
     if (!this.deps.sdk && !claude) return this.finish(r, id, { outcome: "failed", detail: CLAUDE_NOT_FOUND });
-    if (cmd.agent_id) this.recordAgent(cmd.session, cmd.agent_id);
     // In hand from here: a Stop for the new session stops its start, wherever it has got to.
-    return this.inHand(id, [cmd.session], async (run) => {
-      run.mode = "resume";
-      const signedOut = await this.orStopped(run, this.loginProblem(this.deps.env?.CLAUDE_CONFIG_DIR));
-      if (signedOut === STOPPED) return this.finish(r, id, UNSTARTED_ACK, sent);
-      if (signedOut) return this.finish(r, id, { outcome: "failed", detail: signedOut });
-      // The flags this level needs, checked once more before anything is taken: a run with
-      // no permission flag at all is never the fallback (#152).
-      if (claude) {
-        const mf = claudeControl.modeFlags(o.permission, claude.caps);
-        /* v8 ignore next 2 -- startChoice() offered this level from these same caps */
-        if ("error" in mf) return this.finish(r, id, { outcome: "refused", code: "permission", detail: mf.error });
-      }
-      this.recordStart(ref.id, o);
-      this.finish(r, id, { outcome: "taken", applied: this.applied(o) });
-      const got = await this.orStopped(run, this.attached(r, id, cmd, ref, cwd, { signal: run.ctl.signal }));
-      if (got === STOPPED) return this.finish(r, id, UNSTARTED_ACK, sent);
-      if (got === null) return;
-      const text = got.text;
-      if (this.deps.sdk) {
-        const sdk = this.deps.sdk;
-        const extra = this.childEnv(r, id, cmd.session);
-        const ran = this.slot(async () => {
-          // Stopped while it waited for the slot (a cancel, `triggers off`, its deadline): it never
-          // starts. Until here it is a run in hand, as a claude -p run is until ownRun's slot.
-          if (run.ctl.signal.aborted) return null;
-          // A session the daemon will hold: from here a Stop is that session's interrupt.
-          this.letGo(run);
-          const s = sdk.start({
-            session: ref.id,
-            cwd,
-            permission: o.permission,
-            ...(o.model ? { model: o.model } : {}),
-            allowedTools: this.allowedFor(r),
-            ...(Object.keys(extra).length ? { env: extra } : {}),
-          });
-          this.sdkSessions.set(cmd.session, s);
-          this.sdkPermission.set(cmd.session, o.permission);
-          const sent = await s.send(this.framed(r, text, true), got.pictures);
-          this.picturesSaid(id, got.pictures.length, sent.native ?? 0, "image blocks");
-          return sent;
-        }, id);
-        // Once it has the slot it is let go of (above), so no Stop finds it as a run in hand again:
-        // a stop that wins this race came while it waited, and it never starts.
-        const out = await Promise.race([ran, run.stoppedSoon.then(() => null)]);
-        if (out === null) return this.finish(r, id, UNSTARTED_ACK, sent);
-        return this.finish(
+    return this.inHand(
+      id,
+      [cmd.session],
+      async (run) => {
+        run.mode = "resume";
+        const signedOut = await this.orStopped(run, this.loginProblem(this.deps.env?.CLAUDE_CONFIG_DIR));
+        if (signedOut === STOPPED) return this.finish(r, id, UNSTARTED_ACK, sent);
+        if (signedOut) return this.finish(r, id, { outcome: "failed", detail: signedOut });
+        // The flags this level needs, checked once more before anything is taken: a run with
+        // no permission flag at all is never the fallback (#152).
+        if (claude) {
+          const mf = claudeControl.modeFlags(o.permission, claude.caps);
+          /* v8 ignore next 2 -- startChoice() offered this level from these same caps */
+          if ("error" in mf) return this.finish(r, id, { outcome: "refused", code: "permission", detail: mf.error });
+        }
+        this.recordStart(ref.id, o);
+        this.finish(r, id, { outcome: "taken", applied: this.applied(o) });
+        const got = await this.orStopped(run, this.attached(r, id, cmd, ref, cwd, { signal: run.ctl.signal }));
+        if (got === STOPPED) return this.finish(r, id, UNSTARTED_ACK, sent);
+        if (got === null) return;
+        const text = got.text;
+        if (this.deps.sdk) {
+          const sdk = this.deps.sdk;
+          const extra = this.childEnv(r, id, cmd.session, cmd.agent_id);
+          const ran = this.slot(async () => {
+            // Stopped while it waited for the slot (a cancel, `triggers off`, its deadline): it never
+            // starts. Until here it is a run in hand, as a claude -p run is until ownRun's slot.
+            if (run.ctl.signal.aborted) return null;
+            if (cmd.agent_id) this.recordAgent(cmd.session, cmd.agent_id);
+            const s = sdk.start({
+              session: ref.id,
+              cwd,
+              permission: o.permission,
+              ...(o.model ? { model: o.model } : {}),
+              allowedTools: this.allowedFor(r),
+              ...(Object.keys(extra).length ? { env: extra } : {}),
+            });
+            this.sdkSessions.set(cmd.session, s);
+            this.sdkPermission.set(cmd.session, o.permission);
+            // A session the daemon will hold: from here a Stop is that session's interrupt.
+            this.letGo(run);
+            const sent = await s.send(this.framed(r, text, true), got.pictures);
+            this.picturesSaid(id, got.pictures.length, sent.native ?? 0, "image blocks");
+            return sent;
+          }, id);
+          // Once it has the slot it is let go of (above), so no Stop finds it as a run in hand again:
+          // a stop that wins this race came while it waited, and it never starts.
+          const out = await Promise.race([ran, run.stoppedSoon.then(() => null)]);
+          if (out === null) return this.finish(r, id, UNSTARTED_ACK, sent);
+          return this.finish(
+            r,
+            id,
+            out.error
+              ? this.failedRun(out.error, o)
+              : { outcome: "delivered", mode: "sdk", reply: out.reply, note: out.note, applied: this.applied(o) },
+            sent,
+          );
+        }
+        const c = claude!;
+        const built = claudeArgs({
+          caps: c.caps,
+          level: o.permission,
+          prompt: this.framed(r, text, true),
+          session: ref.id,
+          allowedTools: this.allowedFor(r),
+          ...(o.model ? { model: o.model } : {}),
+        });
+        /* v8 ignore next -- startChoice() offered this level from these same caps */
+        const args = "args" in built ? built.args : [];
+        const stream = this.answerStream(r, id);
+        this.picturesSaid(id, got.pictures.length, 0, "claude -p takes none; Claude Code opens them");
+        const res = await this.ownRun(run, c.bin, args, {
+          cwd,
+          env: { ...claudeEnv(undefined, this.deps.env), ...this.childEnv(r, id, cmd.session, cmd.agent_id) },
+          timeoutMs: JOB_TIMEOUT_MS,
+          ...(c.caps.stream ? { onLine: (l: string) => stream.feed(l) } : {}),
+        });
+        stream.close();
+        // The transcript this run just wrote is ours: the next message must not read it as a
+        // live session (a fork instead of a resume).
+        this.runOver("claude-code", ref.id);
+        // Stopped before its process began (it was waiting for a slot): nothing started.
+        if (res.stopped && !run.began) return this.finish(r, id, UNSTARTED_ACK, sent);
+        const out = res.stopped ? { reply: this.stoppedReply(stream.soFar) } : this.outcome(res);
+        if ("failed" in out) return this.finish(r, id, this.failedRun(out.failed, o));
+        if (cmd.agent_id) this.recordAgent(cmd.session, cmd.agent_id);
+        this.finish(
           r,
           id,
-          out.error
-            ? this.failedRun(out.error, o)
-            : { outcome: "delivered", mode: "sdk", reply: out.reply, note: out.note, applied: this.applied(o) },
+          {
+            outcome: "delivered",
+            mode: "resume",
+            reply: out.reply,
+            ...("note" in out ? { note: out.note } : {}),
+            applied: this.applied(o),
+          },
           sent,
         );
-      }
-      const c = claude!;
-      const built = claudeArgs({
-        caps: c.caps,
-        level: o.permission,
-        prompt: this.framed(r, text, true),
-        session: ref.id,
-        allowedTools: this.allowedFor(r),
-        ...(o.model ? { model: o.model } : {}),
-      });
-      /* v8 ignore next -- startChoice() offered this level from these same caps */
-      const args = "args" in built ? built.args : [];
-      const stream = this.answerStream(r, id);
-      this.picturesSaid(id, got.pictures.length, 0, "claude -p takes none; Claude Code opens them");
-      const res = await this.ownRun(run, c.bin, args, {
-        cwd,
-        env: { ...claudeEnv(undefined, this.deps.env), ...this.childEnv(r, id, cmd.session) },
-        timeoutMs: JOB_TIMEOUT_MS,
-        ...(c.caps.stream ? { onLine: (l: string) => stream.feed(l) } : {}),
-      });
-      stream.close();
-      // The transcript this run just wrote is ours: the next message must not read it as a
-      // live session (a fork instead of a resume).
-      this.runOver("claude-code", ref.id);
-      // Stopped before its process began (it was waiting for a slot): nothing started.
-      if (res.stopped && !run.began) return this.finish(r, id, UNSTARTED_ACK, sent);
-      const out = res.stopped ? { reply: this.stoppedReply(stream.soFar) } : this.outcome(res);
-      if ("failed" in out) return this.finish(r, id, this.failedRun(out.failed, o));
-      this.finish(
-        r,
-        id,
-        {
-          outcome: "delivered",
-          mode: "resume",
-          reply: out.reply,
-          ...("note" in out ? { note: out.note } : {}),
-          applied: this.applied(o),
-        },
-        sent,
-      );
-    });
+      },
+      cmd.agent_id,
+    );
   }
 
   /** A Claude Code session the daemon starts: what it runs with, for its later runs. */
@@ -5149,29 +5192,47 @@ export class ControlDaemon {
         code: "bad_session",
         detail: "that new session's id is already taken",
       });
-    if (cmd.agent_id) this.recordAgent(cmd.session, cmd.agent_id);
     // In hand from here: a Stop for the new session stops its start, wherever it has got to.
-    return this.inHand(id, [cmd.session], async (run) => {
-      run.mode = "resume";
-      const ready = await this.orStopped(run, this.drivenProblem(drv));
-      if (ready === STOPPED) return this.finish(r, id, UNSTARTED_ACK, sent);
-      if ("failed" in ready) return this.finish(r, id, { outcome: "failed", detail: ready.failed });
-      this.finish(r, id, { outcome: "taken", applied: this.applied(o) });
-      const got = await this.orStopped(run, this.attached(r, id, cmd, ref, cwd, { signal: run.ctl.signal }));
-      if (got === STOPPED) return this.finish(r, id, UNSTARTED_ACK, sent);
-      if (got === null) return;
-      const args = (pictures?: string[]) =>
-        drv.args({
-          permission: o.permission,
-          prompt: this.framed(r, got.text, true),
+    return this.inHand(
+      id,
+      [cmd.session],
+      async (run) => {
+        run.mode = "resume";
+        const ready = await this.orStopped(run, this.drivenProblem(drv));
+        if (ready === STOPPED) return this.finish(r, id, UNSTARTED_ACK, sent);
+        if ("failed" in ready) return this.finish(r, id, { outcome: "failed", detail: ready.failed });
+        this.finish(r, id, { outcome: "taken", applied: this.applied(o) });
+        const got = await this.orStopped(run, this.attached(r, id, cmd, ref, cwd, { signal: run.ctl.signal }));
+        if (got === STOPPED) return this.finish(r, id, UNSTARTED_ACK, sent);
+        if (got === null) return;
+        const args = (pictures?: string[]) =>
+          drv.args({
+            permission: o.permission,
+            prompt: this.framed(r, got.text, true),
+            cwd,
+            ...(o.model ? { model: o.model } : {}),
+            ...(pictures ? { pictures } : {}),
+          });
+        this.deps.log(`${id.slice(-8)}: ${drv.cmd} new session for ${known(ref.id)} (${o.permission}) in ${cwd}`);
+        const both = this.withPictures(id, drv, got.pictures, args);
+        await this.drive(
+          r,
+          id,
+          ref,
+          drv,
+          ready.bin,
+          both,
           cwd,
-          ...(o.model ? { model: o.model } : {}),
-          ...(pictures ? { pictures } : {}),
-        });
-      this.deps.log(`${id.slice(-8)}: ${drv.cmd} new session for ${known(ref.id)} (${o.permission}) in ${cwd}`);
-      const both = this.withPictures(id, drv, got.pictures, args);
-      await this.drive(r, id, ref, drv, ready.bin, both, cwd, sent, null, o, o, this.childEnv(r, id, cmd.session));
-    });
+          sent,
+          null,
+          o,
+          o,
+          this.childEnv(r, id, cmd.session, cmd.agent_id),
+        );
+        if (cmd.agent_id && this.aliasOf(ref.harness, ref.id)) this.recordAgent(cmd.session, cmd.agent_id);
+      },
+      cmd.agent_id,
+    );
   }
 
   /** A new session of an ACP agent (CONTROL.md §6): the agent's CLI as a child the
@@ -5195,29 +5256,44 @@ export class ControlDaemon {
       });
     const found = this.deps.acp?.(ref.harness) ?? null;
     if (!found) return this.finish(r, id, { outcome: "failed", detail: `${label} isn't installed on this machine` });
-    if (cmd.agent_id) this.recordAgent(cmd.session, cmd.agent_id);
-    this.finish(r, id, { outcome: "taken" });
-    const got = await this.attached(r, id, cmd, ref, cwd);
-    if (got === null) return;
-    this.deps.log(`${id.slice(-8)}: ${found.bin} new session for ${known(ref.id)} (${this.cfg.mode}) in ${cwd}`);
-    const stream = this.answerStream(r, id);
-    const out = await this.slot(async () => {
-      const run: HeldRun = { mode: this.cfg.mode, modeEnv: found.modeEnv };
-      const opened = await this.openAcp(id, found, cwd, label, stream, { env: this.childEnv(r, id, cmd.session) });
-      if ("failed" in opened) return { reply: "", error: opened.failed };
-      /* v8 ignore next -- unsupported only comes of a session/load, which a start never asks for */
-      if ("unsupported" in opened) return { reply: "", error: opened.unsupported };
-      this.sdkSessions.set(cmd.session, opened.held);
-      this.heldRuns.set(cmd.session, run);
-      this.setAlias(ref.harness, ref.id, opened.held.session, cwd, null);
-      return this.sendHeld(id, cmd.session, opened.held, this.framed(r, got.text, true), got.pictures);
-    });
-    stream.close();
-    this.finish(
-      r,
+    // In hand across attachment fetch, slot wait, and ACP open so Stop / cancelAgent can
+    // abort before the agent opens or begins its first turn.
+    return this.inHand(
       id,
-      out.error ? { outcome: "failed", detail: out.error } : { outcome: "delivered", mode: "api", reply: out.reply },
-      sent,
+      [cmd.session],
+      async (run) => {
+        this.finish(r, id, { outcome: "taken" });
+        const got = await this.orStopped(run, this.attached(r, id, cmd, ref, cwd, { signal: run.ctl.signal }));
+        if (got === STOPPED) return this.finish(r, id, UNSTARTED_ACK, sent);
+        if (got === null) return;
+        this.deps.log(`${id.slice(-8)}: ${found.bin} new session for ${known(ref.id)} (${this.cfg.mode}) in ${cwd}`);
+        const stream = this.answerStream(r, id);
+        const out = await this.openAcpInSlot(run, id, cmd.session, found, cwd, label, stream, {
+          env: this.childEnv(r, id, cmd.session, cmd.agent_id),
+          onOpened: (held) => {
+            if (cmd.agent_id) this.recordAgent(cmd.session, cmd.agent_id);
+            this.setAlias(ref.harness, ref.id, held.session, cwd, null);
+          },
+          text: this.framed(r, got.text, true),
+          pictures: got.pictures,
+        });
+        stream.close();
+        if (out === null) {
+          run.stopped = true;
+          return this.finish(r, id, UNSTARTED_ACK, sent);
+        }
+        /* v8 ignore next -- unsupported only comes of a session/load, which a start never asks for */
+        if (out.unsupported) return this.finish(r, id, { outcome: "failed", detail: out.unsupported }, sent);
+        this.finish(
+          r,
+          id,
+          out.error
+            ? { outcome: "failed", detail: out.error }
+            : { outcome: "delivered", mode: "api", reply: out.reply },
+          sent,
+        );
+      },
+      cmd.agent_id,
     );
   }
 
@@ -5229,6 +5305,8 @@ export class ControlDaemon {
     const label = this.label(ref.harness);
     const found = this.deps.acp?.(ref.harness) ?? null;
     if (!found) return this.finish(r, id, { outcome: "failed", detail: `${label} isn't installed on this machine` });
+    const run = this.runOf(id);
+    run.mode = "resume";
     this.finish(r, id, { outcome: "taken" });
     await this.serial(cmd.session, async () => {
       /* v8 ignore next -- placeDriven() always names a target; the last fallback is for the type */
@@ -5238,27 +5316,19 @@ export class ControlDaemon {
       );
       const stream = this.answerStream(r, id);
       const out = await this.owning(cmd.session, () =>
-        this.slot(async () => {
-          const run: HeldRun = { mode: this.cfg.mode, modeEnv: found.modeEnv };
-          const opened = await this.openAcp(id, found, place.folder, label, stream, {
-            load: target,
-            env: this.childEnv(r, id, cmd.session),
-          });
-          if ("unsupported" in opened) return { reply: "", unsupported: opened.unsupported };
-          if ("failed" in opened) return { reply: "", error: opened.failed };
-          this.sdkSessions.set(cmd.session, opened.held);
-          this.heldRuns.set(cmd.session, run);
-          return this.sendHeld(
-            id,
-            cmd.session,
-            opened.held,
-            this.framed(r, cmd.text as string, false),
-            this.pictures.get(id),
-          );
+        this.openAcpInSlot(run, id, cmd.session, found, place.folder, label, stream, {
+          load: target,
+          env: this.childEnv(r, id, cmd.session),
+          text: this.framed(r, cmd.text as string, false),
+          pictures: this.pictures.get(id),
         }),
       );
       stream.close();
-      if ("unsupported" in out) return this.finish(r, id, { outcome: "unsupported", detail: out.unsupported });
+      if (out === null) {
+        run.stopped = true;
+        return this.finish(r, id, this.stoppedAck("resume"), sent);
+      }
+      if (out.unsupported) return this.finish(r, id, { outcome: "unsupported", detail: out.unsupported });
       this.finish(
         r,
         id,
@@ -5268,6 +5338,45 @@ export class ControlDaemon {
         sent,
       );
     });
+  }
+
+  private openAcpInSlot(
+    run: OwnRun,
+    id: string,
+    session: string,
+    found: acpControl.AcpFound,
+    cwd: string,
+    label: string,
+    stream: AnswerStream,
+    o: {
+      load?: string;
+      env: Record<string, string>;
+      onOpened?: (held: acpControl.AcpHeld) => void;
+      text: string;
+      pictures: readonly Picture[] | undefined;
+    },
+  ): Promise<{ reply: string; error?: string; unsupported?: string } | null> {
+    const ran = this.slot(async () => {
+      if (run.ctl.signal.aborted) return null;
+      const heldRun: HeldRun = { mode: this.cfg.mode, modeEnv: found.modeEnv };
+      const opened = await this.openAcp(id, found, cwd, label, stream, {
+        ...(o.load ? { load: o.load } : {}),
+        env: o.env,
+      });
+      if (run.ctl.signal.aborted) {
+        /* v8 ignore next -- close held child if openAcp succeeded after abort */
+        if ("held" in opened) opened.held.close();
+        return null;
+      }
+      if ("unsupported" in opened) return { reply: "", unsupported: opened.unsupported };
+      if ("failed" in opened) return { reply: "", error: opened.failed };
+      o.onOpened?.(opened.held);
+      this.sdkSessions.set(session, opened.held);
+      this.heldRuns.set(session, heldRun);
+      this.letGo(run);
+      return this.sendHeld(id, session, opened.held, o.text, o.pictures);
+    }, id);
+    return Promise.race([ran, run.stoppedSoon.then(() => null)]);
   }
 
   private openAcp(
@@ -5358,7 +5467,7 @@ export class ControlDaemon {
    *  command with a `reply_to` this machine placed (`handoffs`) was asked, as far as the
    *  child knows, by that session (§6). A `reply_to` the machine could not place is no
    *  handoff at all, so the child carries no lineage. */
-  private childEnv(r: Caller, id: string, session: string): Record<string, string> {
+  private childEnv(r: Caller, id: string, session: string, agentId?: string): Record<string, string> {
     const base: Record<string, string> = isSink(r)
       ? { ...(r.env ?? {}) }
       : (() => {
@@ -5367,7 +5476,7 @@ export class ControlDaemon {
           const by = `${h.to.harness}:${h.to.id}`;
           return { [DELEGATED_BY_ENV]: by, SESSIONPIPE_ASK_CHAIN: by };
         })();
-    const owner = this.agentOf(session);
+    const owner = agentId ?? this.agentOf(session);
     if (owner && !base[AGENT_ID_ENV]) base[AGENT_ID_ENV] = owner;
     return base;
   }

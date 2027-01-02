@@ -991,6 +991,12 @@ message ControlPairStart {
   // The machine takes `reply_to` on a prompt or a start (CONTROL.md §6). One that
   // doesn't say so refuses it: a receiver SHOULD NOT send it one.
   bool handoff = 13;
+  // The machine takes per-turn `permission` narrowing on a prompt (CONTROL.md §6 `prompt`).
+  // One that doesn't say so refuses it `bad_fields`.
+  bool prompt_permission = 14;
+  // The machine takes `agent_id` on a start and on a `cancel` naming `sessionpipe:agent`
+  // (CONTROL.md §6). One that doesn't say so refuses them `bad_fields`.
+  bool agent_id = 15;
 }
 
 // The receiver's answer: where the person confirms, and the digits both screens show.
@@ -1307,4 +1313,10 @@ message ControlHello {
   // send notices on (CONTROL.md §14). Sent again the moment a rule or the switch changes.
   // A hello without it is a daemon that predates triggers: send it no notices.
   ControlHelloTriggers triggers = 18;
+  // The machine takes per-turn `permission` narrowing on a prompt (CONTROL.md §6 `prompt`).
+  // One that doesn't say so refuses it `bad_fields`.
+  bool prompt_permission = 19;
+  // The machine takes `agent_id` on a start and on a `cancel` naming `sessionpipe:agent`
+  // (CONTROL.md §6). One that doesn't say so refuses them `bad_fields`.
+  bool agent_id = 20;
 }

@@ -1153,6 +1153,16 @@ export interface ControlPairStart {
    * doesn't say so refuses it: a receiver SHOULD NOT send it one.
    */
   handoff?: boolean | undefined;
+  /**
+   * The machine takes per-turn `permission` narrowing on a prompt (CONTROL.md §6 `prompt`).
+   * One that doesn't say so refuses it `bad_fields`.
+   */
+  prompt_permission?: boolean | undefined;
+  /**
+   * The machine takes `agent_id` on a start and on a `cancel` naming `sessionpipe:agent`
+   * (CONTROL.md §6). One that doesn't say so refuses them `bad_fields`.
+   */
+  agent_id?: boolean | undefined;
 }
 
 /** The receiver's answer: where the person confirms, and the digits both screens show. */
@@ -1359,4 +1369,14 @@ export interface ControlHello {
    * A hello without it is a daemon that predates triggers: send it no notices.
    */
   triggers?: ControlHelloTriggers | undefined;
+  /**
+   * The machine takes per-turn `permission` narrowing on a prompt (CONTROL.md §6 `prompt`).
+   * One that doesn't say so refuses it `bad_fields`.
+   */
+  prompt_permission?: boolean | undefined;
+  /**
+   * The machine takes `agent_id` on a start and on a `cancel` naming `sessionpipe:agent`
+   * (CONTROL.md §6). One that doesn't say so refuses them `bad_fields`.
+   */
+  agent_id?: boolean | undefined;
 }

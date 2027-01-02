@@ -171,6 +171,10 @@ export async function pair(o: PairOptions): Promise<ControlConfig> {
     // may carry `reply_to` (§6, Handoff): a receiver offers a handoff only where it may.
     ask: askOn(cfg),
     handoff: true,
+    // Per-turn prompt narrowing and agent ownership / remote Stop Agent (§6): older daemons
+    // fail closed (`bad_fields`) on these fields.
+    prompt_permission: true,
+    agent_id: true,
   };
   /** One pairing code from the receiver. `machine` names the row a previous code
    *  made, so a renewal adds no second machine. */

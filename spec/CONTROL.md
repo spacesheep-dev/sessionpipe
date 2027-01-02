@@ -95,10 +95,15 @@ does not say `prompt_files: true` refuses a `prompt` with `files` (`bad_fields`)
 receiver SHOULD NOT send it one.
 
 They MAY also carry `handoff: true`, when the machine takes `reply_to` on a `prompt` or a
-`start` (§6, *Handoff*), and `ask`, whether sessions on this machine may ask another
-agent through its daemon (§13). Both are informational. A machine that does not say
-`handoff: true` predates it and refuses a command with `reply_to` (`bad_fields`), so a
-receiver MUST NOT send it one. `ask` is the person's switch at the machine
+`start` (§6, *Handoff*), `ask`, whether sessions on this machine may ask another
+agent through its daemon (§13), `prompt_permission: true`, when a `prompt` may carry
+per-turn `permission` narrowing (§6 `prompt`), and `agent_id: true`, when `start` and
+`cancel` on `sessionpipe:agent` may carry `agent_id` (§6). All are informational. A
+machine that does not say `handoff: true` predates it and refuses a command with
+`reply_to` (`bad_fields`), so a receiver MUST NOT send it one; likewise, a machine that
+does not say `prompt_permission: true` or `agent_id: true` predates those fields and
+fails closed (`bad_fields`) on commands carrying them, rather than silently ignoring
+them. `ask` is the person's switch at the machine
 (`sessionpipe ask on|off`); a receiver can neither start an ask nor change it, and only
 shows what the machine said. A receiver that sees neither field treats the machine as
 one that predates both. A hello MAY also carry `triggers`: whether the person's trigger rules are
@@ -1639,7 +1644,7 @@ first, from the caller's own environment (below). It MAY name `permission` (`rea
 | `ask_off` | Asking is off on this machine. It is on by default; `sessionpipe ask off` turns it off and `on` back on. |
 | `harness` | The harness is not one this machine can run headlessly, or the session is not one it can deliver a prompt to. |
 | `folder` | The folder is not on the machine's allowlist (§5 step 6). |
-| `scope` | The asking session is owned by an agent (`agent_id`) and the target existing session is not owned by the same agent (belongs to another agent, or is an unowned human session). |
+| `scope` | Local-socket guardrail: when the caller's `from` or `chain` resolves to an agent-owned session (`agent_id`) and the target existing session is not owned by the same agent (belongs to another agent, or is an unowned human session). Because `from` and `chain` come from the caller on the local Unix socket's trust boundary, this check is a guardrail rather than cryptographic or OS-level isolation. |
 | `depth` | The chain already has two sessions: A may ask B, B may ask C, C MUST NOT ask. The daemon counts for itself as well, from the asks it has in hand (the one waiting on the asker, the one waiting on that one's asker), so a session that cleared its environment is no shallower. |
 | `loop` | The target session is the asker, one of the sessions in its chain, or a session that is itself waiting on an ask the daemon has in hand (its turn ends only when that answer is back). Counted under the names the daemon knows the sessions by: a Codex session asked under its start's name and asking under its own id is one session. |
 | `start_limit` | The machine's caps on starts (§6 `start`) are reached — they count an ask's start as a receiver's, and the headless slot is the same slot — or the asker, or the session asked, already has three asks in hand. |
