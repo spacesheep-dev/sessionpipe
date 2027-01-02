@@ -176,7 +176,7 @@ afterEach(async () => {
     await d.stop();
     d = null;
   }
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe("agent_id ownership persistence & env propagation", () => {
