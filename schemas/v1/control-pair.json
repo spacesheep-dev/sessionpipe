@@ -113,6 +113,12 @@
     },
     "handoff": {
       "type": "boolean"
+    },
+    "prompt_permission": {
+      "type": "boolean"
+    },
+    "agent_id": {
+      "type": "boolean"
     }
   },
   "required": [

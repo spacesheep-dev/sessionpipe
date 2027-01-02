@@ -2242,6 +2242,12 @@ export const SCHEMAS = {
       },
       "handoff": {
         "type": "boolean"
+      },
+      "prompt_permission": {
+        "type": "boolean"
+      },
+      "agent_id": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -2829,6 +2835,12 @@ export const SCHEMAS = {
           "on",
           "topics"
         ]
+      },
+      "prompt_permission": {
+        "type": "boolean"
+      },
+      "agent_id": {
+        "type": "boolean"
       }
     },
     "required": [

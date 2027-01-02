@@ -128,7 +128,7 @@ async function startDaemon(
 }
 
 const flag = (args: string[] | undefined, f: string): string | undefined =>
-  args && args.includes(f) ? args[args.indexOf(f) + 1] : undefined;
+  args?.includes(f) ? args[args.indexOf(f) + 1] : undefined;
 
 const askReq = (over: Partial<AskRequest>): AskRequest => ({
   op: "ask",
@@ -1082,6 +1082,14 @@ describe("remote Stop Agent (cancel by agent_id)", () => {
         },
         { hold: true },
       );
+      const qLatePromptQueued = await rx.send(
+        {
+          kind: "prompt",
+          session: `claude-code:${AGENT_A_SID}`,
+          text: "arriving-slow-prompt-queued",
+        },
+        { hold: true },
+      );
       const qCancel = await rx.send(
         {
           kind: "cancel",
@@ -1093,12 +1101,14 @@ describe("remote Stop Agent (cancel by agent_id)", () => {
       );
       void d!.handle(receiver, qLate as Carried);
       void d!.handle(receiver, qLatePrompt as Carried);
+      void d!.handle(receiver, qLatePromptQueued as Carried);
       await new Promise((r) => setTimeout(r, 10));
       void d!.handle(receiver, qCancel as Carried);
 
       expect(await rx.waitAck(qCancel.id)).toMatchObject({ outcome: "delivered" });
       expect(["delivered", "failed"]).toContain((await rx.waitAck(qLate.id)).outcome);
       expect(await rx.waitAck(qLatePrompt.id)).toMatchObject({ outcome: "delivered" });
+      expect(await rx.waitAck(qLatePromptQueued.id)).toMatchObject({ outcome: "delivered" });
     } finally {
       spy.mockRestore();
     }
@@ -1115,5 +1125,409 @@ describe("remote Stop Agent (cancel by agent_id)", () => {
     await d!.stop();
     d = null;
     await permB.catch(() => {});
+  });
+
+  it("refuses a narrowed receiver prompt on a busy held SDK session instead of running at the wider level", async () => {
+    let finishFirstTurn!: () => void;
+    let sendCount = 0;
+    const sdk: SdkHost = {
+      start(o) {
+        makeTranscript(o.session);
+        let busy = false;
+        return {
+          get busy() {
+            return busy;
+          },
+          lastUsed: Date.now(),
+          send: () => {
+            sendCount++;
+            return new Promise((resolve) => {
+              busy = true;
+              finishFirstTurn = () => {
+                busy = false;
+                resolve({ reply: "auto turn done" });
+              };
+            });
+          },
+          interrupt: async () => {},
+          close: () => {},
+        };
+      },
+    };
+    await startDaemon({ mode: "auto", sdk });
+
+    // Start an SDK session at auto and keep its turn busy.
+    const qStart = await rx.send({
+      kind: "start",
+      session: `claude-code:${AGENT_A_SID}`,
+      cwd: project,
+      text: "long auto turn",
+      permission: "auto",
+    });
+    for (let t = 0; t < 200 && !finishFirstTurn; t++) await new Promise((r) => setTimeout(r, 15));
+    expect(finishFirstTurn).toBeDefined();
+
+    // Send a narrowed `read` prompt while the auto held SDK session is busy.
+    const qRead = await rx.send({
+      kind: "prompt",
+      session: `claude-code:${AGENT_A_SID}`,
+      text: "read-only question",
+      permission: "read",
+    });
+    const ackRead = await rx.waitAck(qRead.id);
+    expect(ackRead).toMatchObject({ outcome: "unsupported" });
+    expect(ackRead.detail).toContain("busy in a held Agent SDK session");
+    // Must not have delivered to the wider auto session or lied with applied: read.
+    expect(sendCount).toBe(1);
+    expect(rx.acks.filter((a) => a.id === qRead.id && a.applied)).toHaveLength(0);
+
+    finishFirstTurn();
+    expect(await rx.waitAck(qStart.id)).toMatchObject({ outcome: "delivered" });
+  });
+
+  it("keeps the narrower of plan mode and explicit safe in inherit mode for both a receiver prompt and an ask", async () => {
+    await startDaemon({ mode: "inherit" });
+    makeTranscript(HUMAN_SID);
+
+    // Record that the person left this unrecorded session in `plan` mode via hook event.
+    await ask(
+      sock,
+      {
+        op: "event",
+        session: `claude-code:${HUMAN_SID}`,
+        event: "PostToolUse",
+        mode: "plan",
+      },
+      500,
+    );
+
+    // 1. Receiver prompt with explicit `safe` must keep `plan` (`read`) and report applied: read.
+    const beforePrompt = runs.length;
+    const qPrompt = await rx.send({
+      kind: "prompt",
+      session: `claude-code:${HUMAN_SID}`,
+      text: "safe prompt on plan session",
+      permission: "safe",
+    });
+    const promptAck = await rx.waitAck(qPrompt.id);
+    expect(promptAck).toMatchObject({ outcome: "delivered", applied: { permission: "read" } });
+    expect(flag(runs[beforePrompt]?.args, "--permission-mode")).toBe("plan");
+    expect(runs[beforePrompt]?.args.filter((a) => a === "--permission-mode")).toHaveLength(1);
+
+    // 2. Local ask with explicit `safe` must also keep `plan` (`read`).
+    const beforeAsk = runs.length;
+    const askRes = await sendAsk(askReq({ session: `claude-code:${HUMAN_SID}`, permission: "safe" }));
+    expect(askRes.end).toMatchObject({ op: "answer", session: `claude-code:${HUMAN_SID}` });
+    expect(flag(runs[beforeAsk]?.args, "--permission-mode")).toBe("plan");
+    expect(runs[beforeAsk]?.args.filter((a) => a === "--permission-mode")).toHaveLength(1);
+
+    // Also verify `dontAsk` (with account default bypassPermissions) maps to `safe` and `read` narrows it further.
+    writeFileSync(
+      path.join(configDir, "settings.json"),
+      JSON.stringify({ permissions: { defaultMode: "bypassPermissions" } }),
+    );
+    await ask(
+      sock,
+      {
+        op: "event",
+        session: `claude-code:${HUMAN_SID}`,
+        event: "PostToolUse",
+        mode: "dontAsk",
+      },
+      500,
+    );
+    const beforeRead = runs.length;
+    const qRead = await rx.send({
+      kind: "prompt",
+      session: `claude-code:${HUMAN_SID}`,
+      text: "read prompt on dontAsk session",
+      permission: "read",
+    });
+    expect(await rx.waitAck(qRead.id)).toMatchObject({ outcome: "delivered", applied: { permission: "read" } });
+    expect(flag(runs[beforeRead]?.args, "--permission-mode")).toBe("plan");
+  });
+
+  it("stops an opening ACP start and an opening ACP prompt reopen cleanly when cancelAgent fires mid-open", async () => {
+    const fakeAcp = path.join(tmp, "slow-acp.cjs");
+    const promptLog = path.join(tmp, "slow-acp-prompts.log");
+    const openedLog = path.join(tmp, "slow-acp-opened.log");
+    const delayFlag = path.join(tmp, "slow-acp-delay.flag");
+    writeFileSync(delayFlag, "1");
+    writeFileSync(
+      fakeAcp,
+      `const fs = require("fs");
+let buf = "";
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+process.stdin.on("data", (b) => {
+  buf += b.toString();
+  const lines = buf.split("\\n");
+  buf = lines.pop();
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const m = JSON.parse(line);
+    if (m.method === "initialize") {
+      out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentInfo: { name: "slow", version: "1" }, agentCapabilities: { loadSession: true }, authMethods: [] } });
+    } else if (m.method === "session/new") {
+      fs.appendFileSync(${JSON.stringify(openedLog)}, "new\\n");
+      const delay = fs.existsSync(${JSON.stringify(delayFlag)}) ? 350 : 0;
+      setTimeout(() => out({ jsonrpc: "2.0", id: m.id, result: { sessionId: "acp-slow-1" } }), delay);
+    } else if (m.method === "session/load") {
+      fs.appendFileSync(${JSON.stringify(openedLog)}, "load\\n");
+      const delay = fs.existsSync(${JSON.stringify(delayFlag)}) ? 350 : 0;
+      setTimeout(() => out({ jsonrpc: "2.0", id: m.id, result: {} }), delay);
+    } else if (m.method === "session/prompt") {
+      fs.appendFileSync(${JSON.stringify(promptLog)}, JSON.stringify(m.params) + "\\n");
+      out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "acp-slow-1", update: { sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text: "acp turn ok" } } } });
+      out({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
+    }
+  }
+});
+`,
+    );
+    await startDaemon({
+      mode: "auto",
+      extra: { acp: (h) => (h === "goose" ? { bin: process.execPath, args: [fakeAcp] } : null) },
+    });
+
+    // 1. Start an ACP session that pauses inside session/new, then cancelAgent mid-open.
+    const qSlowStart = await rx.send({
+      kind: "start",
+      session: `goose:${ACP_RECV}-opening`,
+      cwd: project,
+      text: "should never run",
+      agent_id: "acp-open-agent",
+    });
+    for (let t = 0; t < 200; t++) {
+      try {
+        if (readFileSync(openedLog, "utf8").includes("new")) break;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    const qCancelStart = await rx.send({
+      kind: "cancel",
+      session: AGENT_SESSION,
+      text: undefined,
+      agent_id: "acp-open-agent",
+    });
+    expect(await rx.waitAck(qCancelStart.id)).toMatchObject({
+      outcome: "delivered",
+      detail: "stopped 1 active run(s) for agent acp-open-agent",
+    });
+    expect(await rx.waitAck(qSlowStart.id)).toMatchObject({ outcome: "failed", code: "cancelled" });
+    // First turn must NEVER have reached session/prompt, and failed/cancelled start left no owner in state.
+    expect(() => readFileSync(promptLog, "utf8")).toThrow();
+    expect(
+      readState(path.join(tmp, "state", "control", "state.json"))?.agents?.[`goose:${ACP_RECV}-opening`],
+    ).toBeUndefined();
+
+    // 2. Start an ACP session fast, drop its held process via restart, then cancelAgent during session/load reopen.
+    rmSync(delayFlag);
+    const qGoodStart = await rx.send({
+      kind: "start",
+      session: `goose:${ACP_RECV}-reopen`,
+      cwd: project,
+      text: "initial turn",
+      agent_id: "acp-reopen-agent",
+    });
+    expect(await rx.waitAck(qGoodStart.id)).toMatchObject({ outcome: "delivered", mode: "api", reply: "acp turn ok" });
+    const promptLinesBefore = readFileSync(promptLog, "utf8").trim().split("\n").length;
+
+    // Restart daemon so the ACP session is no longer held and the next prompt must reopen via session/load.
+    await d!.stop();
+    d = null;
+    writeFileSync(delayFlag, "1");
+    await startDaemon({
+      mode: "auto",
+      extra: { acp: (h) => (h === "goose" ? { bin: process.execPath, args: [fakeAcp] } : null) },
+    });
+
+    const qReopenPrompt = await rx.send({
+      kind: "prompt",
+      session: `goose:${ACP_RECV}-reopen`,
+      text: "reopen should be cancelled",
+    });
+    for (let t = 0; t < 200; t++) {
+      if (readFileSync(openedLog, "utf8").includes("load")) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    const qCancelReopen = await rx.send({
+      kind: "cancel",
+      session: AGENT_SESSION,
+      text: undefined,
+      agent_id: "acp-reopen-agent",
+    });
+    expect(await rx.waitAck(qCancelReopen.id)).toMatchObject({
+      outcome: "delivered",
+      detail: "stopped 1 active run(s) for agent acp-reopen-agent",
+    });
+    expect(await rx.waitAck(qReopenPrompt.id)).toMatchObject({ outcome: "delivered", mode: "resume" });
+    // Reopen prompt must NEVER have reached session/prompt.
+    expect(readFileSync(promptLog, "utf8").trim().split("\n").length).toBe(promptLinesBefore);
+
+    // 3. Cancel an ACP start while it is fetching an attachment AND while it is waiting for a headless slot.
+    await d!.stop();
+    d = null;
+    let releaseFile!: () => void;
+    let releaseBlocker!: () => void;
+    const fileStarted = new Promise<void>((res) => {
+      releaseFile = res;
+    });
+    const customFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/files/")) {
+        releaseFile();
+        return new Promise<Response>((_res, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        });
+      }
+      return fetch(input, init);
+    };
+    const cfgSlot1 = makeCfg("auto", {
+      limits: { start_concurrent: 6, start_per_hour: 50, headless: 1, copies_per_day: 10 },
+    });
+    d = new ControlDaemon(cfgSlot1, path.join(tmp, "state", "control"), sock, {
+      now: Date.now,
+      fetch: customFetch,
+      log: () => {},
+      claudeDirs: () => [configDir],
+      claude: () => ({ bin: "claude", caps: { hasMode: true, modes: ALL_MODES, promptsNone: false, fork: true } }),
+      codex: () => "codex",
+      acp: (h) => (h === "goose" ? { bin: process.execPath, args: [fakeAcp] } : null),
+      run: async (bin, args, o) => {
+        if (args.includes(AGENT_B_SID)) {
+          await new Promise<void>((res) => {
+            releaseBlocker = res;
+          });
+        }
+        return fastRun(bin, args, o);
+      },
+      sdk: null,
+      env: { ...process.env, CODEX_HOME: codexHome },
+    });
+    await d.start();
+
+    // 3a: Cancel ACP start during attachment download.
+    const qAttachStart = await rx.send({
+      kind: "start",
+      session: `goose:${ACP_RECV}-attach`,
+      cwd: project,
+      text: "has file",
+      files: [{ name: "a.txt", size: 4, type: "text/plain", sha256: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }],
+      agent_id: "acp-attach-agent",
+    });
+    await fileStarted;
+    const qCancelAttach = await rx.send({
+      kind: "cancel",
+      session: AGENT_SESSION,
+      text: undefined,
+      agent_id: "acp-attach-agent",
+    });
+    expect(await rx.waitAck(qCancelAttach.id)).toMatchObject({
+      outcome: "delivered",
+      detail: "stopped 1 active run(s) for agent acp-attach-agent",
+    });
+    expect(await rx.waitAck(qAttachStart.id)).toMatchObject({ outcome: "failed", code: "cancelled" });
+
+    // 3b: Hold the single headless slot with an unrelated run, queue an ACP start behind it, then cancelAgent before slot frees.
+    const qBlocker = await rx.send({
+      kind: "start",
+      session: `claude-code:${AGENT_B_SID}`,
+      cwd: project,
+      text: "occupy slot",
+    });
+    for (let t = 0; t < 200 && !releaseBlocker; t++) await new Promise((r) => setTimeout(r, 15));
+    const qSlotAcp = await rx.send({
+      kind: "start",
+      session: `goose:${ACP_RECV}-slot`,
+      cwd: project,
+      text: "waiting on slot",
+      agent_id: "acp-slot-agent",
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    const qCancelSlot = await rx.send({
+      kind: "cancel",
+      session: AGENT_SESSION,
+      text: undefined,
+      agent_id: "acp-slot-agent",
+    });
+    expect(await rx.waitAck(qCancelSlot.id)).toMatchObject({
+      outcome: "delivered",
+      detail: "stopped 1 active run(s) for agent acp-slot-agent",
+    });
+    expect(await rx.waitAck(qSlotAcp.id)).toMatchObject({ outcome: "failed", code: "cancelled" });
+    releaseBlocker();
+    expect(await rx.waitAck(qBlocker.id)).toMatchObject({ outcome: "delivered" });
+  });
+
+  it("refuses explicit receiver prompt.permission when Codex falls back to queueLive, advertises hello caps, and does not record agent_id on failed starts", async () => {
+    await startDaemon({
+      mode: "auto",
+      run: async (bin, args, o) => {
+        runs.push({ bin, args, cwd: o.cwd, env: o.env });
+        if (bin === "codex" && args[1] === "resume") {
+          return {
+            code: 1,
+            signal: null,
+            stdout: "",
+            stderr: `Error: thread/resume: thread/resume failed: thread ${CODEX_THREAD} already has an active writer (code -32600)\n`,
+            tooBig: false,
+            timedOut: false,
+          };
+        }
+        if (bin === "claude" && args.includes("--session-id") && args.includes(AGENT_B_SID)) {
+          return {
+            code: 1,
+            signal: null,
+            stdout: "",
+            stderr: "boom: failed before creating session",
+            tooBig: false,
+            timedOut: false,
+          };
+        }
+        return fastRun(bin, args, o);
+      },
+    });
+
+    // Hello advertises prompt_permission and agent_id capabilities.
+    for (let t = 0; t < 100 && rx.hellos.length === 0; t++) await new Promise((r) => setTimeout(r, 15));
+    const lastHello = rx.hellos.at(-1) as Record<string, unknown> | undefined;
+    expect(lastHello?.prompt_permission).toBe(true);
+    expect(lastHello?.agent_id).toBe(true);
+
+    // Failed start must NOT leave session owned in state.agents.
+    const qFailStart = await rx.send({
+      kind: "start",
+      session: `claude-code:${AGENT_B_SID}`,
+      cwd: project,
+      text: "will fail",
+      agent_id: "ghost-agent",
+    });
+    expect(await rx.waitAck(qFailStart.id)).toMatchObject({ outcome: "failed" });
+    expect(
+      readState(path.join(tmp, "state", "control", "state.json"))?.agents?.[`claude-code:${AGENT_B_SID}`],
+    ).toBeUndefined();
+
+    // Start a Codex session, then send a receiver prompt with explicit `read` that hits live-thread refusal -> queueLive.
+    const qCodexStart = await rx.send({
+      kind: "start",
+      session: `codex:${CODEX_RECV}`,
+      cwd: project,
+      text: "codex boot",
+      permission: "auto",
+      agent_id: "codex-agent",
+    });
+    expect(await rx.waitAck(qCodexStart.id)).toMatchObject({ outcome: "delivered" });
+
+    const qLiveNarrow = await rx.send({
+      kind: "prompt",
+      session: `codex:${CODEX_RECV}`,
+      text: "narrow on live codex",
+      permission: "read",
+    });
+    const liveAck = await rx.waitAck(qLiveNarrow.id);
+    expect(liveAck).toMatchObject({ outcome: "unsupported" });
+    expect(liveAck.detail).toContain(
+      "prompt with an explicit permission is not put into a live Codex session's own queue",
+    );
   });
 });
